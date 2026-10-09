@@ -1102,6 +1102,16 @@ export const updateWorkerLocation = async (req, res, next) => {
             return res.status(403).json({ success: false, statusCode: 403, message: 'Only the assigned worker can update location.' });
         }
 
+        // Reject location updates for bookings in a terminal state
+        const ACTIVE_BOOKING_STATUSES = ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'IN_PROGRESS', 'ARRIVED', 'STARTED', 'COMPLETION_REQUESTED'];
+        if (!ACTIVE_BOOKING_STATUSES.includes(booking.bookingStatus)) {
+            return res.status(400).json({
+                success: false,
+                statusCode: 400,
+                message: `Location updates are not accepted for bookings with status '${booking.bookingStatus}'.`,
+            });
+        }
+
         const { latitude, longitude, heading = 0, speed = 0, accuracy = 0 } = req.body;
         if (
             typeof latitude !== 'number' ||

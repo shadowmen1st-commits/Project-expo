@@ -42,8 +42,8 @@
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Allow $(PRODUCT_NAME) to access your location for live service tracking.",
           "locationWhenInUsePermission": "Allow $(PRODUCT_NAME) to access your location to track worker arrival.",
+          "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": true
         }
       ]
