@@ -15,6 +15,7 @@ import { LoadingState } from '../../../../components/LoadingState';
 import { EmptyState } from '../../../../components/EmptyState';
 import { ProfileAvatar } from '../../../../components/ProfileAvatar';
 import Badge from '../../../../components/Badge';
+import { BookingStatusTimeline } from '../../../../components/BookingStatusTimeline';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../../../config/api';
 import { useAuth } from '../../../../context/AuthContext';
@@ -175,6 +176,9 @@ export default function BookingDetailsScreen() {
             Scheduled for {formattedDate} at {formattedTime}
           </Text>
         </View>
+
+        {/* Work Status Progress Timeline */}
+        <BookingStatusTimeline booking={booking} />
 
         {/* Payment Error Notice */}
         {paymentError ? (

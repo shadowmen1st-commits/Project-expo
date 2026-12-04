@@ -126,9 +126,35 @@ export function generateCandidateTimeSlots(openingHour = 8, closingHour = 20, in
   return slots;
 }
 
+/**
+ * Returns current IST date (YYYY-MM-DD), time (hh:mm AM/PM), and ISO start string
+ * with a small forward buffer to satisfy backend past-date tolerance.
+ */
+export function getCurrentISTDateAndTime(): { dateStr: string; timeStr: string; startIso: string } {
+  const now = new Date(Date.now() + 30 * 1000);
+  const startIso = now.toISOString();
+  let dateStr = '';
+  let timeStr = '';
+  try {
+    dateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now);
+    timeStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(now);
+  } catch {
+    dateStr = now.toISOString().split('T')[0];
+    timeStr = 'Now';
+  }
+  return { dateStr, timeStr, startIso };
+}
+
 export default function CreateBookingScreen() {
-  const { workerId } = useLocalSearchParams();
+  const { workerId, bookingType, mode, subcategory, categoryName } = useLocalSearchParams();
   const router = useRouter();
+  const rawSubcategory = Array.isArray(subcategory) ? subcategory[0] : subcategory;
+  const rawCategoryName = Array.isArray(categoryName) ? categoryName[0] : categoryName;
   const { user } = useAuth();
   const {
     city: detectedCity,
@@ -159,6 +185,30 @@ export default function CreateBookingScreen() {
   const [startTime, setStartTime] = useState('10:00 AM');
   const [duration, setDuration] = useState<number>(2);
   const [showTimeModal, setShowTimeModal] = useState(false);
+
+  // Booking Mode: INSTANT ('Book Now') vs SCHEDULED ('Schedule for Later')
+  const rawBookingType = Array.isArray(bookingType) ? bookingType[0] : bookingType;
+  const rawMode = Array.isArray(mode) ? mode[0] : mode;
+  const [bookingMode, setBookingMode] = useState<'INSTANT' | 'SCHEDULED'>(
+    rawBookingType === 'SCHEDULED' || rawMode === 'scheduled' ? 'SCHEDULED' : 'INSTANT'
+  );
+
+  // Sync booking mode when navigation parameter changes
+  useEffect(() => {
+    if (rawBookingType === 'SCHEDULED' || rawMode === 'scheduled') {
+      setBookingMode('SCHEDULED');
+    } else if (rawBookingType === 'INSTANT' || rawMode === 'instant') {
+      setBookingMode('INSTANT');
+    }
+  }, [rawBookingType, rawMode]);
+  const [instantAvailable, setInstantAvailable] = useState<boolean | null>(null);
+  const [instantAvailabilityMsg, setInstantAvailabilityMsg] = useState('');
+  const [checkingInstantAvailability, setCheckingInstantAvailability] = useState(false);
+  const [instantConfirmedBooking, setInstantConfirmedBooking] = useState<{
+    bookingId: string;
+    bookingNumber: string;
+    totalAmount: number;
+  } | null>(null);
 
   // Dynamic Availability State
   const [slotAvailabilities, setSlotAvailabilities] = useState<SlotAvailability[]>([]);
@@ -264,6 +314,9 @@ export default function CreateBookingScreen() {
         if (rawPending) {
           const pending = JSON.parse(rawPending);
           if (pending && (!pending.workerId || pending.workerId === canonicalParamId)) {
+            if (pending.bookingMode === 'INSTANT' || pending.bookingMode === 'SCHEDULED') {
+              setBookingMode(pending.bookingMode);
+            }
             if (pending.date) setDate(pending.date);
             if (pending.startTime) setStartTime(pending.startTime);
             if (pending.duration) setDuration(pending.duration);
@@ -443,12 +496,80 @@ export default function CreateBookingScreen() {
     [worker, canonicalParamId, selectedCategoryId, categories, startTime]
   );
 
-  // Trigger availability refresh on date, duration, category, or worker change
+  // Check real-time availability for Instant Booking (Book Now)
+  const checkInstantAvailability = useCallback(
+    async (targetDuration: number) => {
+      const effectiveWorkerId = getCanonicalWorkerId(worker) || canonicalParamId;
+      if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId)) return;
+
+      const workerCatIds =
+        Array.isArray(worker?.serviceCategoryIds) && worker.serviceCategoryIds.length > 0
+          ? worker.serviceCategoryIds
+              .map((c: any) => (typeof c === 'object' ? c._id || c.id : c))
+              .filter(Boolean)
+          : [];
+
+      const effectiveCatId =
+        selectedCategoryId && isValidObjectId(selectedCategoryId)
+          ? selectedCategoryId
+          : workerCatIds.length > 0 && isValidObjectId(workerCatIds[0])
+          ? String(workerCatIds[0])
+          : categories.length > 0 && isValidObjectId(categories[0]._id || categories[0].id)
+          ? String(categories[0]._id || categories[0].id)
+          : undefined;
+
+      setCheckingInstantAvailability(true);
+      setInstantAvailabilityMsg('');
+
+      try {
+        const { startIso } = getCurrentISTDateAndTime();
+        const endIso = calculateScheduledEndIso(startIso, targetDuration || 2);
+        const reqBody: any = {
+          workerId: String(effectiveWorkerId),
+          scheduledStart: startIso,
+          scheduledEnd: endIso,
+          pricingType: 'HOURLY',
+        };
+        if (effectiveCatId && isValidObjectId(effectiveCatId)) {
+          reqBody.serviceCategoryId = String(effectiveCatId);
+        }
+
+        const res = await api.post('/bookings/availability/check', reqBody);
+        const isAvail = res.data?.success && res.data?.available !== false;
+        setInstantAvailable(isAvail);
+        setInstantAvailabilityMsg(
+          isAvail
+            ? 'Professional is available for immediate dispatch.'
+            : res.data?.reason || res.data?.message || 'Professional is currently unavailable for instant booking.'
+        );
+      } catch (err: any) {
+        const msg =
+          err.response?.data?.message ||
+          err.response?.data?.reason ||
+          'Unable to verify live availability right now.';
+        if (err.response?.status === 409 || err.response?.status === 400) {
+          setInstantAvailable(false);
+          setInstantAvailabilityMsg(msg);
+        } else {
+          setInstantAvailable(null);
+          setInstantAvailabilityMsg(msg);
+        }
+      } finally {
+        setCheckingInstantAvailability(false);
+      }
+    },
+    [worker, canonicalParamId, selectedCategoryId, categories]
+  );
+
+  // Trigger availability refresh based on active booking mode
   useEffect(() => {
-    if (canonicalParamId && date && duration) {
+    if (!canonicalParamId || !duration) return;
+    if (bookingMode === 'INSTANT') {
+      checkInstantAvailability(duration);
+    } else if (date) {
       checkSlotAvailability(date, duration);
     }
-  }, [date, duration, canonicalParamId, selectedCategoryId]);
+  }, [bookingMode, date, duration, canonicalParamId, selectedCategoryId, worker]);
 
   const handleDateChange = (newDate: string) => {
     setDate(newDate);
@@ -498,22 +619,40 @@ export default function CreateBookingScreen() {
     }
 
     // 4. Date & Time validation and parsing
-    if (!date.trim()) {
-      setErrorMsg('Please select a valid service date.');
-      return;
-    }
-    if (!startTime.trim()) {
-      setErrorMsg('Please select an available start time slot.');
-      return;
-    }
-    if (isSlotPassedInIST(date, startTime)) {
-      setErrorMsg('The selected start time has already passed. Please select a future time slot.');
-      return;
-    }
+    let finalDate = date;
+    let finalTime = startTime;
+    let startIso = '';
+    let endIso = '';
 
-    // Convert to strict IST ISO strings
-    const startIso = formatToISTIsoString(date, startTime);
-    const endIso = calculateScheduledEndIso(startIso, duration || 2);
+    if (bookingMode === 'INSTANT') {
+      if (instantAvailable === false) {
+        setErrorMsg(
+          instantAvailabilityMsg ||
+            'This professional is currently unavailable for instant booking. Please try Schedule for Later.'
+        );
+        return;
+      }
+      const currentIST = getCurrentISTDateAndTime();
+      finalDate = currentIST.dateStr;
+      finalTime = currentIST.timeStr;
+      startIso = currentIST.startIso;
+      endIso = calculateScheduledEndIso(startIso, duration || 2);
+    } else {
+      if (!date.trim()) {
+        setErrorMsg('Please select a valid service date.');
+        return;
+      }
+      if (!startTime.trim()) {
+        setErrorMsg('Please select an available start time slot.');
+        return;
+      }
+      if (isSlotPassedInIST(date, startTime)) {
+        setErrorMsg('The selected start time has already passed. Please select a future time slot.');
+        return;
+      }
+      startIso = formatToISTIsoString(date, startTime);
+      endIso = calculateScheduledEndIso(startIso, duration || 2);
+    }
 
     const fullAddress = [
       effectiveHouseNo,
@@ -530,8 +669,9 @@ export default function CreateBookingScreen() {
         workerId: String(effectiveWorkerId),
         selectedCategoryId: String(effectiveCatId),
         selectedCategoryName,
-        date,
-        startTime,
+        bookingMode,
+        date: finalDate,
+        startTime: finalTime,
         duration,
         houseNo: effectiveHouseNo,
         street: effectiveStreet,
@@ -560,14 +700,15 @@ export default function CreateBookingScreen() {
     hasNavigatedRef.current = false;
 
     console.log('[BOOKING_FORM]', {
+      bookingMode,
       workerId: effectiveWorkerId,
       categoryId: effectiveCatId,
-      date,
-      time: startTime,
+      date: finalDate,
+      time: finalTime,
       duration,
       address: fullAddress,
     });
-    console.log('[BOOKING_CREATE_START]', { workerId: effectiveWorkerId, startIso, endIso });
+    console.log('[BOOKING_CREATE_START]', { workerId: effectiveWorkerId, bookingMode, startIso, endIso });
 
     try {
       // 1. Create Booking on backend
@@ -576,9 +717,10 @@ export default function CreateBookingScreen() {
         serviceCategoryId: String(effectiveCatId),
         scheduledStart: startIso,
         scheduledEnd: endIso,
-        bookingDate: date,
-        bookingTime: startTime,
+        bookingDate: finalDate,
+        bookingTime: finalTime,
         pricingType: 'HOURLY',
+        bookingType: bookingMode,
         serviceAddress: fullAddress,
         addressSnapshot: {
           houseNumber: effectiveHouseNo || '1',
@@ -594,7 +736,11 @@ export default function CreateBookingScreen() {
           longitude: Number(selectedLng ?? customerLng ?? 77.2090),
           source: locationSource === 'GPS' ? 'GPS' : 'MANUAL',
         },
-        customerNotes: instructions.trim() || 'SHADOWMEN Mobile Service Request',
+        customerNotes:
+          instructions.trim() ||
+          (rawSubcategory
+            ? `Service: ${rawCategoryName ? `${rawCategoryName} — ` : ''}${rawSubcategory}`
+            : 'SHADOWMEN Mobile Service Request'),
       };
 
       const res = await api.post('/bookings', payload);
@@ -639,7 +785,19 @@ export default function CreateBookingScreen() {
         console.warn('[BOOKING_SUBMIT] Non-fatal payment order pre-generation error:', orderErr);
       }
 
-      // 3. Navigate directly to the dedicated Payment Screen
+      // 3. For Instant Booking show confirmation with Booking ID; for Scheduled go directly to Payment
+      if (bookingMode === 'INSTANT') {
+        const displayBookingNumber =
+          createdBooking?.bookingNumber || String(bookingId);
+        setInstantConfirmedBooking({
+          bookingId: String(bookingId),
+          bookingNumber: String(displayBookingNumber),
+          totalAmount: estimatedTotal,
+        });
+        setSubmitting(false);
+        return;
+      }
+
       console.log('[BOOKING_SUBMIT] Transitioning cleanly to Payment Screen for booking:', bookingId);
       hasNavigatedRef.current = true;
       router.replace({
@@ -717,8 +875,48 @@ export default function CreateBookingScreen() {
             </View>
           </View>
 
+          {/* Booking Type Segmented Selector */}
+          <View style={styles.modeSelectorCard}>
+            <TouchableOpacity
+              style={[styles.modeTab, bookingMode === 'INSTANT' && styles.modeTabActive]}
+              onPress={() => {
+                setBookingMode('INSTANT');
+                setErrorMsg('');
+                setAvailabilityWarning('');
+              }}
+              activeOpacity={0.85}
+            >
+              <Ionicons
+                name="flash"
+                size={16}
+                color={bookingMode === 'INSTANT' ? '#FFFFFF' : colors.accentDark}
+              />
+              <Text style={[styles.modeTabText, bookingMode === 'INSTANT' && styles.modeTabTextActive]}>
+                Book Now
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.modeTab, bookingMode === 'SCHEDULED' && styles.modeTabActive]}
+              onPress={() => {
+                setBookingMode('SCHEDULED');
+                setErrorMsg('');
+              }}
+              activeOpacity={0.85}
+            >
+              <Ionicons
+                name="calendar"
+                size={16}
+                color={bookingMode === 'SCHEDULED' ? '#FFFFFF' : colors.textPrimary}
+              />
+              <Text style={[styles.modeTabText, bookingMode === 'SCHEDULED' && styles.modeTabTextActive]}>
+                Schedule for Later
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           {/* Availability Notice / Warning Banner */}
-          {availabilityWarning ? (
+          {bookingMode === 'SCHEDULED' && availabilityWarning ? (
             <View style={styles.infoBanner}>
               <Ionicons name="information-circle-outline" size={18} color="#2563EB" />
               <Text style={styles.infoText}>{availabilityWarning}</Text>
@@ -736,6 +934,15 @@ export default function CreateBookingScreen() {
           {/* Service Category Selection */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>1. Select Service Category</Text>
+            {rawSubcategory ? (
+              <View style={styles.subcategoryPill}>
+                <Ionicons name="pricetag-outline" size={13} color={colors.accentDark} />
+                <Text style={styles.subcategoryPillText}>
+                  {rawCategoryName ? `${rawCategoryName} • ` : ''}
+                  {rawSubcategory}
+                </Text>
+              </View>
+            ) : null}
             <CategorySelector
               categoriesList={categories}
               selectedCategoryId={selectedCategoryId}
@@ -747,91 +954,165 @@ export default function CreateBookingScreen() {
             />
           </View>
 
-          {/* Schedule Date & Time */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>2. Schedule Date & Time</Text>
-            <View style={styles.dateTimeGrid}>
-              <View style={{ flex: 1 }}>
-                <AppInput
-                  label="Date"
-                  placeholder="YYYY-MM-DD"
-                  value={date}
-                  onChangeText={handleDateChange}
-                  icon="calendar-outline"
-                />
+          {/* Instant Booking OR Schedule Date & Time */}
+          {bookingMode === 'INSTANT' ? (
+            <View style={styles.section}>
+              <View style={styles.instantHeaderRow}>
+                <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>2. Instant Booking</Text>
+                <View style={styles.instantBadge}>
+                  <Ionicons name="flash" size={12} color="#FFFFFF" />
+                  <Text style={styles.instantBadgeText}>INSTANT</Text>
+                </View>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>Start Time</Text>
-                <TouchableOpacity
-                  style={[
-                    styles.timeDropdownButton,
-                    checkingAvailability && styles.timeDropdownDisabled,
-                  ]}
-                  onPress={() => setShowTimeModal(true)}
-                  activeOpacity={0.7}
-                  disabled={checkingAvailability}
-                >
-                  <View style={styles.timeDropdownContent}>
-                    {checkingAvailability ? (
-                      <ActivityIndicator size="small" color={colors.accent} />
-                    ) : (
-                      <Ionicons
-                        name="time-outline"
-                        size={16}
-                        color={startTime ? colors.accent : colors.textMuted}
-                      />
-                    )}
-                    <Text
-                      style={[
-                        styles.timeDropdownText,
-                        !startTime && styles.timeDropdownPlaceholder,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {checkingAvailability
-                        ? 'Checking...'
-                        : startTime || 'Select Time'}
+
+              <View style={styles.instantInfoCard}>
+                <View style={styles.instantInfoRow}>
+                  <View style={styles.instantIconCircle}>
+                    <Ionicons name="flash" size={18} color={colors.accentDark} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.instantInfoTitle}>Immediate Dispatch (Today)</Text>
+                    <Text style={styles.instantInfoSub}>
+                      Starts immediately at current date & time ({getCurrentISTDateAndTime().dateStr},{' '}
+                      {getCurrentISTDateAndTime().timeStr})
                     </Text>
                   </View>
-                  <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
-                </TouchableOpacity>
+                </View>
+
+                <View style={styles.instantStatusRow}>
+                  {checkingInstantAvailability ? (
+                    <>
+                      <ActivityIndicator size="small" color={colors.accent} />
+                      <Text style={styles.instantStatusChecking}>
+                        Checking live worker availability...
+                      </Text>
+                    </>
+                  ) : instantAvailable === true ? (
+                    <>
+                      <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+                      <Text style={styles.instantStatusAvailable}>
+                        {instantAvailabilityMsg || 'Available for immediate booking'}
+                      </Text>
+                    </>
+                  ) : instantAvailable === false ? (
+                    <>
+                      <Ionicons name="alert-circle" size={16} color={colors.error} />
+                      <Text style={styles.instantStatusUnavailable}>
+                        {instantAvailabilityMsg || 'Currently unavailable for instant booking'}
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <Ionicons name="information-circle-outline" size={16} color={colors.textSecondary} />
+                      <Text style={styles.instantStatusChecking}>
+                        {instantAvailabilityMsg || 'Ready for instant booking request'}
+                      </Text>
+                    </>
+                  )}
+                </View>
+              </View>
+
+              <Text style={styles.fieldLabel}>Estimated Duration</Text>
+              <View style={styles.durationSelector}>
+                {[1, 2, 3, 4, 6].map((hrs) => (
+                  <TouchableOpacity
+                    key={hrs}
+                    style={[styles.durationChip, duration === hrs && styles.durationChipActive]}
+                    onPress={() => handleDurationChange(hrs)}
+                  >
+                    <Text style={[styles.durationChipText, duration === hrs && styles.durationChipTextActive]}>
+                      {hrs} {hrs === 1 ? 'hr' : 'hrs'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
               </View>
             </View>
+          ) : (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>2. Schedule Date & Time</Text>
+              <View style={styles.dateTimeGrid}>
+                <View style={{ flex: 1 }}>
+                  <AppInput
+                    label="Date"
+                    placeholder="YYYY-MM-DD"
+                    value={date}
+                    onChangeText={handleDateChange}
+                    icon="calendar-outline"
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.fieldLabel}>Start Time</Text>
+                  <TouchableOpacity
+                    style={[
+                      styles.timeDropdownButton,
+                      checkingAvailability && styles.timeDropdownDisabled,
+                    ]}
+                    onPress={() => setShowTimeModal(true)}
+                    activeOpacity={0.7}
+                    disabled={checkingAvailability}
+                  >
+                    <View style={styles.timeDropdownContent}>
+                      {checkingAvailability ? (
+                        <ActivityIndicator size="small" color={colors.accent} />
+                      ) : (
+                        <Ionicons
+                          name="time-outline"
+                          size={16}
+                          color={startTime ? colors.accent : colors.textMuted}
+                        />
+                      )}
+                      <Text
+                        style={[
+                          styles.timeDropdownText,
+                          !startTime && styles.timeDropdownPlaceholder,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {checkingAvailability
+                          ? 'Checking...'
+                          : startTime || 'Select Time'}
+                      </Text>
+                    </View>
+                    <Ionicons name="chevron-down" size={14} color={colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
 
-            <View style={styles.slotSummaryRow}>
-              <Text style={styles.slotCountText}>
-                {checkingAvailability
-                  ? 'Verifying slot availability...'
-                  : `${availableSlotsCount} slot(s) available for ${date}`}
-              </Text>
-              {availableSlotsCount === 0 && !checkingAvailability && (
-                <TouchableOpacity
-                  onPress={() => {
-                    const nextDay = new Date(date);
-                    nextDay.setDate(nextDay.getDate() + 1);
-                    setDate(nextDay.toISOString().split('T')[0]);
-                  }}
-                >
-                  <Text style={styles.nextDayText}>Try Next Day →</Text>
-                </TouchableOpacity>
-              )}
-            </View>
+              <View style={styles.slotSummaryRow}>
+                <Text style={styles.slotCountText}>
+                  {checkingAvailability
+                    ? 'Verifying slot availability...'
+                    : `${availableSlotsCount} slot(s) available for ${date}`}
+                </Text>
+                {availableSlotsCount === 0 && !checkingAvailability && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      const nextDay = new Date(date);
+                      nextDay.setDate(nextDay.getDate() + 1);
+                      setDate(nextDay.toISOString().split('T')[0]);
+                    }}
+                  >
+                    <Text style={styles.nextDayText}>Try Next Day →</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
 
-            <Text style={styles.fieldLabel}>Estimated Duration</Text>
-            <View style={styles.durationSelector}>
-              {[1, 2, 3, 4, 6].map((hrs) => (
-                <TouchableOpacity
-                  key={hrs}
-                  style={[styles.durationChip, duration === hrs && styles.durationChipActive]}
-                  onPress={() => handleDurationChange(hrs)}
-                >
-                  <Text style={[styles.durationChipText, duration === hrs && styles.durationChipTextActive]}>
-                    {hrs} {hrs === 1 ? 'hr' : 'hrs'}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+              <Text style={styles.fieldLabel}>Estimated Duration</Text>
+              <View style={styles.durationSelector}>
+                {[1, 2, 3, 4, 6].map((hrs) => (
+                  <TouchableOpacity
+                    key={hrs}
+                    style={[styles.durationChip, duration === hrs && styles.durationChipActive]}
+                    onPress={() => handleDurationChange(hrs)}
+                  >
+                    <Text style={[styles.durationChipText, duration === hrs && styles.durationChipTextActive]}>
+                      {hrs} {hrs === 1 ? 'hr' : 'hrs'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
-          </View>
+          )}
 
           {/* Address Details & Location Selection */}
           <View style={styles.section}>
@@ -999,7 +1280,11 @@ export default function CreateBookingScreen() {
           variant="primary"
           icon="checkmark-circle-outline"
           loading={submitting}
-          disabled={submitting || checkingAvailability}
+          disabled={
+            submitting ||
+            (bookingMode === 'SCHEDULED' && checkingAvailability) ||
+            (bookingMode === 'INSTANT' && checkingInstantAvailability)
+          }
           onPress={handleConfirmBooking}
           fullWidth={false}
           style={styles.confirmButton}
@@ -1147,6 +1432,76 @@ export default function CreateBookingScreen() {
           source: locationSource,
         }}
       />
+      {/* Instant Booking Confirmation Modal */}
+      <Modal
+        visible={!!instantConfirmedBooking}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          const bId = instantConfirmedBooking?.bookingId;
+          setInstantConfirmedBooking(null);
+          if (bId) {
+            router.replace({
+              pathname: '/(customer)/booking/payment/[id]',
+              params: { id: bId },
+            } as any);
+          }
+        }}
+      >
+        <View style={styles.confirmModalBackdrop}>
+          <View style={styles.confirmModalCard}>
+            <View style={styles.confirmIconCircle}>
+              <Ionicons name="checkmark-circle" size={44} color={colors.success} />
+            </View>
+            <View style={styles.instantBadge}>
+              <Ionicons name="flash" size={12} color="#FFFFFF" />
+              <Text style={styles.instantBadgeText}>INSTANT BOOKING CREATED</Text>
+            </View>
+            <Text style={styles.confirmModalTitle}>Booking Confirmed!</Text>
+            <Text style={styles.confirmModalSub}>
+              Your instant service request with {workerName} has been created.
+            </Text>
+
+            <View style={styles.confirmIdBox}>
+              <Text style={styles.confirmIdLabel}>Booking ID</Text>
+              <Text style={styles.confirmIdValue}>
+                {instantConfirmedBooking?.bookingNumber}
+              </Text>
+              <Text style={styles.confirmAmountText}>
+                Total Amount: ₹{instantConfirmedBooking?.totalAmount}
+              </Text>
+            </View>
+
+            <AppButton
+              title="Proceed to Payment"
+              variant="primary"
+              icon="card-outline"
+              onPress={() => {
+                const bId = instantConfirmedBooking?.bookingId;
+                setInstantConfirmedBooking(null);
+                if (bId) {
+                  router.replace({
+                    pathname: '/(customer)/booking/payment/[id]',
+                    params: { id: bId },
+                  } as any);
+                }
+              }}
+              style={{ marginBottom: spacing.sm }}
+            />
+
+            <TouchableOpacity
+              style={styles.viewBookingsLinkBtn}
+              onPress={() => {
+                setInstantConfirmedBooking(null);
+                router.replace('/(customer)/bookings');
+              }}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.viewBookingsLinkText}>View My Bookings</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1657,5 +2012,212 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: typography.sizes.xs,
     fontWeight: typography.weights.bold,
+  },
+  modeSelectorCard: {
+    flexDirection: 'row',
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: 5,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    marginBottom: spacing.md,
+    gap: 6,
+    ...shadows.sm,
+  },
+  modeTab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.md,
+    gap: 6,
+    backgroundColor: colors.surface,
+  },
+  modeTabActive: {
+    backgroundColor: colors.accent,
+    ...shadows.sm,
+  },
+  modeTabText: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  modeTabTextActive: {
+    color: '#FFFFFF',
+  },
+  instantHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: spacing.sm,
+  },
+  instantBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.accent,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: radius.full,
+  },
+  instantBadgeText: {
+    fontSize: 10,
+    fontWeight: typography.weights.bold,
+    color: '#FFFFFF',
+    letterSpacing: 0.4,
+  },
+  instantInfoCard: {
+    backgroundColor: colors.accentLight,
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    gap: spacing.sm,
+  },
+  instantInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  instantIconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...shadows.sm,
+  },
+  instantInfoTitle: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  instantInfoSub: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  instantStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: '#FED7AA',
+  },
+  instantStatusChecking: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    flex: 1,
+  },
+  instantStatusAvailable: {
+    fontSize: typography.sizes.xs,
+    fontWeight: typography.weights.semibold,
+    color: colors.success,
+    flex: 1,
+  },
+  instantStatusUnavailable: {
+    fontSize: typography.sizes.xs,
+    fontWeight: typography.weights.semibold,
+    color: colors.error,
+    flex: 1,
+  },
+  confirmModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.lg,
+  },
+  confirmModalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    padding: spacing.xl,
+    alignItems: 'center',
+    ...shadows.md,
+  },
+  confirmIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: colors.successLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.sm,
+  },
+  confirmModalTitle: {
+    fontSize: typography.sizes.xl,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+    marginTop: spacing.sm,
+  },
+  confirmModalSub: {
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: spacing.md,
+  },
+  confirmIdBox: {
+    width: '100%',
+    backgroundColor: colors.surfaceSecondary,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    alignItems: 'center',
+    marginBottom: spacing.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  confirmIdLabel: {
+    fontSize: 11,
+    fontWeight: typography.weights.semibold,
+    color: colors.textSecondary,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  confirmIdValue: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+    marginTop: 2,
+  },
+  confirmAmountText: {
+    fontSize: typography.sizes.xs,
+    fontWeight: typography.weights.semibold,
+    color: colors.accentDark,
+    marginTop: 4,
+  },
+  viewBookingsLinkBtn: {
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+  },
+  viewBookingsLinkText: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.accentDark,
+  },
+  subcategoryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    backgroundColor: colors.accentLight,
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    borderRadius: radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginBottom: spacing.sm,
+  },
+  subcategoryPillText: {
+    fontSize: 11.5,
+    fontWeight: typography.weights.bold,
+    color: colors.accentDark,
   },
 });

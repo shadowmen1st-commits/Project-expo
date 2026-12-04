@@ -6,6 +6,13 @@ const serviceCategorySchema = new Schema({
     icon: { type: String, default: 'wrench' }, // lucide icon name or image path
     image: { type: String },
     parentCategory: { type: Schema.Types.ObjectId, ref: 'ServiceCategory' },
+    subcategories: [
+        {
+            name: { type: String, required: true, trim: true },
+            slug: { type: String, required: true, lowercase: true, trim: true },
+            description: { type: String, trim: true },
+        },
+    ],
     requiredDocuments: [{ type: String }],
     requiredSkills: [{ type: String }],
     minimumExperience: { type: Number, default: 0 },

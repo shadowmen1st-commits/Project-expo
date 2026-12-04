@@ -99,6 +99,7 @@ export const createBooking = async (req, res, next) => {
             bookingDate: inputBookingDate,
             bookingTime: inputBookingTime,
             pricingType,
+            bookingType,
             customerNotes,
             couponCode,
         } = validatedData;
@@ -316,6 +317,7 @@ export const createBooking = async (req, res, next) => {
             bookingTime: finalBookingTime,
             durationMinutes,
             pricingType,
+            bookingType: bookingType || 'SCHEDULED',
             baseAmount: priceDetails.baseAmount,
             platformFee: priceDetails.platformFee,
             taxAmount: priceDetails.taxAmount,

@@ -6,6 +6,7 @@ import {
     getCompanyMe,
     getCompanyProfile,
     updateCompanyProfile,
+    getApprovedBusinesses,
     createJob,
     getCompanyJobs,
     getCompanyJobById,
@@ -53,6 +54,9 @@ const requireCompanyRole = (req, res, next) => {
     }
     next();
 };
+
+// Public approved businesses directory (safe DTO without private owner details)
+router.get('/approved', getApprovedBusinesses);
 
 // Auth
 router.post('/register', registerCompany);

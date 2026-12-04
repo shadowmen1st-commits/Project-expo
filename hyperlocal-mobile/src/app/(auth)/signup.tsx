@@ -122,7 +122,7 @@ export default function SignupScreen() {
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.headerContainer}>
-            <Text style={styles.welcomeText}>Join SHADOWMEN 🚀</Text>
+            <Text style={styles.welcomeText}>Join SHADOWMEN</Text>
             <Text style={styles.subtitleText}>Create your account to start booking or offering services</Text>
           </View>
 
@@ -162,7 +162,7 @@ export default function SignupScreen() {
                 color={role === 'WORKER' ? colors.primaryDark : colors.textMuted}
               />
               <Text style={[styles.roleText, role === 'WORKER' && styles.roleTextActive]}>
-                Worker Pro
+                Worker
               </Text>
             </TouchableOpacity>
           </View>

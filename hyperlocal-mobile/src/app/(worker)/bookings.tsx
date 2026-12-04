@@ -14,6 +14,7 @@ import { MobileHeader } from '../../components/MobileHeader';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import Badge from '../../components/Badge';
+import { BookingStatusTimeline } from '../../components/BookingStatusTimeline';
 import { AppButton } from '../../components/AppButton';
 import { Ionicons } from '@expo/vector-icons';
 import api, { SOCKET_BASE_URL } from '../../config/api';
@@ -37,6 +38,7 @@ export default function WorkerBookingsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [expandedProgressId, setExpandedProgressId] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<'AUTH_ERROR' | 'SERVER_ERROR' | null>(null);
 
   const socketRef = useRef<Socket | null>(null);
@@ -279,6 +281,29 @@ export default function WorkerBookingsScreen() {
                   <View style={styles.notesBox}>
                     <Text style={styles.notesText}>Note: "{item.customerNotes}"</Text>
                   </View>
+                ) : null}
+
+                {/* Work Progress & Status Timeline Toggle */}
+                <TouchableOpacity
+                  style={styles.progressToggleBtn}
+                  onPress={() =>
+                    setExpandedProgressId((prev) => (prev === bookingId ? null : bookingId))
+                  }
+                  activeOpacity={0.75}
+                >
+                  <Ionicons name="list-outline" size={14} color={colors.accentDark} />
+                  <Text style={styles.progressToggleText}>
+                    {expandedProgressId === bookingId ? 'Hide Work Progress' : 'Update Status / View Progress'}
+                  </Text>
+                  <Ionicons
+                    name={expandedProgressId === bookingId ? 'chevron-up' : 'chevron-down'}
+                    size={14}
+                    color={colors.accentDark}
+                  />
+                </TouchableOpacity>
+
+                {expandedProgressId === bookingId ? (
+                  <BookingStatusTimeline booking={item} compact />
                 ) : null}
 
                 {/* Footer & Actions */}
@@ -538,5 +563,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#16A34A',
+  },
+  progressToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 7,
+    paddingHorizontal: 10,
+    backgroundColor: colors.accentLight,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    marginTop: 6,
+    marginBottom: 4,
+  },
+  progressToggleText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: typography.weights.bold,
+    color: colors.accentDark,
   },
 });

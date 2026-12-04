@@ -18,8 +18,16 @@ import { getCanonicalWorkerId, isValidObjectId, normalizeWorkerData } from '../.
 import { resolveWorkerImage } from '../../../utils/imageUtils';
 
 export default function WorkerDetailScreen() {
-  const { id } = useLocalSearchParams();
+  const {
+    id,
+    bookingType: bookingTypeParam,
+    subcategory: subcategoryParam,
+    categoryName: categoryNameParam,
+  } = useLocalSearchParams();
   const router = useRouter();
+  const rawBookingType = Array.isArray(bookingTypeParam) ? bookingTypeParam[0] : bookingTypeParam;
+  const rawSubcategory = Array.isArray(subcategoryParam) ? subcategoryParam[0] : subcategoryParam;
+  const rawCategoryName = Array.isArray(categoryNameParam) ? categoryNameParam[0] : categoryNameParam;
 
   const [worker, setWorker] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -209,7 +217,15 @@ export default function WorkerDetailScreen() {
           icon="calendar-outline"
           onPress={() => {
             if (targetWorkerId && isValidObjectId(targetWorkerId)) {
-              router.push(`/(customer)/booking/${targetWorkerId}`);
+              router.push({
+                pathname: '/(customer)/booking/[workerId]',
+                params: {
+                  workerId: targetWorkerId,
+                  ...(rawBookingType ? { bookingType: rawBookingType } : {}),
+                  ...(rawSubcategory ? { subcategory: rawSubcategory } : {}),
+                  ...(rawCategoryName ? { categoryName: rawCategoryName } : {}),
+                },
+              } as any);
             } else {
               setError('Unable to book this worker due to missing canonical ID.');
             }

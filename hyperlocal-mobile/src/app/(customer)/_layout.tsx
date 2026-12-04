@@ -63,7 +63,18 @@ export default function CustomerLayout() {
         }}
       />
 
-      {/* 3. Customer Bookings */}
+      {/* 3. Search Workers */}
+      <Tabs.Screen
+        name="workers"
+        options={{
+          title: 'Search',
+          tabBarIcon: ({ color, focused }) => (
+            <Ionicons name={focused ? 'search' : 'search-outline'} size={22} color={color} />
+          ),
+        }}
+      />
+
+      {/* 4. Customer Bookings */}
       <Tabs.Screen
         name="bookings"
         options={{
@@ -74,7 +85,7 @@ export default function CustomerLayout() {
         }}
       />
 
-      {/* 4. Customer Profile */}
+      {/* 5. Customer Profile */}
       <Tabs.Screen
         name="profile"
         options={{
@@ -86,7 +97,6 @@ export default function CustomerLayout() {
       />
 
       {/* Hidden routes without bottom tabs */}
-      <Tabs.Screen name="workers" options={{ href: null }} />
       <Tabs.Screen name="worker/[id]" options={{ href: null }} />
       <Tabs.Screen name="booking/[workerId]" options={{ href: null }} />
       <Tabs.Screen name="booking/details/[id]" options={{ href: null }} />

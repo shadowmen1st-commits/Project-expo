@@ -211,22 +211,38 @@ export class AvailabilityService {
         const bufferedEnd = new Date(endDate.getTime() + bufferMs);
 
         const overlappingBooking = await Booking.findOne({
-            $or: [
-                { workerId: resolvedWorkerUserId },
-                { workerId: workerProfile._id }
+            $and: [
+                {
+                    $or: [
+                        { workerId: resolvedWorkerUserId },
+                        { workerId: workerProfile._id }
+                    ],
+                },
+                {
+                    bookingStatus: {
+                        $in: [
+                            'REQUESTED',
+                            'PAYMENT_PENDING',
+                            'PAID',
+                            'CONFIRMED',
+                            'ASSIGNED',
+                            'ACCEPTED',
+                            'WORKER_EN_ROUTE',
+                            'ARRIVED',
+                            'STARTED',
+                            'IN_PROGRESS',
+                            'COMPLETION_REQUESTED'
+                        ]
+                    },
+                },
+                {
+                    $or: [
+                        { expiresAt: { $exists: false } },
+                        { expiresAt: null },
+                        { expiresAt: { $gt: now } },
+                    ],
+                },
             ],
-            bookingStatus: {
-                $in: [
-                    'CONFIRMED',
-                    'ASSIGNED',
-                    'ACCEPTED',
-                    'WORKER_EN_ROUTE',
-                    'ARRIVED',
-                    'STARTED',
-                    'IN_PROGRESS',
-                    'COMPLETION_REQUESTED'
-                ]
-            },
             scheduledStart: { $lt: bufferedEnd },
             scheduledEnd: { $gt: bufferedStart },
         });

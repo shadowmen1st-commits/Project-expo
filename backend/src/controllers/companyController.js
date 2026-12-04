@@ -25,6 +25,16 @@ const validatePassword = (p) => {
     return typeof p === 'string' && p.length >= 8 && /[A-Za-z]/.test(p) && /\d/.test(p);
 };
 
+const isValidLogoValue = (val) => {
+    if (typeof val !== 'string') return false;
+    const trimmed = val.trim();
+    if (!trimmed) return false;
+    if (trimmed.length > 2_000_000) return false; // ~1.5MB base64 cap
+    if (/^https?:\/\//i.test(trimmed)) return true;
+    if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) return true;
+    return false;
+};
+
 export const registerCompany = async (req, res, next) => {
     const emailLower = typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim() : '';
     console.log(`[COMPANY_REGISTER_START] email=${emailLower}`);
@@ -46,7 +56,18 @@ export const registerCompany = async (req, res, next) => {
             confirmPassword,
             authorizedPersonName,
             authorizedPersonPhone,
-            panNumber
+            panNumber,
+            logo,
+            workDescription,
+            previousWorkExperience,
+            previousWorkplaces,
+            servicesOffered,
+            serviceArea,
+            preferredWorkerGender,
+            workTiming,
+            employmentType,
+            availableDays,
+            expectedPayment,
         } = req.body || {};
 
         // 1. Validate Company Name
@@ -106,6 +127,15 @@ export const registerCompany = async (req, res, next) => {
 
         if (trimmedPan && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(trimmedPan)) {
             return res.status(400).json({ statusCode: 400, errorCode: 'VALIDATION_ERROR', message: 'Invalid PAN format. Expected 10-character alphanumeric PAN.' });
+        }
+
+        // 6b. Validate optional Logo
+        let sanitizedLogo = undefined;
+        if (logo !== undefined && logo !== null && String(logo).trim() !== '') {
+            if (!isValidLogoValue(logo)) {
+                return res.status(400).json({ statusCode: 400, errorCode: 'VALIDATION_ERROR', message: 'Invalid business logo format or size exceeds 1.5MB.' });
+            }
+            sanitizedLogo = String(logo).trim();
         }
 
         // 7. Duplicate Checks
@@ -169,6 +199,17 @@ export const registerCompany = async (req, res, next) => {
                 authorizedPersonName: (typeof authorizedPersonName === 'string' && authorizedPersonName.trim()) || trimmedCompanyName,
                 authorizedPersonPhone: (typeof authorizedPersonPhone === 'string' && authorizedPersonPhone.trim()) || trimmedPhone,
                 panNumber: trimmedPan,
+                logo: sanitizedLogo,
+                workDescription: typeof workDescription === 'string' ? workDescription.trim() : undefined,
+                previousWorkExperience: typeof previousWorkExperience === 'string' ? previousWorkExperience.trim() : undefined,
+                previousWorkplaces: Array.isArray(previousWorkplaces) ? previousWorkplaces.map((w) => String(w).trim()).filter(Boolean) : [],
+                servicesOffered: Array.isArray(servicesOffered) ? servicesOffered.map((s) => String(s).trim()).filter(Boolean) : [],
+                serviceArea: typeof serviceArea === 'string' ? serviceArea.trim() : undefined,
+                preferredWorkerGender: ['ANY', 'MALE', 'FEMALE'].includes(preferredWorkerGender) ? preferredWorkerGender : 'ANY',
+                workTiming: typeof workTiming === 'string' ? workTiming.trim() : undefined,
+                employmentType: ['PART_TIME', 'FULL_TIME', 'BOTH'].includes(employmentType) ? employmentType : 'PART_TIME',
+                availableDays: Array.isArray(availableDays) ? availableDays.map((d) => String(d).trim()).filter(Boolean) : [],
+                expectedPayment: typeof expectedPayment === 'string' ? expectedPayment.trim() : undefined,
                 verificationStatus: 'PENDING'
             });
 
@@ -280,7 +321,31 @@ export const getCompanyProfile = async (req, res, next) => {
 
 export const updateCompanyProfile = async (req, res, next) => {
     try {
-        const { companyName, phone, address, city, state, pincode, businessType, description, gstNumber, website } = req.body;
+        const {
+            companyName,
+            phone,
+            address,
+            city,
+            state,
+            pincode,
+            businessType,
+            description,
+            gstNumber,
+            website,
+            authorizedPersonName,
+            authorizedPersonPhone,
+            logo,
+            workDescription,
+            previousWorkExperience,
+            previousWorkplaces,
+            servicesOffered,
+            serviceArea,
+            preferredWorkerGender,
+            workTiming,
+            employmentType,
+            availableDays,
+            expectedPayment,
+        } = req.body;
         const profile = await CompanyProfile.findOne({ userId: req.user.userId });
         if (!profile) {
             return res.status(404).json({ success: false, message: 'Profile not found.' });
@@ -296,6 +361,27 @@ export const updateCompanyProfile = async (req, res, next) => {
         if (description) profile.description = description;
         if (gstNumber) profile.gstNumber = gstNumber;
         if (website) profile.website = website;
+        if (authorizedPersonName) profile.authorizedPersonName = authorizedPersonName;
+        if (authorizedPersonPhone) profile.authorizedPersonPhone = authorizedPersonPhone;
+        if (logo !== undefined) {
+            if (logo === null || String(logo).trim() === '') {
+                profile.logo = undefined;
+            } else if (isValidLogoValue(logo)) {
+                profile.logo = String(logo).trim();
+            } else {
+                return res.status(400).json({ success: false, message: 'Invalid business logo format or size exceeds 1.5MB.' });
+            }
+        }
+        if (workDescription !== undefined) profile.workDescription = String(workDescription).trim();
+        if (previousWorkExperience !== undefined) profile.previousWorkExperience = String(previousWorkExperience).trim();
+        if (Array.isArray(previousWorkplaces)) profile.previousWorkplaces = previousWorkplaces.map((w) => String(w).trim()).filter(Boolean);
+        if (Array.isArray(servicesOffered)) profile.servicesOffered = servicesOffered.map((s) => String(s).trim()).filter(Boolean);
+        if (serviceArea !== undefined) profile.serviceArea = String(serviceArea).trim();
+        if (['ANY', 'MALE', 'FEMALE'].includes(preferredWorkerGender)) profile.preferredWorkerGender = preferredWorkerGender;
+        if (workTiming !== undefined) profile.workTiming = String(workTiming).trim();
+        if (['PART_TIME', 'FULL_TIME', 'BOTH'].includes(employmentType)) profile.employmentType = employmentType;
+        if (Array.isArray(availableDays)) profile.availableDays = availableDays.map((d) => String(d).trim()).filter(Boolean);
+        if (expectedPayment !== undefined) profile.expectedPayment = String(expectedPayment).trim();
 
         await profile.save();
 
@@ -305,6 +391,25 @@ export const updateCompanyProfile = async (req, res, next) => {
         }
 
         return res.status(200).json({ success: true, message: 'Profile updated successfully.', profile });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getApprovedBusinesses = async (_req, res, next) => {
+    try {
+        const businesses = await CompanyProfile.find({
+            verificationStatus: { $in: ['APPROVED', 'VERIFIED'] },
+        })
+            .select('companyName logo businessType city state serviceArea description workDescription previousWorkExperience previousWorkplaces servicesOffered preferredWorkerGender workTiming employmentType availableDays expectedPayment verificationStatus createdAt')
+            .sort({ createdAt: -1 })
+            .lean();
+
+        return res.status(200).json({
+            success: true,
+            count: businesses.length,
+            businesses,
+        });
     } catch (error) {
         next(error);
     }

@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MobileHeader } from '../../components/MobileHeader';
@@ -51,8 +52,12 @@ export default function CompanyProfileScreen() {
           <>
             <View style={styles.card}>
               <View style={styles.headerRow}>
-                <View style={styles.iconBox}>
-                  <Ionicons name="business" size={28} color="#16A34A" />
+                <View style={[styles.iconBox, { overflow: 'hidden' }]}>
+                  {profile?.logo ? (
+                    <Image source={{ uri: profile.logo }} style={{ width: '100%', height: '100%', resizeMode: 'cover' }} />
+                  ) : (
+                    <Ionicons name="business" size={28} color="#16A34A" />
+                  )}
                 </View>
                 <View style={{ flex: 1, marginLeft: 12 }}>
                   <Text style={styles.companyName}>{profile?.companyName || user?.name}</Text>
@@ -127,6 +132,62 @@ export default function CompanyProfileScreen() {
                 <Text style={styles.infoLabel}>Address</Text>
                 <Text style={styles.infoVal}>{profile?.address || 'N/A'}</Text>
               </View>
+
+              {profile?.businessType ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Business Type</Text>
+                  <Text style={styles.infoVal}>{profile.businessType}</Text>
+                </View>
+              ) : null}
+
+              {profile?.workDescription ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Available Work</Text>
+                  <Text style={styles.infoVal}>{profile.workDescription}</Text>
+                </View>
+              ) : null}
+
+              {profile?.workTiming ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Work Timing</Text>
+                  <Text style={styles.infoVal}>{profile.workTiming}</Text>
+                </View>
+              ) : null}
+
+              {profile?.employmentType ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Employment Type</Text>
+                  <Text style={styles.infoVal}>{profile.employmentType.replace('_', ' ')}</Text>
+                </View>
+              ) : null}
+
+              {profile?.expectedPayment ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Expected Payment</Text>
+                  <Text style={styles.infoVal}>{profile.expectedPayment}</Text>
+                </View>
+              ) : null}
+
+              {profile?.previousWorkExperience ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Work Experience</Text>
+                  <Text style={styles.infoVal}>{profile.previousWorkExperience}</Text>
+                </View>
+              ) : null}
+
+              {Array.isArray(profile?.previousWorkplaces) && profile.previousWorkplaces.length > 0 ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Previous Workplaces</Text>
+                  <Text style={styles.infoVal}>{profile.previousWorkplaces.join(', ')}</Text>
+                </View>
+              ) : null}
+
+              {profile?.serviceArea ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Service Area</Text>
+                  <Text style={styles.infoVal}>{profile.serviceArea}</Text>
+                </View>
+              ) : null}
             </View>
 
             <View style={{ marginTop: 24 }}>

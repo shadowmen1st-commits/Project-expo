@@ -17,6 +17,7 @@ import { AppButton } from '../../components/AppButton';
 import { AppInput } from '../../components/AppInput';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import * as WebBrowser from 'expo-web-browser';
 import api from '../../config/api';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
 
@@ -148,40 +149,146 @@ export default function CustomerProfileScreen() {
     }
   };
 
+  const openPolicyUrl = async (url: string, title: string, fallbackMessage: string) => {
+    try {
+      await WebBrowser.openBrowserAsync(url);
+    } catch {
+      Alert.alert(title, fallbackMessage);
+    }
+  };
+
+  const guestMenuItems: {
+    key: string;
+    title: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    onPress: () => void;
+  }[] = [
+    {
+      key: 'privacy',
+      title: 'Privacy Policy',
+      icon: 'shield-checkmark-outline',
+      onPress: () =>
+        openPolicyUrl(
+          'https://www.shadowmen.in/privacy-policy',
+          'Privacy Policy',
+          'Visit https://www.shadowmen.in/privacy-policy to view our Privacy Policy.'
+        ),
+    },
+    {
+      key: 'terms',
+      title: 'Terms & Conditions',
+      icon: 'document-text-outline',
+      onPress: () =>
+        openPolicyUrl(
+          'https://www.shadowmen.in/terms',
+          'Terms & Conditions',
+          'Visit https://www.shadowmen.in/terms to view our Terms & Conditions.'
+        ),
+    },
+    {
+      key: 'refund',
+      title: 'Refund & Cancellation Policy',
+      icon: 'receipt-outline',
+      onPress: () =>
+        openPolicyUrl(
+          'https://www.shadowmen.in/refund-policy',
+          'Refund & Cancellation Policy',
+          'Full refunds apply when a professional cancels or does not arrive. Visit https://www.shadowmen.in for details.'
+        ),
+    },
+    {
+      key: 'help',
+      title: 'Help & Support',
+      icon: 'help-buoy-outline',
+      onPress: () => router.push('/(customer)/settings'),
+    },
+    {
+      key: 'about',
+      title: 'About SHADOWMEN',
+      icon: 'information-circle-outline',
+      onPress: () =>
+        Alert.alert(
+          'About SHADOWMEN',
+          'SHADOWMEN connects households and businesses with police-verified home professionals, real-time work tracking, and escrow-protected payments.'
+        ),
+    },
+  ];
+
   if (!user) {
     return (
       <View style={styles.container}>
-        <MobileHeader title="My Profile" showBack={false} />
+        <MobileHeader
+          title="My Profile"
+          showBack={false}
+          rightIcon="settings-outline"
+          rightAction={() => router.push('/(customer)/settings')}
+        />
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+          {/* Guest Explorer Card */}
           <View style={styles.profileHeroCard}>
-            <View style={{ width: 80, height: 80, borderRadius: 40, backgroundColor: colors.accentLight, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.sm }}>
-              <Ionicons name="person-outline" size={40} color={colors.accent} />
+            <View style={styles.guestAvatarCircle}>
+              <Ionicons name="person-outline" size={40} color={colors.accentDark} />
             </View>
             <Text style={styles.userName}>Guest Explorer</Text>
             <Text style={styles.userEmail}>Explore services & verified professionals</Text>
-            
-            <View style={styles.roleBadge}>
-              <Ionicons name="sparkles-outline" size={14} color={colors.accent} />
-              <Text style={styles.roleBadgeText}>GUEST MODE</Text>
+
+            <View style={styles.guestModeBadge}>
+              <Ionicons name="sparkles-outline" size={13} color={colors.accentDark} />
+              <Text style={styles.guestModeBadgeText}>GUEST MODE</Text>
             </View>
           </View>
 
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Join SHADOWMEN</Text>
-            <Text style={{ fontSize: typography.sizes.sm, color: colors.textSecondary, marginBottom: spacing.md, lineHeight: 20 }}>
-              Sign in or create an account to book verified home professionals, track real-time GPS locations, and manage safe payments.
-            </Text>
+          {/* Join SHADOWMEN Information Card */}
+          <View style={styles.joinCard}>
+            <View style={styles.joinIconBox}>
+              <Ionicons name="people" size={22} color={colors.accent} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.joinTitle}>Join SHADOWMEN</Text>
+              <Text style={styles.joinDesc}>
+                Create an account to book verified home professionals, track real-time updates, and manage safe payments.
+              </Text>
+            </View>
+          </View>
 
+          {/* Policy & Support Menu Card */}
+          <View style={styles.guestMenuCard}>
+            {guestMenuItems.map((item, idx) => {
+              const isLast = idx === guestMenuItems.length - 1;
+              return (
+                <TouchableOpacity
+                  key={item.key}
+                  style={[styles.guestMenuRow, isLast && { borderBottomWidth: 0 }]}
+                  onPress={item.onPress}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.guestMenuIconBox}>
+                    <Ionicons name={item.icon} size={19} color={colors.accentDark} />
+                  </View>
+                  <Text style={styles.guestMenuText}>{item.title}</Text>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {/* Action Buttons */}
+          <View style={styles.guestActionsCol}>
             <AppButton
               title="Sign In to Your Account"
+              icon="log-in-outline"
               onPress={() => router.push('/(auth)/login')}
               variant="primary"
+              size="lg"
+              style={styles.signInBtn}
             />
-            <View style={{ height: spacing.sm }} />
             <AppButton
               title="Create New Account"
+              icon="person-add-outline"
               onPress={() => router.push('/(auth)/signup')}
               variant="secondary"
+              size="lg"
+              style={styles.createAccountBtn}
             />
           </View>
         </ScrollView>
@@ -377,5 +484,109 @@ const styles = StyleSheet.create({
     fontSize: typography.sizes.md,
     fontWeight: typography.weights.semibold,
     color: colors.textPrimary,
+  },
+  guestAvatarCircle: {
+    width: 82,
+    height: 82,
+    borderRadius: 41,
+    backgroundColor: '#FFF5EE',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
+  },
+  guestModeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF7ED',
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    paddingHorizontal: spacing.md,
+    paddingVertical: 4,
+    borderRadius: radius.full,
+    marginTop: spacing.md,
+    gap: 5,
+  },
+  guestModeBadgeText: {
+    fontSize: 11,
+    fontWeight: typography.weights.bold,
+    color: colors.accentDark,
+    letterSpacing: 0.6,
+  },
+  joinCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    marginBottom: spacing.md,
+    gap: 12,
+    ...shadows.sm,
+  },
+  joinIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    backgroundColor: '#FFF5EE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  joinTitle: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+    marginBottom: 4,
+  },
+  joinDesc: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    lineHeight: 18,
+  },
+  guestMenuCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    marginBottom: spacing.lg,
+    ...shadows.sm,
+  },
+  guestMenuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderLight,
+  },
+  guestMenuIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#FFF7ED',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: spacing.md,
+  },
+  guestMenuText: {
+    flex: 1,
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+  },
+  guestActionsCol: {
+    gap: 10,
+    marginBottom: spacing.md,
+  },
+  signInBtn: {
+    borderRadius: radius.lg,
+  },
+  createAccountBtn: {
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
   },
 });

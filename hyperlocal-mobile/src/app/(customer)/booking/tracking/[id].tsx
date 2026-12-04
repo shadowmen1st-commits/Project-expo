@@ -17,6 +17,7 @@ import { AppButton } from '../../../../components/AppButton';
 import { EmptyState } from '../../../../components/EmptyState';
 import { ProfileAvatar } from '../../../../components/ProfileAvatar';
 import Badge from '../../../../components/Badge';
+import { BookingStatusTimeline } from '../../../../components/BookingStatusTimeline';
 import { Ionicons } from '@expo/vector-icons';
 import api, { API_BASE_URL, SOCKET_BASE_URL } from '../../../../config/api';
 import { storage } from '../../../../utils/storage';
@@ -453,6 +454,9 @@ export default function CustomerLiveTrackingScreen() {
             </View>
           </View>
         </View>
+
+        {/* Work Status Progress Timeline */}
+        <BookingStatusTimeline booking={booking} />
       </ScrollView>
     </View>
   );

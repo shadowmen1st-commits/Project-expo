@@ -7,6 +7,9 @@ import {
   TextInput,
   TouchableOpacity,
   RefreshControl,
+  Image,
+  Modal,
+  ScrollView,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MobileHeader } from '../../components/MobileHeader';
@@ -21,9 +24,19 @@ import { getCanonicalWorkerId } from '../../utils/workerUtils';
 
 export default function WorkersScreen() {
   const router = useRouter();
-  const { category: categoryParam } = useLocalSearchParams();
+  const {
+    category: categoryParam,
+    bookingType: bookingTypeParam,
+    subcategory: subcategoryParam,
+    categoryName: categoryNameParam,
+  } = useLocalSearchParams();
+  const rawBookingType = Array.isArray(bookingTypeParam) ? bookingTypeParam[0] : bookingTypeParam;
+  const rawSubcategory = Array.isArray(subcategoryParam) ? subcategoryParam[0] : subcategoryParam;
+  const rawCategoryName = Array.isArray(categoryNameParam) ? categoryNameParam[0] : categoryNameParam;
 
   const [workers, setWorkers] = useState<any[]>([]);
+  const [businesses, setBusinesses] = useState<any[]>([]);
+  const [selectedBusiness, setSelectedBusiness] = useState<any | null>(null);
   const [categories, setCategories] = useState<any[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>((categoryParam as string) || '');
   const [searchQuery, setSearchQuery] = useState('');
@@ -31,8 +44,8 @@ export default function WorkersScreen() {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  // View Mode: 'swipe' (Tinder Card Mode) vs 'list' (FlatList Mode)
-  const [viewMode, setViewMode] = useState<'swipe' | 'list'>('swipe');
+  // View Mode: 'swipe' (Tinder Card Mode) vs 'list' (FlatList Mode) vs 'businesses' (Approved Businesses)
+  const [viewMode, setViewMode] = useState<'swipe' | 'list' | 'businesses'>('swipe');
   const [shortlistedWorkers, setShortlistedWorkers] = useState<any[]>([]);
 
   useEffect(() => {
@@ -48,9 +61,10 @@ export default function WorkersScreen() {
       if (selectedCategory) params.categoryId = selectedCategory;
       if (searchQuery.trim()) params.query = searchQuery.trim();
 
-      const [wRes, cRes] = await Promise.allSettled([
+      const [wRes, cRes, bRes] = await Promise.allSettled([
         api.get('/workers/search', { params }),
         api.get('/categories'),
+        api.get('/company/approved'),
       ]);
 
       if (wRes.status === 'fulfilled' && wRes.value.data) {
@@ -65,6 +79,13 @@ export default function WorkersScreen() {
           ? cRes.value.data
           : cRes.value.data.categories || cRes.value.data.data || [];
         setCategories(cats);
+      }
+
+      if (bRes.status === 'fulfilled' && bRes.value.data) {
+        const bList = Array.isArray(bRes.value.data?.businesses)
+          ? bRes.value.data.businesses
+          : [];
+        setBusinesses(bList);
       }
     } catch (err: any) {
       setError('Unable to load worker listings. Please check connection and try again.');
@@ -93,12 +114,32 @@ export default function WorkersScreen() {
 
   const handleSelectWorker = (worker: any) => {
     const canonicalId = getCanonicalWorkerId(worker);
-    if (canonicalId) router.push(`/(customer)/worker/${canonicalId}`);
+    if (canonicalId) {
+      router.push({
+        pathname: '/(customer)/worker/[id]',
+        params: {
+          id: canonicalId,
+          ...(rawBookingType ? { bookingType: rawBookingType } : {}),
+          ...(rawSubcategory ? { subcategory: rawSubcategory } : {}),
+          ...(rawCategoryName ? { categoryName: rawCategoryName } : {}),
+        },
+      } as any);
+    }
   };
 
   const handleBookWorker = (worker: any) => {
     const canonicalId = getCanonicalWorkerId(worker);
-    if (canonicalId) router.push(`/(customer)/booking/${canonicalId}`);
+    if (canonicalId) {
+      router.push({
+        pathname: '/(customer)/booking/[workerId]',
+        params: {
+          workerId: canonicalId,
+          ...(rawBookingType ? { bookingType: rawBookingType } : {}),
+          ...(rawSubcategory ? { subcategory: rawSubcategory } : {}),
+          ...(rawCategoryName ? { categoryName: rawCategoryName } : {}),
+        },
+      } as any);
+    }
   };
 
   return (
@@ -142,6 +183,14 @@ export default function WorkersScreen() {
           >
             <Ionicons name="list-outline" size={18} color={viewMode === 'list' ? colors.accent : colors.textMuted} />
           </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.segmentBtn, viewMode === 'businesses' && styles.segmentBtnActive]}
+            onPress={() => setViewMode('businesses')}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="business-outline" size={18} color={viewMode === 'businesses' ? colors.accent : colors.textMuted} />
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -183,6 +232,81 @@ export default function WorkersScreen() {
           actionTitle="Retry Search"
           onAction={fetchWorkers}
         />
+      ) : viewMode === 'businesses' ? (
+        businesses.length === 0 ? (
+          <EmptyState
+            icon="business-outline"
+            title="No Approved Businesses Yet"
+            description="Approved registered businesses will appear here once verified by Admin."
+            actionTitle="View Professionals"
+            onAction={() => setViewMode('swipe')}
+          />
+        ) : (
+          <FlatList
+            data={businesses}
+            keyExtractor={(item, idx) => String(item._id || item.companyName || idx)}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            refreshControl={
+              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primaryDark]} />
+            }
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                style={styles.bizCard}
+                onPress={() => setSelectedBusiness(item)}
+                activeOpacity={0.85}
+              >
+                <View style={styles.bizHeader}>
+                  <View style={styles.bizLogoBox}>
+                    {item.logo ? (
+                      <Image source={{ uri: item.logo }} style={styles.bizLogoImg} />
+                    ) : (
+                      <Ionicons name="business" size={24} color={colors.accentDark} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1, marginLeft: 12 }}>
+                    <Text style={styles.bizName}>{item.companyName}</Text>
+                    <Text style={styles.bizType}>
+                      {item.businessType}
+                      {item.city ? ` • ${item.city}${item.state ? `, ${item.state}` : ''}` : ''}
+                    </Text>
+                  </View>
+                  <View style={styles.bizVerifiedBadge}>
+                    <Ionicons name="shield-checkmark" size={12} color="#16A34A" />
+                    <Text style={styles.bizVerifiedText}>VERIFIED</Text>
+                  </View>
+                </View>
+
+                {item.workDescription ? (
+                  <Text style={styles.bizDesc} numberOfLines={2}>
+                    {item.workDescription}
+                  </Text>
+                ) : null}
+
+                <View style={styles.bizMetaRow}>
+                  {item.workTiming ? (
+                    <View style={styles.bizMetaChip}>
+                      <Ionicons name="time-outline" size={12} color={colors.accentDark} />
+                      <Text style={styles.bizMetaText}>{item.workTiming}</Text>
+                    </View>
+                  ) : null}
+                  {item.employmentType ? (
+                    <View style={styles.bizMetaChip}>
+                      <Text style={styles.bizMetaText}>
+                        {String(item.employmentType).replace('_', ' ')}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {item.expectedPayment ? (
+                    <View style={styles.bizMetaChip}>
+                      <Text style={styles.bizMetaText}>{item.expectedPayment}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              </TouchableOpacity>
+            )}
+          />
+        )
       ) : workers.length === 0 ? (
         <EmptyState
           icon="search-outline"
@@ -218,6 +342,83 @@ export default function WorkersScreen() {
           )}
         />
       )}
+
+      {/* Public Approved Business Profile Modal */}
+      <Modal
+        visible={!!selectedBusiness}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedBusiness(null)}
+      >
+        <View style={styles.bizModalBackdrop}>
+          <View style={styles.bizModalCard}>
+            <View style={styles.bizModalHeader}>
+              <View style={styles.bizLogoBox}>
+                {selectedBusiness?.logo ? (
+                  <Image source={{ uri: selectedBusiness.logo }} style={styles.bizLogoImg} />
+                ) : (
+                  <Ionicons name="business" size={26} color={colors.accentDark} />
+                )}
+              </View>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={styles.bizName}>{selectedBusiness?.companyName}</Text>
+                <Text style={styles.bizType}>{selectedBusiness?.businessType}</Text>
+              </View>
+              <TouchableOpacity onPress={() => setSelectedBusiness(null)}>
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+              {selectedBusiness?.description ? (
+                <Text style={styles.bizModalSectionText}>{selectedBusiness.description}</Text>
+              ) : null}
+              {selectedBusiness?.workDescription ? (
+                <View style={styles.bizModalRow}>
+                  <Text style={styles.bizModalLabel}>Services / Available Work</Text>
+                  <Text style={styles.bizModalVal}>{selectedBusiness.workDescription}</Text>
+                </View>
+              ) : null}
+              {selectedBusiness?.previousWorkExperience ? (
+                <View style={styles.bizModalRow}>
+                  <Text style={styles.bizModalLabel}>Work Experience</Text>
+                  <Text style={styles.bizModalVal}>{selectedBusiness.previousWorkExperience}</Text>
+                </View>
+              ) : null}
+              {Array.isArray(selectedBusiness?.previousWorkplaces) &&
+              selectedBusiness.previousWorkplaces.length > 0 ? (
+                <View style={styles.bizModalRow}>
+                  <Text style={styles.bizModalLabel}>Previous Workplaces</Text>
+                  <Text style={styles.bizModalVal}>
+                    {selectedBusiness.previousWorkplaces.join(', ')}
+                  </Text>
+                </View>
+              ) : null}
+              {selectedBusiness?.workTiming ? (
+                <View style={styles.bizModalRow}>
+                  <Text style={styles.bizModalLabel}>Working Hours</Text>
+                  <Text style={styles.bizModalVal}>{selectedBusiness.workTiming}</Text>
+                </View>
+              ) : null}
+              {selectedBusiness?.serviceArea || selectedBusiness?.city ? (
+                <View style={styles.bizModalRow}>
+                  <Text style={styles.bizModalLabel}>Service Area</Text>
+                  <Text style={styles.bizModalVal}>
+                    {selectedBusiness.serviceArea ||
+                      `${selectedBusiness.city}${selectedBusiness.state ? `, ${selectedBusiness.state}` : ''}`}
+                  </Text>
+                </View>
+              ) : null}
+              {selectedBusiness?.expectedPayment ? (
+                <View style={styles.bizModalRow}>
+                  <Text style={styles.bizModalLabel}>Expected Payment</Text>
+                  <Text style={styles.bizModalVal}>{selectedBusiness.expectedPayment}</Text>
+                </View>
+              ) : null}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -298,5 +499,121 @@ const styles = StyleSheet.create({
   listContent: {
     padding: spacing.lg,
     paddingBottom: spacing.xxxl * 2,
+  },
+  bizCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    marginBottom: spacing.md,
+  },
+  bizHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  bizLogoBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: colors.accentLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  bizLogoImg: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  bizName: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  bizType: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  bizVerifiedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+  },
+  bizVerifiedText: {
+    fontSize: 9.5,
+    fontWeight: typography.weights.bold,
+    color: '#16A34A',
+  },
+  bizDesc: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+    marginTop: spacing.sm,
+    lineHeight: 17,
+  },
+  bizMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: spacing.sm,
+  },
+  bizMetaChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.surfaceSecondary,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radius.full,
+  },
+  bizMetaText: {
+    fontSize: 11,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+  },
+  bizModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  bizModalCard: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    padding: spacing.lg,
+  },
+  bizModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+    paddingBottom: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderLight,
+  },
+  bizModalSectionText: {
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    marginBottom: spacing.md,
+    lineHeight: 19,
+  },
+  bizModalRow: {
+    marginBottom: spacing.sm,
+  },
+  bizModalLabel: {
+    fontSize: 11,
+    fontWeight: typography.weights.bold,
+    color: colors.textMuted,
+    textTransform: 'uppercase',
+  },
+  bizModalVal: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.medium,
+    color: colors.textPrimary,
+    marginTop: 2,
   },
 });

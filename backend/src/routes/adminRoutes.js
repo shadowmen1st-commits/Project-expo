@@ -28,6 +28,12 @@ import { authMiddleware } from '../middleware/auth.js';
 import { requirePermission } from '../middleware/rbac.js';
 import * as reviewController from '../controllers/reviewController.js';
 import * as communications from '../controllers/adminCommunicationController.js';
+import {
+    getAdminEmergencyContacts,
+    createEmergencyContact,
+    updateEmergencyContact,
+    toggleEmergencyContactStatus,
+} from '../controllers/emergencyContactController.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -142,5 +148,11 @@ router.patch('/companies/:id/activate', requirePermission('users.manage'), activ
 router.get('/companies/:id/jobs', requirePermission('users.read'), getCompanyJobsAdmin);
 router.get('/companies/:id/workers', requirePermission('users.read'), getCompanyWorkersAdmin);
 router.get('/companies/:id/payments', requirePermission('users.read'), getCompanyPaymentsAdmin);
+
+// ── Central Emergency Contacts Management ─────────────────────────────────────
+router.get('/emergency-contacts', requirePermission('settings.manage'), getAdminEmergencyContacts);
+router.post('/emergency-contacts', requirePermission('settings.manage'), createEmergencyContact);
+router.put('/emergency-contacts/:id', requirePermission('settings.manage'), updateEmergencyContact);
+router.patch('/emergency-contacts/:id/status', requirePermission('settings.manage'), toggleEmergencyContactStatus);
 
 export default router;

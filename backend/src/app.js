@@ -21,6 +21,7 @@ import chatRoutes from './routes/chatRoutes.js';
 import notificationRoutes from './routes/notificationRoutes.js';
 import supportRoutes from './routes/supportRoutes.js';
 import { getCategories, getCategoryById } from './controllers/adminController.js';
+import { getPublicEmergencyContacts } from './controllers/emergencyContactController.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { rawBodyMiddleware } from './middleware/rawBody.js';
 import browserOriginGuard from './middleware/browserOriginGuard.js';
@@ -154,6 +155,8 @@ export const createApp = () => {
     app.get('/api/v1/categories/:id', getCategoryById);
     app.get('/api/v1/services', getCategories);
     app.get('/api/v1/services/:id', getCategoryById);
+    app.get('/api/emergency-contacts', getPublicEmergencyContacts);
+    app.get('/api/v1/emergency-contacts', getPublicEmergencyContacts);
     const healthLimiter = rateLimit({
         windowMs: 60000,
         max: process.env.NODE_ENV === 'test' ? 100000 : 50000,

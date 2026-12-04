@@ -8,7 +8,7 @@ import {
   RefreshControl,
   TextInput,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MobileHeader } from '../../components/MobileHeader';
 import { EmptyState } from '../../components/EmptyState';
 import { LoadingState } from '../../components/LoadingState';
@@ -16,6 +16,8 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
 import axios from 'axios';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
+import { CLIENT_SERVICE_CATEGORIES } from '../../constants/serviceCategories';
+import { EmergencySafetySection } from '../../components/EmergencySafetySection';
 
 // Safe baseline category dataset in case server has cold-start latency
 const DEFAULT_FALLBACK_CATEGORIES = [
@@ -71,14 +73,17 @@ const DEFAULT_FALLBACK_CATEGORIES = [
 
 export default function ServicesScreen() {
   const router = useRouter();
+  const { bookingType: bookingTypeParam } = useLocalSearchParams();
+  const rawBookingType = Array.isArray(bookingTypeParam) ? bookingTypeParam[0] : bookingTypeParam;
   const [categories, setCategories] = useState<any[]>([]);
   const [workers, setWorkers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  // Filter mode: 'ready' (only categories with active/ready workers) vs 'all'
-  const [activeFilter, setActiveFilter] = useState<'ready' | 'all'>('ready');
+  // Filter mode: 'all' (shows all categories & subcategories) vs 'ready' (only with online pros)
+  const [activeFilter, setActiveFilter] = useState<'ready' | 'all'>('all');
+  const [expandedCatIds, setExpandedCatIds] = useState<Record<string, boolean>>({});
 
   const fetchData = useCallback(async () => {
     setError(null);
@@ -106,7 +111,35 @@ export default function ServicesScreen() {
     if (!loadedCategories || loadedCategories.length === 0) {
       loadedCategories = DEFAULT_FALLBACK_CATEGORIES;
     }
-    setCategories(loadedCategories);
+
+    // Merge client categories & subcategories without creating duplicates
+    const mergedBySlug = new Map<string, any>();
+    for (const c of loadedCategories) {
+      const key = String(c.slug || c.name || '').toLowerCase().trim();
+      if (key) mergedBySlug.set(key, c);
+    }
+
+    for (const clientCat of CLIENT_SERVICE_CATEGORIES) {
+      const key = clientCat.slug.toLowerCase();
+      const existing = mergedBySlug.get(key);
+      if (existing) {
+        mergedBySlug.set(key, {
+          ...existing,
+          icon: existing.icon || clientCat.icon,
+          subcategories:
+            Array.isArray(existing.subcategories) && existing.subcategories.length > 0
+              ? existing.subcategories
+              : clientCat.subcategories,
+        });
+      } else {
+        mergedBySlug.set(key, clientCat);
+      }
+    }
+
+    const mergedList = Array.from(mergedBySlug.values()).sort(
+      (a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)
+    );
+    setCategories(mergedList);
 
     // 2. Fetch Active / Ready Workers
     try {
@@ -142,6 +175,12 @@ export default function ServicesScreen() {
 
   const getCategoryIcon = (name: string): keyof typeof Ionicons.glyphMap => {
     const n = name?.toLowerCase() || '';
+    if (n.includes('government')) return 'business-outline';
+    if (n.includes('personal')) return 'walk-outline';
+    if (n.includes('medical')) return 'medkit-outline';
+    if (n.includes('compassion') || n.includes('elderly') || n.includes('senior')) return 'heart-outline';
+    if (n.includes('event') || n.includes('entertainment')) return 'sparkles-outline';
+    if (n.includes('other') || n.includes('game')) return 'game-controller-outline';
     if (n.includes('clean') || n.includes('sparkle')) return 'sparkles';
     if (n.includes('electric') || n.includes('wire') || n.includes('zap')) return 'flash';
     if (n.includes('plumb') || n.includes('water') || n.includes('pipe')) return 'water';
@@ -203,13 +242,20 @@ export default function ServicesScreen() {
         return false;
       }
 
-      // 2. Search query filter
+      // 2. Search query filter (matches category, description, workers, or subcategories)
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const matchesName = String(cat.name || '').toLowerCase().includes(q);
         const matchesDesc = String(cat.description || '').toLowerCase().includes(q);
         const matchesSkills = String(cat.sampleWorkerNames || '').toLowerCase().includes(q);
-        return matchesName || matchesDesc || matchesSkills;
+        const matchesSub = Array.isArray(cat.subcategories)
+          ? cat.subcategories.some(
+              (sub: any) =>
+                String(sub.name || '').toLowerCase().includes(q) ||
+                String(sub.description || '').toLowerCase().includes(q)
+            )
+          : false;
+        return matchesName || matchesDesc || matchesSkills || matchesSub;
       }
 
       return true;
@@ -301,58 +347,112 @@ export default function ServicesScreen() {
           }
           renderItem={({ item }) => {
             const hasWorkers = item.hasReadyWorkers;
+            const catId = String(item._id || item.id);
+            const subcategories = Array.isArray(item.subcategories) ? item.subcategories : [];
+            const isExpanded = !!expandedCatIds[catId] || !!searchQuery.trim();
+            const visibleSubs = isExpanded ? subcategories : subcategories.slice(0, 3);
+
+            const navigateToWorkers = (subcategoryName?: string) => {
+              router.push({
+                pathname: '/(customer)/workers',
+                params: {
+                  category: catId,
+                  categoryName: item.name,
+                  ...(subcategoryName ? { subcategory: subcategoryName } : {}),
+                  ...(rawBookingType ? { bookingType: rawBookingType } : {}),
+                },
+              } as any);
+            };
+
             return (
-              <TouchableOpacity
-                style={styles.card}
-                onPress={() => router.push(`/(customer)/workers?category=${item._id || item.id}`)}
-                activeOpacity={0.75}
-              >
-                <View style={styles.cardLeft}>
-                  <View style={[styles.iconCircle, hasWorkers ? styles.iconCircleActive : null]}>
-                    <Ionicons
-                      name={getCategoryIcon(item.name)}
-                      size={26}
-                      color={hasWorkers ? '#EA580C' : colors.textSecondary}
-                    />
-                  </View>
-                </View>
-
-                <View style={styles.cardCenter}>
-                  <View style={styles.titleRow}>
-                    <Text style={styles.cardTitle}>{item.name}</Text>
-                    {hasWorkers ? (
-                      <View style={styles.liveBadge}>
-                        <View style={styles.pulsingDot} />
-                        <Text style={styles.liveBadgeText}>
-                          {item.readyWorkersCount} Ready Pro{item.readyWorkersCount > 1 ? 's' : ''}
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={styles.offlineBadge}>
-                        <Text style={styles.offlineBadgeText}>Available to Book</Text>
-                      </View>
-                    )}
-                  </View>
-
-                  {item.description ? (
-                    <Text style={styles.cardSub} numberOfLines={2}>
-                      {item.description}
-                    </Text>
-                  ) : null}
-
-                  <View style={styles.bottomRow}>
-                    <Text style={styles.priceTag}>
-                      From ₹{item.minHourlyRate || 350}/hr
-                    </Text>
-                    <View style={styles.arrowBox}>
-                      <Text style={styles.exploreLink}>Book Now</Text>
-                      <Ionicons name="arrow-forward" size={14} color="#EA580C" />
+              <View style={styles.card}>
+                <TouchableOpacity
+                  style={styles.cardMainRow}
+                  onPress={() => navigateToWorkers()}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.cardLeft}>
+                    <View style={[styles.iconCircle, hasWorkers ? styles.iconCircleActive : null]}>
+                      <Ionicons
+                        name={getCategoryIcon(item.name)}
+                        size={26}
+                        color={hasWorkers ? '#EA580C' : colors.textSecondary}
+                      />
                     </View>
                   </View>
-                </View>
-              </TouchableOpacity>
+
+                  <View style={styles.cardCenter}>
+                    <View style={styles.titleRow}>
+                      <Text style={styles.cardTitle}>{item.name}</Text>
+                      {hasWorkers ? (
+                        <View style={styles.liveBadge}>
+                          <View style={styles.pulsingDot} />
+                          <Text style={styles.liveBadgeText}>
+                            {item.readyWorkersCount} Ready Pro{item.readyWorkersCount > 1 ? 's' : ''}
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={styles.offlineBadge}>
+                          <Text style={styles.offlineBadgeText}>Available to Book</Text>
+                        </View>
+                      )}
+                    </View>
+
+                    {item.description ? (
+                      <Text style={styles.cardSub} numberOfLines={2}>
+                        {item.description}
+                      </Text>
+                    ) : null}
+
+                    <View style={styles.bottomRow}>
+                      <Text style={styles.priceTag}>
+                        From ₹{item.minHourlyRate || 350}/hr
+                      </Text>
+                      <View style={styles.arrowBox}>
+                        <Text style={styles.exploreLink}>Select Service</Text>
+                        <Ionicons name="arrow-forward" size={14} color="#EA580C" />
+                      </View>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+
+                {subcategories.length > 0 && (
+                  <View style={styles.subcategoriesBox}>
+                    <View style={styles.subcategoriesWrap}>
+                      {visibleSubs.map((sub: any) => (
+                        <TouchableOpacity
+                          key={sub.slug || sub.name}
+                          style={styles.subChip}
+                          onPress={() => navigateToWorkers(sub.name)}
+                          activeOpacity={0.75}
+                        >
+                          <Text style={styles.subChipText} numberOfLines={1}>
+                            {sub.name}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                    {subcategories.length > 3 && !searchQuery.trim() && (
+                      <TouchableOpacity
+                        style={styles.moreSubsBtn}
+                        onPress={() =>
+                          setExpandedCatIds((prev) => ({ ...prev, [catId]: !prev[catId] }))
+                        }
+                        activeOpacity={0.7}
+                      >
+                        <Text style={styles.moreSubsText}>
+                          {isExpanded
+                            ? 'Show fewer services'
+                            : `+${subcategories.length - 3} more services`}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+              </View>
             );
           }}
+          ListFooterComponent={<EmergencySafetySection />}
         />
       )}
     </View>
@@ -430,14 +530,49 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   card: {
-    flexDirection: 'row',
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.md,
     borderWidth: 1,
     borderColor: colors.borderLight,
-    alignItems: 'center',
     ...shadows.sm,
+  },
+  cardMainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  subcategoriesBox: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+  },
+  subcategoriesWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  subChip: {
+    backgroundColor: colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.full,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  subChipText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  moreSubsBtn: {
+    marginTop: 6,
+    alignSelf: 'flex-start',
+  },
+  moreSubsText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#EA580C',
   },
   cardLeft: {
     marginRight: spacing.md,

@@ -14,6 +14,7 @@ import { MobileHeader } from '../../components/MobileHeader';
 import { LoadingState } from '../../components/LoadingState';
 import { EmptyState } from '../../components/EmptyState';
 import Badge from '../../components/Badge';
+import { BookingStatusTimeline } from '../../components/BookingStatusTimeline';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
@@ -68,6 +69,7 @@ export default function AdminBookingsScreen() {
   const [errorState, setErrorState] = useState<'AUTH_ERROR' | 'SERVER_ERROR' | null>(null);
 
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [expandedProgressId, setExpandedProgressId] = useState<string | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleSearchChange = (text: string) => {
@@ -323,6 +325,28 @@ export default function AdminBookingsScreen() {
                   </View>
                 ) : null}
 
+                <TouchableOpacity
+                  style={styles.adminProgressToggle}
+                  onPress={() =>
+                    setExpandedProgressId((prev) => (prev === bookingId ? null : bookingId))
+                  }
+                  activeOpacity={0.75}
+                >
+                  <Ionicons name="git-commit-outline" size={14} color={colors.accentDark} />
+                  <Text style={styles.adminProgressToggleText}>
+                    {expandedProgressId === bookingId ? 'Hide Progress Timeline' : 'View Work Progress'}
+                  </Text>
+                  <Ionicons
+                    name={expandedProgressId === bookingId ? 'chevron-up' : 'chevron-down'}
+                    size={14}
+                    color={colors.accentDark}
+                  />
+                </TouchableOpacity>
+
+                {expandedProgressId === bookingId ? (
+                  <BookingStatusTimeline booking={item} compact />
+                ) : null}
+
                 {/* Footer / Actions */}
                 <View style={styles.cardFooter}>
                   <View style={styles.footerInfo}>
@@ -532,5 +556,23 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '700',
+  },
+  adminProgressToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    backgroundColor: colors.accentLight,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    marginTop: 6,
+  },
+  adminProgressToggleText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: typography.weights.bold,
+    color: colors.accentDark,
   },
 });

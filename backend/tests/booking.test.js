@@ -51,6 +51,26 @@ async function main(){
   await test('18:00+1h slot starting at 18:00 is rejected (HTTP 409)', () => { assert.equal(res18to19.status, 409); assert.equal(res18to19.body.errorCode, 'WORKER_TIME_SLOT_UNAVAILABLE'); });
 
   await test('overlapping booking returns 409',async()=>assert.equal((await request(app).post('/api/v1/bookings').set(authHeaderFor(otherCustomer)).send(payload)).status,409));
+  // Adjacent booking right before `start` (08:00 UTC to 10:00 UTC = 13:30-15:30 IST, within 09:00-18:00 IST) should be allowed
+  const adjStart = new Date(start.getTime() - 2 * 3600000);
+  const adjEnd = new Date(start.getTime());
+  const adjacentBookingRes = await request(app).post('/api/v1/bookings').set(authHeaderFor(otherCustomer)).send({
+    ...payload,
+    scheduledStart: adjStart.toISOString(),
+    scheduledEnd: adjEnd.toISOString(),
+  });
+  await test('adjacent non-overlapping booking is allowed (HTTP 201)', () => assert.equal(adjacentBookingRes.status, 201));
+  const adjacentBookingId = adjacentBookingRes.body.booking?.id;
+  await test('cancelled booking frees slot for rebooking', async () => {
+    const cancelRes = await request(app).post(`/api/v1/bookings/${adjacentBookingId}/cancel`).set(authHeaderFor(otherCustomer)).send({ reason: 'Testing slot release' });
+    assert.equal(cancelRes.status, 200);
+    const rebookRes = await request(app).post('/api/v1/bookings').set(authHeaderFor(otherCustomer)).send({
+      ...payload,
+      scheduledStart: adjStart.toISOString(),
+      scheduledEnd: adjEnd.toISOString(),
+    });
+    assert.equal(rebookRes.status, 201);
+  });
   await test('another customer cannot access booking',async()=>assert.equal((await request(app).get(`/api/v1/bookings/${bookingId}`).set(authHeaderFor(otherCustomer))).status,403));
   await test('another worker cannot access booking',async()=>assert.equal((await request(app).get(`/api/v1/bookings/${bookingId}`).set(authHeaderFor(otherWorker))).status,403));
   await test('assigned customer can access booking',async()=>assert.equal((await request(app).get(`/api/v1/bookings/${bookingId}`).set(authHeaderFor(customer))).status,200));

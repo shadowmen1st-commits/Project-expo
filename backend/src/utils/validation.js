@@ -57,6 +57,7 @@ export const availabilityCheckSchema = z.object({
     scheduledStart: z.string().refine((val) => !isNaN(Date.parse(val)), 'Invalid start date'),
     scheduledEnd: z.string().refine((val) => !isNaN(Date.parse(val)), 'Invalid end date'),
     pricingType: z.enum(['HOURLY', 'DAILY']).optional().default('HOURLY'),
+    bookingType: z.enum(['INSTANT', 'SCHEDULED']).optional().default('SCHEDULED'),
 });
 
 export const addressSnapshotSchema = z.object({
@@ -86,6 +87,7 @@ export const bookingCreateSchema = z.object({
     bookingDate: z.string().optional(),
     bookingTime: z.string().optional(),
     pricingType: z.enum(['HOURLY', 'DAILY']).optional().default('HOURLY'),
+    bookingType: z.enum(['INSTANT', 'SCHEDULED']).optional().default('SCHEDULED'),
     customerNotes: z.string().optional(),
     couponCode: z.string().optional(),
     quoteId: z.string().optional(),

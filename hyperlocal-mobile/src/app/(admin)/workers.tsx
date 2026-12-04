@@ -343,6 +343,36 @@ export default function AdminVerificationScreen() {
     }
   };
 
+  const handleSuspendCompany = async (company: CompanyItem) => {
+    const targetId = getCompanyTargetId(company);
+    setActionLoadingId(targetId);
+    try {
+      await api.patch(`/admin/companies/${targetId}/suspend`, {
+        reason: 'Deactivated by Admin',
+      });
+      Alert.alert('Deactivated', `${company.companyName || 'Business'} has been deactivated.`);
+      fetchAllData();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.message || 'Failed to deactivate business.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleActivateCompany = async (company: CompanyItem) => {
+    const targetId = getCompanyTargetId(company);
+    setActionLoadingId(targetId);
+    try {
+      await api.post(`/admin/companies/${targetId}/activate`);
+      Alert.alert('Activated', `${company.companyName || 'Business'} is now active.`);
+      fetchAllData();
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.message || 'Failed to activate business.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
   // --- Filtering ---
   const filteredWorkers = (Array.isArray(workers) ? workers : []).filter((w): w is WorkerItem => {
     if (!w || typeof w !== 'object') return false;
@@ -593,6 +623,30 @@ export default function AdminVerificationScreen() {
                       <Text style={styles.detailVal}>{item.businessType}</Text>
                     </View>
                   ) : null}
+                  {(item as any).workDescription ? (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailKey}>Available Work:</Text>
+                      <Text style={styles.detailVal}>{(item as any).workDescription}</Text>
+                    </View>
+                  ) : null}
+                  {(item as any).workTiming ? (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailKey}>Work Timing:</Text>
+                      <Text style={styles.detailVal}>{(item as any).workTiming}</Text>
+                    </View>
+                  ) : null}
+                  {(item as any).employmentType ? (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailKey}>Employment:</Text>
+                      <Text style={styles.detailVal}>{String((item as any).employmentType).replace('_', ' ')}</Text>
+                    </View>
+                  ) : null}
+                  {(item as any).expectedPayment ? (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailKey}>Expected Pay:</Text>
+                      <Text style={styles.detailVal}>{(item as any).expectedPayment}</Text>
+                    </View>
+                  ) : null}
                 </View>
 
                 {/* Uploaded Documents List */}
@@ -633,6 +687,27 @@ export default function AdminVerificationScreen() {
                       title="Approve & Verify"
                       size="sm"
                       onPress={() => handleApproveCompany(item)}
+                      loading={isProcessing}
+                      style={{ flex: 1 }}
+                    />
+                  </View>
+                ) : ['APPROVED', 'VERIFIED'].includes(item.verificationStatus) ? (
+                  <View style={styles.actionRow}>
+                    <Button
+                      title="Deactivate Business"
+                      variant="danger"
+                      size="sm"
+                      onPress={() => handleSuspendCompany(item)}
+                      loading={isProcessing}
+                      style={{ flex: 1 }}
+                    />
+                  </View>
+                ) : item.verificationStatus === 'SUSPENDED' ? (
+                  <View style={styles.actionRow}>
+                    <Button
+                      title="Reactivate Business"
+                      size="sm"
+                      onPress={() => handleActivateCompany(item)}
                       loading={isProcessing}
                       style={{ flex: 1 }}
                     />

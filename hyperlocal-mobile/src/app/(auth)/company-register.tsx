@@ -8,7 +8,9 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
+  Image,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { AppInput } from '../../components/AppInput';
 import { AppButton } from '../../components/AppButton';
@@ -16,6 +18,10 @@ import { MobileHeader } from '../../components/MobileHeader';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
+
+const BUSINESS_TYPES = ['Cafe', 'Restaurant', 'Hotel', 'Shop', 'Office', 'Other Business'];
+const PREVIOUS_WORKPLACES = ['Cafe', 'Restaurant', 'Hotel', 'Office', 'Shop', 'Other'];
+const WEEK_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export default function CompanyRegisterScreen() {
   const router = useRouter();
@@ -27,8 +33,20 @@ export default function CompanyRegisterScreen() {
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
   const [pincode, setPincode] = useState('');
-  const [businessType, setBusinessType] = useState('');
+  const [businessType, setBusinessType] = useState('Cafe');
+  const [customBusinessType, setCustomBusinessType] = useState('');
   const [description, setDescription] = useState('');
+  const [logoUri, setLogoUri] = useState<string | null>(null);
+  const [logoDataUri, setLogoDataUri] = useState<string | undefined>(undefined);
+  const [workDescription, setWorkDescription] = useState('');
+  const [previousWorkExperience, setPreviousWorkExperience] = useState('');
+  const [previousWorkplaces, setPreviousWorkplaces] = useState<string[]>([]);
+  const [serviceArea, setServiceArea] = useState('');
+  const [preferredWorkerGender, setPreferredWorkerGender] = useState<'ANY' | 'MALE' | 'FEMALE'>('ANY');
+  const [workTiming, setWorkTiming] = useState('');
+  const [employmentType, setEmploymentType] = useState<'PART_TIME' | 'FULL_TIME' | 'BOTH'>('PART_TIME');
+  const [availableDays, setAvailableDays] = useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+  const [expectedPayment, setExpectedPayment] = useState('');
   const [gstNumber, setGstNumber] = useState('');
   const [panNumber, setPanNumber] = useState('');
   const [website, setWebsite] = useState('');
@@ -39,6 +57,33 @@ export default function CompanyRegisterScreen() {
 
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+
+  const handlePickLogo = async () => {
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (perm.status !== 'granted') {
+        Alert.alert('Permission Required', 'Please allow photo library access to upload your business logo.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.6,
+        base64: true,
+      });
+      if (!result.canceled && result.assets && result.assets[0]) {
+        const asset = result.assets[0];
+        setLogoUri(asset.uri);
+        if (asset.base64) {
+          const mime = asset.mimeType || 'image/jpeg';
+          setLogoDataUri(`data:${mime};base64,${asset.base64}`);
+        }
+      }
+    } catch {
+      Alert.alert('Upload Error', 'Could not select logo image. Please try again.');
+    }
+  };
 
   const validateForm = (): boolean => {
     if (!companyName.trim() || companyName.trim().length < 2) {
@@ -87,6 +132,11 @@ export default function CompanyRegisterScreen() {
     setErrorMessage('');
     setLoading(true);
 
+    const resolvedBusinessType =
+      businessType === 'Other Business'
+        ? customBusinessType.trim() || 'Other Business'
+        : businessType.trim() || 'Services';
+
     const safePayload = {
       companyName: companyName.trim(),
       email: email.trim().toLowerCase(),
@@ -95,8 +145,18 @@ export default function CompanyRegisterScreen() {
       city: city.trim(),
       state: state.trim(),
       pincode: pincode.trim(),
-      businessType: businessType.trim() || 'Services',
-      description: description.trim() || `Company on SHADOWMEN platform`,
+      businessType: resolvedBusinessType,
+      description: description.trim() || workDescription.trim() || `Business on SHADOWMEN platform`,
+      logo: logoDataUri,
+      workDescription: workDescription.trim() || undefined,
+      previousWorkExperience: previousWorkExperience.trim() || undefined,
+      previousWorkplaces,
+      serviceArea: serviceArea.trim() || (city.trim() ? `${city.trim()}, ${state.trim()}` : undefined),
+      preferredWorkerGender,
+      workTiming: workTiming.trim() || undefined,
+      employmentType,
+      availableDays,
+      expectedPayment: expectedPayment.trim() || undefined,
       gstNumber: gstNumber.trim().toUpperCase() || undefined,
       panNumber: panNumber.trim().toUpperCase() || undefined,
       website: website.trim() || undefined,
@@ -180,7 +240,40 @@ export default function CompanyRegisterScreen() {
 
           {/* Section 1: Business Details */}
           <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Company Information</Text>
+            <Text style={styles.sectionTitle}>Company & Business Information</Text>
+
+            {/* Business Logo Upload */}
+            <Text style={styles.fieldLabel}>Business Logo (Optional)</Text>
+            <View style={styles.logoRow}>
+              <View style={styles.logoPreviewBox}>
+                {logoUri ? (
+                  <Image source={{ uri: logoUri }} style={styles.logoPreviewImg} />
+                ) : (
+                  <Ionicons name="business" size={28} color={colors.accent} />
+                )}
+              </View>
+              <View style={{ flex: 1, gap: 6 }}>
+                <TouchableOpacity style={styles.logoUploadBtn} onPress={handlePickLogo} activeOpacity={0.8}>
+                  <Ionicons name="cloud-upload-outline" size={16} color="#FFFFFF" />
+                  <Text style={styles.logoUploadBtnText}>
+                    {logoUri ? 'Change Logo' : 'Upload Business Logo'}
+                  </Text>
+                </TouchableOpacity>
+                {logoUri ? (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setLogoUri(null);
+                      setLogoDataUri(undefined);
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={styles.removeLogoText}>Remove Logo</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <Text style={styles.logoHintText}>Square PNG or JPG recommended</Text>
+                )}
+              </View>
+            </View>
 
             <AppInput
               label="Company / Business Name *"
@@ -209,12 +302,154 @@ export default function CompanyRegisterScreen() {
               icon="call-outline"
             />
 
+            <Text style={styles.fieldLabel}>Business Type *</Text>
+            <View style={styles.chipsWrap}>
+              {BUSINESS_TYPES.map((type) => (
+                <TouchableOpacity
+                  key={type}
+                  style={[styles.chipBtn, businessType === type && styles.chipBtnActive]}
+                  onPress={() => setBusinessType(type)}
+                  activeOpacity={0.75}
+                >
+                  <Text style={[styles.chipText, businessType === type && styles.chipTextActive]}>
+                    {type}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {businessType === 'Other Business' ? (
+              <AppInput
+                label="Specify Business Type"
+                placeholder="Enter your business category"
+                value={customBusinessType}
+                onChangeText={setCustomBusinessType}
+                icon="briefcase-outline"
+              />
+            ) : null}
+
             <AppInput
-              label="Business Type"
-              placeholder="e.g. Facility Management, Event Agency"
-              value={businessType}
-              onChangeText={setBusinessType}
-              icon="briefcase-outline"
+              label="Available Work / Job Description *"
+              placeholder="Describe the work (e.g. Helper, Cleaning, Kitchen Assistance)"
+              value={workDescription}
+              onChangeText={setWorkDescription}
+              multiline
+              icon="construct-outline"
+            />
+
+            <AppInput
+              label="Previous Work Experience"
+              placeholder="Summary of past work or years of experience"
+              value={previousWorkExperience}
+              onChangeText={setPreviousWorkExperience}
+              multiline
+              icon="ribbon-outline"
+            />
+
+            <Text style={styles.fieldLabel}>Previous Workplaces (if applicable)</Text>
+            <View style={styles.chipsWrap}>
+              {PREVIOUS_WORKPLACES.map((place) => {
+                const selected = previousWorkplaces.includes(place);
+                return (
+                  <TouchableOpacity
+                    key={place}
+                    style={[styles.chipBtn, selected && styles.chipBtnActive]}
+                    onPress={() =>
+                      setPreviousWorkplaces((prev) =>
+                        prev.includes(place) ? prev.filter((p) => p !== place) : [...prev, place]
+                      )
+                    }
+                    activeOpacity={0.75}
+                  >
+                    <Text style={[styles.chipText, selected && styles.chipTextActive]}>{place}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <AppInput
+              label="Service Area / Location"
+              placeholder="Neighborhood or city areas served"
+              value={serviceArea}
+              onChangeText={setServiceArea}
+              icon="navigate-outline"
+            />
+
+            <Text style={styles.fieldLabel}>Required Worker</Text>
+            <View style={styles.chipsWrap}>
+              {([
+                { key: 'ANY', label: 'Male / Female (Any)' },
+                { key: 'MALE', label: 'Male Worker' },
+                { key: 'FEMALE', label: 'Female Worker' },
+              ] as const).map((opt) => (
+                <TouchableOpacity
+                  key={opt.key}
+                  style={[styles.chipBtn, preferredWorkerGender === opt.key && styles.chipBtnActive]}
+                  onPress={() => setPreferredWorkerGender(opt.key)}
+                  activeOpacity={0.75}
+                >
+                  <Text style={[styles.chipText, preferredWorkerGender === opt.key && styles.chipTextActive]}>
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={styles.fieldLabel}>Employment Type</Text>
+            <View style={styles.chipsWrap}>
+              {([
+                { key: 'PART_TIME', label: 'Part-Time' },
+                { key: 'FULL_TIME', label: 'Full-Time' },
+                { key: 'BOTH', label: 'Part-Time & Full-Time' },
+              ] as const).map((opt) => (
+                <TouchableOpacity
+                  key={opt.key}
+                  style={[styles.chipBtn, employmentType === opt.key && styles.chipBtnActive]}
+                  onPress={() => setEmploymentType(opt.key)}
+                  activeOpacity={0.75}
+                >
+                  <Text style={[styles.chipText, employmentType === opt.key && styles.chipTextActive]}>
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <AppInput
+              label="Work Timing"
+              placeholder="e.g. 5:00 AM to 10:00 AM"
+              value={workTiming}
+              onChangeText={setWorkTiming}
+              icon="time-outline"
+            />
+
+            <Text style={styles.fieldLabel}>Available Days</Text>
+            <View style={styles.chipsWrap}>
+              {WEEK_DAYS.map((day) => {
+                const selected = availableDays.includes(day);
+                return (
+                  <TouchableOpacity
+                    key={day}
+                    style={[styles.chipBtn, selected && styles.chipBtnActive]}
+                    onPress={() =>
+                      setAvailableDays((prev) =>
+                        prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
+                      )
+                    }
+                    activeOpacity={0.75}
+                  >
+                    <Text style={[styles.chipText, selected && styles.chipTextActive]}>{day}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <AppInput
+              label="Expected Payment / Salary (Optional)"
+              placeholder="e.g. ₹350/day or ₹10,000/month"
+              value={expectedPayment}
+              onChangeText={setExpectedPayment}
+              icon="cash-outline"
             />
 
             <AppInput
@@ -227,8 +462,8 @@ export default function CompanyRegisterScreen() {
             />
 
             <AppInput
-              label="Company Description"
-              placeholder="Brief description of your services & operations..."
+              label="Business Description"
+              placeholder="Brief description of your business & operations..."
               value={description}
               onChangeText={setDescription}
               multiline
@@ -448,5 +683,85 @@ const styles = StyleSheet.create({
     fontSize: typography.sizes.sm,
     fontWeight: typography.weights.bold,
     color: colors.primaryDark,
+  },
+  fieldLabel: {
+    fontSize: typography.sizes.xs,
+    fontWeight: typography.weights.bold,
+    color: colors.textSecondary,
+    marginBottom: 6,
+    marginTop: 6,
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: spacing.md,
+  },
+  chipBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.full,
+    backgroundColor: colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  chipBtnActive: {
+    backgroundColor: colors.accent,
+    borderColor: colors.accent,
+  },
+  chipText: {
+    fontSize: 12,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+  },
+  chipTextActive: {
+    color: '#FFFFFF',
+  },
+  logoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginBottom: spacing.md,
+  },
+  logoPreviewBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 16,
+    backgroundColor: colors.accentLight,
+    borderWidth: 1,
+    borderColor: '#FED7AA',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  logoPreviewImg: {
+    width: '100%',
+    height: '100%',
+    resizeMode: 'cover',
+  },
+  logoUploadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.accent,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: radius.md,
+    alignSelf: 'flex-start',
+  },
+  logoUploadBtnText: {
+    fontSize: 12.5,
+    fontWeight: typography.weights.bold,
+    color: '#FFFFFF',
+  },
+  removeLogoText: {
+    fontSize: 12,
+    fontWeight: typography.weights.semibold,
+    color: colors.error,
+  },
+  logoHintText: {
+    fontSize: 11.5,
+    color: colors.textMuted,
   },
 });
