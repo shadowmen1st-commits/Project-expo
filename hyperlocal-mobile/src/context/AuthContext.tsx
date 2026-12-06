@@ -83,12 +83,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLoading(true);
     const normalizedIdentifier = identifier.trim();
     const identifierType = normalizedIdentifier.includes('@') ? 'email' : 'phone';
+    const normalizedPhone = identifierType === 'phone'
+      ? normalizedIdentifier.replace(/[\s\-()]/g, '').replace(/^(?:\+91|91)(?=\d{10}$)/, '')
+      : '';
     const credentials = identifierType === 'email'
       ? { email: normalizedIdentifier.toLowerCase() }
-      : { phone: normalizedIdentifier };
-    console.log('[LOGIN_START]', { identifierType, timestamp: new Date().toISOString() });
-    console.log('[LOGIN_API_URL]', `${api.defaults.baseURL}/auth/login`);
-    console.log('[LOGIN_REQUEST]', { identifierType, hasPassword: Boolean(password) });
+      : { phone: normalizedPhone };
+    const loginEndpoint = `${api.defaults.baseURL}/auth/login`;
+    console.log('[LOGIN_START]', { identifierType, endpoint: loginEndpoint, requiredRole: requiredRole || null, timestamp: new Date().toISOString() });
+    console.log('[LOGIN_API_URL]', loginEndpoint);
+    console.log('[LOGIN_REQUEST]', { identifierType, endpoint: loginEndpoint, hasPassword: Boolean(password), requiredRole: requiredRole || null });
 
     try {
       const response = await api.post('/auth/login', {
@@ -98,24 +102,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       console.log('[LOGIN_RESPONSE]', {
+        endpoint: loginEndpoint,
         status: response.status,
         success: response.data?.success,
         role: response.data?.user?.role,
         userId: response.data?.user?.id || response.data?.user?._id,
+        hasAccessToken: Boolean(response.data?.accessToken),
+        hasRefreshToken: Boolean(response.data?.refreshToken),
       });
 
       const { accessToken, refreshToken, user: userData } = response.data;
 
       if (accessToken) {
         await storage.setItem('accessToken', accessToken);
-        if (__DEV__) console.log('AUTH: login access token stored: YES');
+        console.log('[AUTH_TOKEN_STORAGE]', { accessTokenStored: true });
       }
       if (refreshToken) {
         await storage.setItem('refreshToken', refreshToken);
-        if (__DEV__) console.log('AUTH: login refresh token stored: YES');
+        console.log('[AUTH_TOKEN_STORAGE]', { refreshTokenStored: true });
       }
 
       console.log('[LOGIN_SUCCESS]', {
+        endpoint: loginEndpoint,
         role: userData?.role,
         id: userData?.id || userData?._id,
       });
@@ -125,15 +133,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err: any) {
       if (err.response) {
         console.error('[LOGIN_FAILURE]', {
+          endpoint: loginEndpoint,
           status: err.response.status,
-          message: err.response.data?.message || err.message,
           errorCode: err.response.data?.errorCode,
+          message: err.response.data?.message || err.message,
+          validationDetails: Array.isArray(err.response.data?.validationDetails)
+            ? err.response.data.validationDetails.map((d: any) => ({ field: d?.field, message: d?.message }))
+            : undefined,
         });
       } else {
         console.error('[LOGIN_NETWORK_ERROR]', {
+          endpoint: loginEndpoint,
+          status: 0,
           message: err.message,
           code: err.code,
-          baseURL: api.defaults.baseURL,
         });
       }
       throw err;
