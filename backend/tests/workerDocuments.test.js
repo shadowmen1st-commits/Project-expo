@@ -3,6 +3,7 @@ process.env.PAYMENT_PROVIDER_MODE = 'mock';
 process.env.PAYOUT_PROVIDER_MODE = 'mock';
 
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import request from 'supertest';
 import { startReplicaSetTestEnvironment, stopTestEnvironment, createTestApp } from './helpers/testEnvironment.js';
 import User from '../src/models/User.js';
@@ -92,6 +93,7 @@ async function main() {
 
         const pngBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
         const pdfBuffer = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
+        const realJpegBuffer = await readFile(new URL('../../hyperlocal-mobile/assets/images/hero-professional.jpg', import.meta.url));
 
         // 1. Valid PNG upload
         await test('upload valid png document succeeds', async () => {
@@ -449,6 +451,26 @@ async function main() {
             assert.equal(res.body.success, true);
             assert.ok(res.body.photoUrl);
             assert.ok(res.body.photoUrl.startsWith('/api/v1/worker/verification/profile-photo/file/'));
+        });
+
+        await test('real JPEG profile photo persists to worker and user and remains retrievable', async () => {
+            await WorkerProfile.updateOne({ userId: workerUser._id }, { verificationStatus: 'DRAFT' });
+            const upload = await bobAgent.post('/api/v1/worker/verification/profile-photo')
+                .attach('file', realJpegBuffer, 'worker-profile.jpg');
+            assert.equal(upload.status, 200);
+
+            const [savedProfile, savedUser] = await Promise.all([
+                WorkerProfile.findOne({ userId: workerUser._id }),
+                User.findById(workerUser._id)
+            ]);
+            assert.equal(savedProfile.profilePhotoId, upload.body.photoUrl);
+            assert.equal(savedUser.profileImage, upload.body.photoUrl);
+
+            const savedPhoto = await request(app).get(upload.body.photoUrl);
+            assert.equal(savedPhoto.status, 200);
+            assert.equal(savedPhoto.headers['content-type'], 'image/jpeg');
+            assert.ok(Buffer.isBuffer(savedPhoto.body));
+            assert.deepEqual(savedPhoto.body, realJpegBuffer);
         });
 
         // 22. Profile Photo Upload Fails on Invalid MIME type

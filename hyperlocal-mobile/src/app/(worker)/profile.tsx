@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,10 +6,12 @@ import {
   ScrollView,
   TouchableOpacity,
   Alert,
-  ActivityIndicator
+  ActivityIndicator,
+  Platform
 } from 'react-native';
 import { useAuth } from '../../context/AuthContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import Header from '../../components/Header';
 import ProfileAvatar from '../../components/ProfileAvatar';
 import Button from '../../components/Button';
@@ -18,6 +20,42 @@ import Badge from '../../components/Badge';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import api from '../../config/api';
+
+const MAX_PROFILE_PHOTO_SIZE = 5 * 1024 * 1024;
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp'
+};
+const EXTENSION_MIME_TYPES: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.webp': 'image/webp'
+};
+
+const getApiErrorMessage = (error: unknown, fallback: string) => {
+  const apiError = error as {
+    response?: { data?: { message?: string; errorCode?: string } };
+    userMessage?: string;
+    message?: string;
+  };
+  const errorCode = apiError.response?.data?.errorCode;
+
+  if (errorCode === 'FILE_TOO_LARGE') {
+    return 'Choose a profile photo smaller than 5 MB.';
+  }
+  if (
+    errorCode === 'FILE_EXTENSION_NOT_ALLOWED' ||
+    errorCode === 'FILE_MIME_NOT_ALLOWED' ||
+    errorCode === 'FILE_SIGNATURE_MISMATCH'
+  ) {
+    return 'Choose a valid JPG, PNG, or WebP image.';
+  }
+
+  return apiError.response?.data?.message || apiError.userMessage || apiError.message || fallback;
+};
 
 export default function WorkerProfileScreen() {
   const { user, updateUser, logout } = useAuth();
@@ -32,6 +70,7 @@ export default function WorkerProfileScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [profileError, setProfileError] = useState('');
 
   useEffect(() => {
     if (user) {
@@ -40,73 +79,116 @@ export default function WorkerProfileScreen() {
     }
   }, [user?.name, user?.phone]);
 
-  useEffect(() => {
-    const fetchProfile = async () => {
-      try {
-        const res = await api.get('/v1/worker/verification');
-        const p = res.data?.profile || res.data;
-        if (p) {
-          setProfile(p);
-          setBio(p.bio || '');
-          setHourlyRate(String(p.hourlyRate || 250));
-          setExperience(String(p.yearsOfExperience || 2));
-        }
-      } catch (err) {
-        console.error('Failed fetching worker profile:', err);
-      } finally {
-        setLoading(false);
+  const fetchProfile = useCallback(async () => {
+    setLoading(true);
+    setProfileError('');
+    try {
+      const res = await api.get('/v1/worker/verification');
+      const p = res.data?.data?.profile || res.data?.profile || res.data?.data || res.data;
+      if (p) {
+        setProfile(p);
+        setBio(p.bio || '');
+        setHourlyRate(String(p.hourlyRate || 250));
+        setExperience(String(p.yearsOfExperience || 2));
       }
-    };
-
-    fetchProfile();
+    } catch (error) {
+      console.error('Failed fetching worker profile:', error);
+      setProfileError(getApiErrorMessage(error, 'Could not load your saved professional details.'));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      void fetchProfile();
+    }, [fetchProfile])
+  );
+
   const handlePickPhoto = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Permission Required', 'Permission to access media library is required.');
-      return;
-    }
+    try {
+      if (Platform.OS !== 'web') {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) {
+          Alert.alert(
+            'Photo Access Required',
+            permission.canAskAgain
+              ? 'Allow photo library access to choose a profile photo.'
+              : 'Enable photo library access for SHADOWMEN in your device settings.'
+          );
+          return;
+        }
+      }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 0.8
-    });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible
+      });
 
-    if (!result.canceled && result.assets && result.assets.length > 0) {
-      await uploadWorkerPhoto(result.assets[0]);
+      if (!result.canceled && result.assets.length > 0) {
+        await uploadWorkerPhoto(result.assets[0]);
+      }
+    } catch (error) {
+      Alert.alert('Photo Selection Error', getApiErrorMessage(error, 'Unable to open the photo library.'));
     }
   };
 
   const uploadWorkerPhoto = async (asset: ImagePicker.ImagePickerAsset) => {
+    const sourceFilename = asset.fileName || asset.uri.split(/[\\/]/).pop() || 'profile-photo';
+    const sourceExtension = sourceFilename.match(/\.[^.]+$/)?.[0].toLowerCase() || '';
+    const mimeType = (asset.mimeType || asset.file?.type || EXTENSION_MIME_TYPES[sourceExtension] || '').toLowerCase();
+    const fileExtension = IMAGE_EXTENSIONS[mimeType];
+
+    if (!fileExtension) {
+      Alert.alert('Unsupported Photo', 'Choose a JPG, PNG, or WebP image.');
+      return;
+    }
+
+    const fileSize = asset.fileSize ?? asset.file?.size;
+    if (fileSize !== undefined && fileSize > MAX_PROFILE_PHOTO_SIZE) {
+      Alert.alert('Photo Too Large', 'Choose a profile photo smaller than 5 MB.');
+      return;
+    }
+
+    const safeBaseName = sourceFilename
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9_-]/g, '_') || 'profile-photo';
+    const filename = `${safeBaseName}${fileExtension}`;
+
+    if (Platform.OS === 'web' && !asset.file) {
+      Alert.alert('Upload Error', 'The selected image could not be read. Please choose it again.');
+      return;
+    }
+
     setUploading(true);
     try {
       const formData = new FormData();
-      const filename = asset.uri.split('/').pop() || 'photo.jpg';
-      const match = /\.(\w+)$/.exec(filename);
-      const type = match ? `image/${match[1]}` : 'image/jpeg';
-
-      // @ts-ignore: React Native FormData file object
-      formData.append('file', {
-        uri: asset.uri,
-        name: filename,
-        type
-      });
+      if (Platform.OS === 'web' && asset.file) {
+        formData.append('file', asset.file, filename);
+      } else {
+        // React Native FormData uses a URI-backed file descriptor.
+        // @ts-expect-error React Native extends the FormData file-part shape.
+        formData.append('file', { uri: asset.uri, name: filename, type: mimeType });
+      }
 
       const res = await api.post('/v1/worker/verification/profile-photo', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
 
-      const newPhotoUrl = res.data?.photoUrl || res.data?.profileImage;
-      if (newPhotoUrl) {
-        updateUser({ profileImage: newPhotoUrl });
-        if (profile) setProfile({ ...profile, profilePhotoId: newPhotoUrl });
-        Alert.alert('Success', 'Worker profile photo updated successfully!');
+      const newPhotoUrl = res.data?.photoUrl || res.data?.profileImage || res.data?.data?.photoUrl;
+      if (!newPhotoUrl) {
+        throw new Error('The server did not return the uploaded photo URL.');
       }
-    } catch (err: any) {
-      Alert.alert('Upload Error', err.response?.data?.message || 'Failed to upload photo. Please try again.');
+      updateUser({ profileImage: newPhotoUrl });
+      setProfile((currentProfile: any) => currentProfile
+        ? { ...currentProfile, profilePhotoId: newPhotoUrl }
+        : currentProfile);
+      Alert.alert('Success', 'Worker profile photo updated successfully!');
+    } catch (error) {
+      Alert.alert('Upload Error', getApiErrorMessage(error, 'Failed to upload photo. Please try again.'));
     } finally {
       setUploading(false);
     }
@@ -127,8 +209,8 @@ export default function WorkerProfileScreen() {
         yearsOfExperience: Number(experience) || 1
       });
       Alert.alert('Success', 'Worker profile details updated successfully.');
-    } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.message || 'Failed to update details.');
+    } catch (error) {
+      Alert.alert('Error', getApiErrorMessage(error, 'Failed to update details.'));
     } finally {
       setSaving(false);
     }
@@ -169,6 +251,15 @@ export default function WorkerProfileScreen() {
             <Badge status={verificationStatus} />
           </View>
         </View>
+
+        {profileError ? (
+          <View style={styles.profileError}>
+            <Text style={styles.profileErrorText}>{profileError}</Text>
+            <TouchableOpacity onPress={() => void fetchProfile()} accessibilityRole="button">
+              <Text style={styles.profileRetry}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {/* Edit Personal Details */}
         <View style={styles.sectionCard}>
@@ -303,5 +394,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0F172A',
     marginBottom: 12
+  },
+  profileError: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 16
+  },
+  profileErrorText: {
+    color: '#991B1B',
+    fontSize: 14
+  },
+  profileRetry: {
+    color: '#C2410C',
+    fontWeight: '700',
+    marginTop: 8
   }
 });

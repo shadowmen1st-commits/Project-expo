@@ -2,8 +2,12 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { validateProductionEnvironment } from './productionConfigValidator.js';
 
-// Force dotenv to load
-dotenv.config();
+const explicitEnvFile = process.env.SHADOWMEN_ENV_FILE;
+if (explicitEnvFile) {
+    dotenv.config({ path: path.resolve(explicitEnvFile), override: true });
+} else {
+    dotenv.config();
+}
 
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const PORT = parseInt(process.env.PORT || '5001', 10);

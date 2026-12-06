@@ -8,6 +8,7 @@
     "test": "npm run test:all",
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
+    "dev:local": "node --watch scripts/startLocalDev.js",
     "seed": "node src/utils/seed.js",
     "seed:auth": "node src/utils/seedAuth.js",
     "seed:test-users": "node src/seed/seedTestUsers.js",

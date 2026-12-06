@@ -764,12 +764,19 @@ export const uploadProfilePhoto = async (req, res, next) => {
 
         // Validate File Buffer
         try {
-            validateFileBuffer(req.file.buffer, req.file.originalname, req.file.mimetype);
+            validateFileBuffer(req.file.buffer, req.file.originalname, req.file.mimetype, 5 * 1024 * 1024);
         } catch (fErr) {
+            const validationMessages = {
+                FILE_TOO_LARGE: 'Profile photos must be 5 MB or smaller.',
+                FILE_EXTENSION_NOT_ALLOWED: 'Profile photos must be JPG, PNG, or WebP images.',
+                FILE_MIME_NOT_ALLOWED: 'Profile photos must be JPG, PNG, or WebP images.',
+                FILE_SIGNATURE_MISMATCH: 'The uploaded image file is invalid or damaged.',
+                FILE_EMPTY: 'The uploaded image file is empty.'
+            };
             return res.status(400).json({
                 statusCode: 400,
                 errorCode: fErr.message,
-                message: 'File security or type check failed.'
+                message: validationMessages[fErr.message] || 'The profile photo could not be validated.'
             });
         }
 
@@ -779,6 +786,15 @@ export const uploadProfilePhoto = async (req, res, next) => {
                 statusCode: 400,
                 errorCode: 'INVALID_FILE_TYPE',
                 message: 'Profile photo must be an image.'
+            });
+        }
+
+        let profile = await WorkerProfile.findOne({ userId: workerId });
+        if (profile?.verificationStatus === 'PENDING_APPROVAL') {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'VERIFICATION_ALREADY_SUBMITTED',
+                message: 'Profile is locked for review. Cannot upload photo.'
             });
         }
 
@@ -800,17 +816,8 @@ export const uploadProfilePhoto = async (req, res, next) => {
         });
 
         // Update profilePhotoId on WorkerProfile
-        let profile = await WorkerProfile.findOne({ userId: workerId });
         if (!profile) {
             profile = new WorkerProfile({ userId: workerId });
-        }
-
-        if (profile.verificationStatus === 'PENDING_APPROVAL') {
-            return res.status(400).json({
-                statusCode: 400,
-                errorCode: 'VERIFICATION_ALREADY_SUBMITTED',
-                message: 'Profile is locked for review. Cannot upload photo.'
-            });
         }
 
         const photoUrl = `/api/v1/worker/verification/profile-photo/file/${randomName}`;

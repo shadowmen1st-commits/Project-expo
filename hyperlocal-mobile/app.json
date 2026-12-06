@@ -47,6 +47,12 @@
           "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": true
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow SHADOWMEN to access your photos so you can update your worker profile picture."
+        }
       ]
     ],
     "experiments": {
