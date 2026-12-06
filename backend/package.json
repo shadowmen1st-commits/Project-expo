@@ -24,6 +24,7 @@
     "test:master-audit": "node tests/complete_company_worker_kyc_e2e.test.js",
     "test:booking": "node tests/booking.test.js",
     "test:auth": "node tests/auth.test.js",
+    "test:portal": "node tests/portalAccess.test.js",
     "test:company-registration": "node tests/company_registration_audit.test.js",
     "test:worker-kyc": "node tests/worker_kyc_security.test.js",
     "test:worker-location": "node tests/worker_panel_location_e2e.test.js",

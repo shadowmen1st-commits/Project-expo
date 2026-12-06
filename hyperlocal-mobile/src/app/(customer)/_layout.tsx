@@ -118,12 +118,17 @@ export default function CustomerLayout() {
 
       {/* Hidden routes without bottom tabs */}
       <Tabs.Screen name="workers" options={{ href: null }} />
+      <Tabs.Screen name="custom-work" options={{ href: null }} />
       <Tabs.Screen name="worker/[id]" options={{ href: null }} />
       <Tabs.Screen name="booking/[workerId]" options={{ href: null }} />
       <Tabs.Screen name="booking/details/[id]" options={{ href: null }} />
       <Tabs.Screen name="booking/tracking/[id]" options={{ href: null }} />
       <Tabs.Screen name="booking/payment/[id]" options={{ href: null }} />
       <Tabs.Screen name="settings" options={{ href: null }} />
+      <Tabs.Screen
+        name="emergency-safety"
+        options={{ href: null, tabBarStyle: { display: 'none' } }}
+      />
     </Tabs>
   );
 }

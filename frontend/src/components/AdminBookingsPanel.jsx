@@ -315,13 +315,42 @@ export const AdminBookingsPanel = () => {
                                             </td>
 
                                             {/* Service Category */}
-                                            <td className="py-3 px-4 font-semibold text-[#44403C]">
-                                                {category?.name || b.serviceCategoryName || 'General Service'}
+                                            <td className="py-3 px-4 font-semibold text-[#44403C] max-w-[260px]">
+                                                {b.isCustomWork ? (
+                                                    <div className="space-y-1">
+                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-50 text-amber-700 border border-amber-200">
+                                                            Customer Custom Work
+                                                        </span>
+                                                        <div className="font-bold text-[#1C1917] text-xs">
+                                                            {b.customWorkTitle || 'Custom Work Request'}
+                                                        </div>
+                                                        <div className="text-[10px] text-[#78716C]">
+                                                            {category?.name || b.serviceCategoryName || 'General Service'}
+                                                            {b.subcategoryName ? ` • ${b.subcategoryName}` : ''}
+                                                        </div>
+                                                        {b.customWorkDescription ? (
+                                                            <div className="text-[10px] text-[#57534E] line-clamp-2" title={b.customWorkDescription}>
+                                                                {b.customWorkDescription}
+                                                            </div>
+                                                        ) : null}
+                                                        {b.serviceAddress ? (
+                                                            <div className="text-[10px] text-[#78716C] truncate" title={b.serviceAddress}>
+                                                                📍 {b.serviceAddress}
+                                                            </div>
+                                                        ) : null}
+                                                    </div>
+                                                ) : (
+                                                    <span>{category?.name || b.serviceCategoryName || 'General Service'}</span>
+                                                )}
                                             </td>
 
                                             {/* Amount */}
                                             <td className="py-3 px-4 font-black text-[#1C1917]">
-                                                ₹{amountStr}
+                                                {b.isCustomWork && b.customerBudgetPaise && !b.totalAmountPaise && !b.totalAmount
+                                                    ? `Budget: ₹${Math.round(b.customerBudgetPaise / 100).toLocaleString('en-IN')}`
+                                                    : b.isCustomWork && !b.customerBudgetPaise && !b.totalAmountPaise && !b.totalAmount
+                                                    ? <span className="text-[10px] text-[#78716C] font-semibold">Open Budget</span>
+                                                    : `₹${amountStr}`}
                                             </td>
 
                                             {/* Status */}

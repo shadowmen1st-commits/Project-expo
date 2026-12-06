@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { submitOnboarding, updateLocation, searchWorkers, getWorkerProfile, getWorkerAvailableJobs, applyForJob, getWorkerApplications, getWorkerAssignments } from '../controllers/workerController.js';
 import { authMiddleware } from '../middleware/auth.js';
-import { requirePermission } from '../middleware/rbac.js';
+import { requirePermission, requireRole } from '../middleware/rbac.js';
 import { createWorkerPayoutAccount, listWorkerPayoutAccounts, getWorkerPayoutAccount, setDefaultWorkerPayoutAccount, validateWorkerPayoutAccount, disableWorkerPayoutAccount, createWorkerPayout, listWorkerPayouts, getWorkerPayout } from '../controllers/payoutController.js';
 import { publicList, summary } from '../controllers/reviewController.js';
 import multer from 'multer';
@@ -9,20 +9,22 @@ import { uploadProfilePhoto, deleteProfilePhoto } from '../controllers/verificat
 const storage = multer.memoryStorage();
 const upload = multer({ storage, limits: { fileSize: 5 * 1024 * 1024 } });
 const router = Router();
+const requireWorkerRole = requireRole('WORKER');
+const requireWorkerOrCompanyRole = requireRole('WORKER', 'COMPANY');
 // Public routes
 router.get('/search', searchWorkers);
 router.get('/profile/:id', getWorkerProfile);
 router.get('/:workerId/reviews', publicList);
 router.get('/:workerId/rating-summary', summary);
 // Authenticated routes
-router.post('/onboarding', authMiddleware, submitOnboarding);
-router.post('/location', authMiddleware, updateLocation);
-router.post('/profile-photo', authMiddleware, upload.single('file'), uploadProfilePhoto);
-router.delete('/profile-photo', authMiddleware, deleteProfilePhoto);
-router.get('/jobs', authMiddleware, getWorkerAvailableJobs);
-router.post('/jobs/:id/apply', authMiddleware, applyForJob);
-router.get('/applications', authMiddleware, getWorkerApplications);
-router.get('/assignments', authMiddleware, getWorkerAssignments);
+router.post('/onboarding', authMiddleware, requireWorkerOrCompanyRole, submitOnboarding);
+router.post('/location', authMiddleware, requireWorkerRole, updateLocation);
+router.post('/profile-photo', authMiddleware, requireWorkerRole, upload.single('file'), uploadProfilePhoto);
+router.delete('/profile-photo', authMiddleware, requireWorkerRole, deleteProfilePhoto);
+router.get('/jobs', authMiddleware, requireWorkerRole, getWorkerAvailableJobs);
+router.post('/jobs/:id/apply', authMiddleware, requireWorkerRole, applyForJob);
+router.get('/applications', authMiddleware, requireWorkerRole, getWorkerApplications);
+router.get('/assignments', authMiddleware, requireWorkerRole, getWorkerAssignments);
 router.post('/payout-accounts', authMiddleware, requirePermission('payouts.manage'), createWorkerPayoutAccount);
 router.get('/payout-accounts', authMiddleware, requirePermission('payouts.manage'), listWorkerPayoutAccounts);
 router.get('/payout-accounts/:id', authMiddleware, requirePermission('payouts.manage'), getWorkerPayoutAccount);

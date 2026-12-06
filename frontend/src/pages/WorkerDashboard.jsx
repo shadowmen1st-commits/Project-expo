@@ -43,7 +43,7 @@ export const WorkerDashboard = () => {
                         setUploadedDocs(resProf.data.data.uploadedDocuments || []);
                     }
                 } catch (pErr) {
-                    console.log('Worker profile draft initialized:', pErr);
+                    console.warn('Worker profile draft initialized:', pErr.message);
                     setProfile({ verificationStatus: 'INCOMPLETE_PROFILE' });
                 }
             }
@@ -59,7 +59,7 @@ export const WorkerDashboard = () => {
             setPayoutAccounts(accountsRes.data.data || []);
             setPayouts(payoutsRes.data.data || []);
         } catch (err) {
-            console.error(err);
+            console.error('Failed to fetch worker dashboard data:', err.message);
             setError('Failed to fetch dashboard data.');
         } finally {
             setLoading(false);
@@ -313,6 +313,12 @@ export const WorkerDashboard = () => {
 
                                         {/* Intention Action Buttons */}
                                         <div className="flex flex-col gap-2 pt-3 border-t border-[#E7E0D8]">
+                                            <button
+                                                onClick={() => navigate(`/booking/${booking.id}`)}
+                                                className="w-full bg-white border border-[#E7E0D8] hover:bg-[#FEFCE8] text-[#44403C] font-bold text-xs py-2 rounded-xl cursor-pointer flex items-center justify-center gap-1"
+                                            >
+                                                View Booking Details <ArrowUpRight className="w-3.5 h-3.5"/>
+                                            </button>
                                             {['ACCEPTED','CONFIRMED','WORKER_EN_ROUTE','STARTED','COMPLETION_REQUESTED','COMPLETED','DISPUTED'].includes(booking.bookingStatus)&&<button onClick={()=>setChatBooking(booking)} className="w-full bg-white border border-[#EAB308] text-[#EAB308] font-bold text-xs py-2 rounded-xl">Chat with customer</button>}
                                             {['PAYMENT_PENDING', 'PAID', 'REQUESTED'].includes(booking.bookingStatus) && (
                                                 <div className="space-y-2">

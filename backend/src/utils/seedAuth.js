@@ -13,6 +13,7 @@ const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/hyperlocal';
+const SAFE_MONGODB_URI = MONGODB_URI.replace(/(mongodb(?:\+srv)?:\/\/[^:/]+:)[^@]+@/i, '$1***@');
 
 const testUsers = [
     {
@@ -46,7 +47,7 @@ const testUsers = [
 
 const seed = async () => {
     try {
-        console.log(`Connecting to MongoDB at: ${MONGODB_URI}`);
+        console.log(`Connecting to MongoDB at: ${SAFE_MONGODB_URI}`);
         await mongoose.connect(MONGODB_URI);
         console.log('Connected to MongoDB.');
 
@@ -87,14 +88,12 @@ const seed = async () => {
         }
         
         console.log('\n--- Seeding Completed Successfully ---');
-        console.log('Credentials:');
-        testUsers.forEach(u => {
-            console.log(`- Role: ${u.role} | Email: ${u.email} | Password: ${u.password}`);
-        });
+        console.log('Test users seeded. Credentials are defined in this development-only seed script.');
 
         process.exit(0);
     } catch (error) {
-        console.error('Seeding Failed:', error);
+        const message = error instanceof Error ? error.message.replace(MONGODB_URI, SAFE_MONGODB_URI) : 'Unknown error';
+        console.error('Seeding Failed:', message);
         process.exit(1);
     }
 };

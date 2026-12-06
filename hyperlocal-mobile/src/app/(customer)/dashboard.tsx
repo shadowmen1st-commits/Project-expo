@@ -313,25 +313,25 @@ export default function CustomerDashboard() {
         {/* 5. Emergency Search Card */}
         <TouchableOpacity
           style={styles.emergencyCard}
-          onPress={() => router.push('/(customer)/workers')}
+          onPress={() => router.push('/(customer)/emergency-safety')}
           activeOpacity={0.9}
+          accessibilityRole="button"
+          accessibilityLabel="Open emergency and safety numbers"
         >
-          <View style={styles.emergencyIconWrap}>
-            <MaterialCommunityIcons name="alarm-light" size={26} color="#EA580C" />
+          <View style={styles.emergencyMain}>
+            <View style={styles.emergencyIconWrap}>
+              <MaterialCommunityIcons name="alarm-light" size={26} color="#EA580C" />
+            </View>
+            <View style={styles.emergencyDivider} />
+            <View style={styles.emergencyTextWrap}>
+              <Text style={styles.emergencyTitle}>Any Type of Emergency</Text>
+              <Text style={styles.emergencySub}>Quick access to emergency numbers</Text>
+            </View>
           </View>
-          <View style={styles.emergencyDivider} />
-          <View style={styles.emergencyTextWrap}>
-            <Text style={styles.emergencyTitle}>Any Type of Emergency</Text>
-            <Text style={styles.emergencySub}>You Need a Part Time Men/Women?</Text>
+          <View style={styles.emergencySearchBtn}>
+            <Ionicons name="call-outline" size={15} color={colors.accentDark} />
+            <Text style={styles.emergencySearchText}>Explore</Text>
           </View>
-          <TouchableOpacity
-            style={styles.emergencySearchBtn}
-            onPress={() => router.push('/(customer)/workers')}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="search-outline" size={15} color={colors.accentDark} />
-            <Text style={styles.emergencySearchText}>Search</Text>
-          </TouchableOpacity>
         </TouchableOpacity>
 
         {/* 6. Navy-Blue Hero Section with Professional Image & Booking Cards */}
@@ -640,6 +640,12 @@ const styles = StyleSheet.create({
     borderColor: '#FDBA74',
     ...shadows.sm,
     marginBottom: 10,
+    gap: 10,
+  },
+  emergencyMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 10,
   },
   emergencyIconWrap: {

@@ -5,8 +5,14 @@ const bookingSchema = new Schema(
         bookingNumber: { type: String, required: true, unique: true, trim: true },
         quoteId: { type: Schema.Types.ObjectId, ref: 'PriceQuote' },
         customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-        workerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+        workerId: { type: Schema.Types.ObjectId, ref: 'User', required: false, default: null },
         serviceCategoryId: { type: Schema.Types.ObjectId, ref: 'ServiceCategory', required: true },
+        isCustomWork: { type: Boolean, default: false },
+        customWorkTitle: { type: String, trim: true, maxlength: 120 },
+        customWorkDescription: { type: String, trim: true, maxlength: 2000 },
+        subcategoryName: { type: String, trim: true, maxlength: 120 },
+        customerBudgetPaise: { type: Number, min: 0 },
+        customWorkAttachments: [{ type: String, trim: true }],
         serviceAddress: { type: String, required: true },
         addressSnapshot: {
             houseNumber: String,
@@ -158,6 +164,7 @@ bookingSchema.index({ paymentStatus: 1 });
 bookingSchema.index({ escrowStatus: 1 });
 bookingSchema.index({ scheduledStart: 1 });
 bookingSchema.index({ expiresAt: 1 }, { sparse: true });
+bookingSchema.index({ isCustomWork: 1, bookingStatus: 1, serviceCategoryId: 1, createdAt: -1 });
 
 export const Booking = model('Booking', bookingSchema);
 export default Booking;

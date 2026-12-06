@@ -160,6 +160,11 @@ async function main() {
         });
 
         const ambId = ambRes.body.contact._id;
+        const legacyPublicRes = await request(app).get('/api/emergency-contacts');
+        await test('legacy public emergency route alias returns active admin contacts', () => {
+            assert.equal(legacyPublicRes.status, 200);
+            assert.equal(legacyPublicRes.body.contacts[0].contactNumber, '102');
+        });
 
         const polRes = await request(app)
             .post('/api/v1/admin/emergency-contacts')
@@ -174,6 +179,43 @@ async function main() {
             assert.equal(polRes.status, 201);
             assert.equal(polRes.body.contact.isActive, false);
         });
+
+        const otherRes = await request(app)
+            .post('/api/v1/admin/emergency-contacts')
+            .set(authHeaderFor(admin))
+            .send({
+                category: 'OTHER',
+                displayName: 'Test Other Emergency Service',
+                contactNumber: '12345',
+                isActive: false,
+            });
+        await test('admin can save a contact in the Other category', () => {
+            assert.equal(otherRes.status, 201);
+            assert.equal(otherRes.body.contact.category, 'OTHER');
+        });
+
+        for (const category of [
+            'NATIONAL_EMERGENCY',
+            'FIRE_RESCUE',
+            'CHILD_HELPLINE',
+            'DISASTER_MANAGEMENT',
+            'RAILWAY',
+            'CYBER_CRIME',
+        ]) {
+            const categoryRes = await request(app)
+                .post('/api/v1/admin/emergency-contacts')
+                .set(authHeaderFor(admin))
+                .send({
+                    category,
+                    displayName: `${category} test contact`,
+                    contactNumber: '12345',
+                    isActive: false,
+                });
+            await test(`admin can save ${category} contacts`, () => {
+                assert.equal(categoryRes.status, 201);
+                assert.equal(categoryRes.body.contact.category, category);
+            });
+        }
 
         // 8. Public endpoint returns ONLY active contacts
         const pubRes = await request(app).get('/api/v1/emergency-contacts');
@@ -192,6 +234,13 @@ async function main() {
         await test('admin can edit emergency contact name and number', () => {
             assert.equal(editRes.status, 200);
             assert.equal(editRes.body.contact.contactNumber, '108');
+        });
+
+        const pubAfterEdit = await request(app).get('/api/v1/emergency-contacts');
+        await test('customer emergency list reflects admin contact edits', () => {
+            assert.equal(pubAfterEdit.status, 200);
+            assert.equal(pubAfterEdit.body.contacts[0].contactNumber, '108');
+            assert.equal(pubAfterEdit.body.contacts[0].displayName, 'Emergency Ambulance');
         });
 
         const toggleRes = await request(app)

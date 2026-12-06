@@ -4,7 +4,19 @@ const emergencyContactSchema = new Schema(
     {
         category: {
             type: String,
-            enum: ['AMBULANCE', 'POLICE', 'FIRST_AID', 'WOMEN_SAFETY'],
+            enum: [
+                'NATIONAL_EMERGENCY',
+                'AMBULANCE',
+                'FIRE_RESCUE',
+                'POLICE',
+                'WOMEN_SAFETY',
+                'CHILD_HELPLINE',
+                'FIRST_AID',
+                'DISASTER_MANAGEMENT',
+                'RAILWAY',
+                'CYBER_CRIME',
+                'OTHER',
+            ],
             required: true,
         },
         displayName: { type: String, required: true, trim: true },

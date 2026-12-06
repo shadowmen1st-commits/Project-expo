@@ -35,7 +35,7 @@ export const AuthProvider=({children})=>{
     window.addEventListener('auth:expired', expired);
     return () => window.removeEventListener('auth:expired', expired);
   }, [restoreSession]);
-  const login=async(email,password)=>{setLoading(true);try{const response=await api.post('/auth/login',{email:email.trim().toLowerCase(),password});if(response.data.accessToken)localStorage.setItem('accessToken',response.data.accessToken);setUser(response.data.user);return response.data.user;}finally{setLoading(false);}};
+  const login=async(identifier,password,requiredRole)=>{setLoading(true);try{const trimmedIdentifier=identifier.trim();const credentials=trimmedIdentifier.includes('@')?{email:trimmedIdentifier.toLowerCase()}:{phone:trimmedIdentifier};const response=await api.post('/auth/login',{...credentials,password,...(requiredRole?{requiredRole}:{})});if(response.data.accessToken)localStorage.setItem('accessToken',response.data.accessToken);setUser(response.data.user);return response.data.user;}finally{setLoading(false);}};
   const registerUser=async data=>{
     const finalUrl = `${api.defaults.baseURL || ''}/auth/register`;
     console.log("REGISTER REQUEST START:", { url: finalUrl, payload: { ...data, password: '***' } });
@@ -49,16 +49,21 @@ export const AuthProvider=({children})=>{
     }
   };
   const logout = async () => {
+    const loginPath = user?.role === 'WORKER'
+      ? '/worker/login'
+      : ['ADMIN', 'SUPER_ADMIN', 'COMPANY'].includes(user?.role)
+        ? '/account/login'
+        : '/login';
     try {
       await api.post('/auth/logout');
-    } catch (e) {
-      console.warn('Logout API error:', e);
+    } catch (error) {
+      console.warn('Logout API error:', error.message);
     } finally {
       localStorage.removeItem('accessToken');
       try { localStorage.clear(); } catch {}
       setUser(null);
-      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-        window.location.href = '/login';
+      if (typeof window !== 'undefined' && window.location.pathname !== loginPath) {
+        window.location.href = loginPath;
       }
     }
   };

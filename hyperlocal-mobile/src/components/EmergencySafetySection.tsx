@@ -1,42 +1,29 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Linking, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import api from '../config/api';
+import { useRouter } from 'expo-router';
 import { colors, spacing, typography, radius, shadows } from '../theme';
-
-interface BackendEmergencyContact {
-  _id?: string;
-  category: 'AMBULANCE' | 'POLICE' | 'FIRST_AID' | 'WOMEN_SAFETY' | string;
-  displayName: string;
-  contactNumber: string;
-  description?: string;
-  isActive?: boolean;
-}
-
-const CATEGORY_VISUALS: Record<
-  string,
-  { icon: keyof typeof Ionicons.glyphMap; accentColor: string; bgColor: string }
-> = {
-  AMBULANCE: { icon: 'medkit', accentColor: '#DC2626', bgColor: '#FEF2F2' },
-  POLICE: { icon: 'shield-half', accentColor: '#1D4ED8', bgColor: '#EFF6FF' },
-  FIRST_AID: { icon: 'bandage', accentColor: '#EA580C', bgColor: '#FFF7ED' },
-  WOMEN_SAFETY: { icon: 'hand-left', accentColor: '#7C3AED', bgColor: '#F5F3FF' },
-};
+import {
+  callEmergencyContact,
+  EmergencyContact,
+  fetchEmergencyContacts,
+} from '../utils/emergencyContacts';
 
 export const EmergencySafetySection: React.FC = () => {
-  const [contacts, setContacts] = useState<BackendEmergencyContact[]>([]);
+  const router = useRouter();
+  const [contacts, setContacts] = useState<EmergencyContact[]>([]);
   const [loading, setLoading] = useState(true);
-  const [fetchError, setFetchError] = useState(false);
+  const [fetchError, setFetchError] = useState('');
 
   const loadContacts = useCallback(async () => {
     setLoading(true);
-    setFetchError(false);
+    setFetchError('');
     try {
-      const res = await api.get('/emergency-contacts');
-      const list = Array.isArray(res.data?.contacts) ? res.data.contacts : [];
-      setContacts(list.filter((c: BackendEmergencyContact) => c.isActive !== false));
-    } catch {
-      setFetchError(true);
+      setContacts(await fetchEmergencyContacts());
+    } catch (error: any) {
+      setFetchError(
+        error?.userMessage || error?.message || 'Unable to load emergency contacts right now.'
+      );
       setContacts([]);
     } finally {
       setLoading(false);
@@ -47,108 +34,59 @@ export const EmergencySafetySection: React.FC = () => {
     loadContacts();
   }, [loadContacts]);
 
-  const handleEmergencyCall = (item: BackendEmergencyContact) => {
-    const cleaned = String(item.contactNumber || '').replace(/[^\d+]/g, '');
-    if (cleaned.replace(/\D/g, '').length < 3) {
-      Alert.alert('Invalid Number', 'This emergency contact number is not valid.');
-      return;
-    }
-
-    Alert.alert(
-      `${item.displayName} Helpline`,
-      `Open dialer to call ${item.contactNumber} for ${item.displayName.toLowerCase()}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: `Call ${item.contactNumber}`,
-          style: 'destructive',
-          onPress: () => {
-            Linking.openURL(`tel:${cleaned}`).catch(() => {
-              Alert.alert('Dialer Unavailable', `Please dial ${item.contactNumber} from your phone.`);
-            });
-          },
-        },
-      ]
-    );
-  };
-
   return (
     <View style={styles.container}>
       <View style={styles.headerRow}>
         <View style={styles.titleRow}>
-          <Ionicons name="warning" size={18} color="#DC2626" />
+          <Ionicons name="warning" size={18} color="#F97316" />
           <Text style={styles.title}>Emergency & Safety Helplines</Text>
-        </View>
-        <View style={styles.directBadge}>
-          <Text style={styles.directBadgeText}>Direct Call</Text>
         </View>
       </View>
 
       <Text style={styles.disclaimerText}>
-        SHADOWMEN professionals are not emergency medical responders or police. For medical
-        emergencies or immediate danger, call verified helplines directly without delay.
+        For immediate danger, contact verified emergency services directly. SHADOWMEN is not an
+        emergency responder.
       </Text>
 
       {loading ? (
-        <View style={styles.centerState}>
+        <View style={styles.statusRow}>
           <ActivityIndicator size="small" color={colors.accent} />
-          <Text style={styles.stateText}>Loading verified emergency contacts...</Text>
+          <Text style={styles.statusText}>Loading helplines...</Text>
         </View>
       ) : fetchError ? (
-        <View style={styles.noticeBox}>
-          <Ionicons name="cloud-offline-outline" size={18} color="#B45309" />
-          <Text style={styles.noticeText}>
-            Unable to load emergency contacts right now.
-          </Text>
+        <View style={styles.statusRow}>
+          <Text style={styles.statusText}>{fetchError}</Text>
           <TouchableOpacity onPress={loadContacts} activeOpacity={0.75}>
             <Text style={styles.retryText}>Retry</Text>
           </TouchableOpacity>
         </View>
       ) : contacts.length === 0 ? (
-        <View style={styles.noticeBox}>
-          <Ionicons name="information-circle-outline" size={18} color="#B45309" />
-          <Text style={styles.noticeText}>
-            No emergency contacts available
-          </Text>
-        </View>
-      ) : (
-        <View style={styles.grid}>
-          {contacts.map((item, idx) => {
-            const visual = CATEGORY_VISUALS[item.category] || {
-              icon: 'call',
-              accentColor: colors.accentDark,
-              bgColor: '#FFF7ED',
-            };
-            return (
-              <TouchableOpacity
-                key={item._id || `${item.category}-${idx}`}
-                style={[styles.card, { backgroundColor: visual.bgColor }]}
-                onPress={() => handleEmergencyCall(item)}
-                activeOpacity={0.82}
-              >
-                <View style={styles.cardTop}>
-                  <View style={[styles.iconBox, { backgroundColor: '#FFFFFF' }]}>
-                    <Ionicons name={visual.icon} size={20} color={visual.accentColor} />
-                  </View>
-                  <View style={[styles.callPill, { backgroundColor: visual.accentColor }]}>
-                    <Ionicons name="call" size={11} color="#FFFFFF" />
-                    <Text style={styles.callPillText}>Call {item.contactNumber}</Text>
-                  </View>
-                </View>
-                <Text style={styles.cardTitle} numberOfLines={1}>
-                  {item.displayName}
-                </Text>
-                <Text style={styles.cardNumber}>{item.contactNumber}</Text>
-                {item.description ? (
-                  <Text style={styles.cardSub} numberOfLines={2}>
-                    {item.description}
-                  </Text>
-                ) : null}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      )}
+        <Text style={styles.statusText}>No emergency contacts are currently available.</Text>
+      ) : null}
+
+      <View style={styles.actions}>
+        <TouchableOpacity
+          style={styles.viewButton}
+          onPress={() => router.push('/(customer)/emergency-safety')}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+        >
+          <Text style={styles.viewButtonText}>View Helplines</Text>
+          <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+        </TouchableOpacity>
+        {contacts.length > 0 ? (
+          <TouchableOpacity
+            style={styles.callButton}
+            onPress={() => callEmergencyContact(contacts[0])}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={`Call ${contacts[0].displayName} at ${contacts[0].contactNumber}`}
+          >
+            <Ionicons name="call" size={16} color="#FFFFFF" />
+            <Text style={styles.callButtonText}>Call {contacts[0].contactNumber}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
     </View>
   );
 };
@@ -159,7 +97,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     padding: spacing.md,
     borderWidth: 1,
-    borderColor: '#FECACA',
+    borderColor: '#FED7AA',
     marginBottom: spacing.md,
     ...shadows.sm,
   },
@@ -177,18 +115,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: typography.sizes.md,
     fontWeight: typography.weights.bold,
-    color: '#991B1B',
-  },
-  directBadge: {
-    backgroundColor: '#FEE2E2',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: radius.full,
-  },
-  directBadgeText: {
-    fontSize: 10,
-    fontWeight: typography.weights.bold,
-    color: '#DC2626',
+    color: '#0B192C',
   },
   disclaimerText: {
     fontSize: 11.5,
@@ -196,90 +123,57 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     marginBottom: spacing.sm,
   },
-  centerState: {
+  statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
     gap: 8,
-    paddingVertical: spacing.md,
+    marginBottom: spacing.sm,
   },
-  stateText: {
+  statusText: {
+    flex: 1,
     fontSize: 12,
     color: colors.textSecondary,
-  },
-  noticeBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#FEF3C7',
-    borderRadius: radius.md,
-    padding: spacing.sm,
-  },
-  noticeText: {
-    flex: 1,
-    fontSize: 11.5,
-    color: '#92400E',
-    lineHeight: 16,
   },
   retryText: {
     fontSize: 12,
     fontWeight: typography.weights.bold,
     color: colors.accentDark,
   },
-  grid: {
+  actions: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+    gap: spacing.sm,
   },
-  card: {
-    width: '48.5%',
-    borderRadius: radius.md,
-    padding: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(0,0,0,0.06)',
-  },
-  cardTop: {
+  viewButton: {
+    flex: 1,
+    minHeight: 42,
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  iconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    ...shadows.sm,
+    gap: 7,
+    backgroundColor: '#0B192C',
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.sm,
   },
-  callPill: {
+  viewButtonText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: typography.weights.bold,
+  },
+  callButton: {
+    flex: 1,
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.full,
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#DC2626',
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.sm,
   },
-  callPillText: {
-    fontSize: 10.5,
-    fontWeight: typography.weights.bold,
+  callButtonText: {
     color: '#FFFFFF',
-  },
-  cardTitle: {
-    fontSize: typography.sizes.sm,
+    fontSize: 13,
     fontWeight: typography.weights.bold,
-    color: colors.textPrimary,
-  },
-  cardNumber: {
-    fontSize: 12,
-    fontWeight: typography.weights.bold,
-    color: colors.accentDark,
-    marginTop: 1,
-  },
-  cardSub: {
-    fontSize: 11,
-    color: colors.textSecondary,
-    marginTop: 2,
-    lineHeight: 15,
   },
 });

@@ -159,7 +159,7 @@ export default function CompanyDashboard() {
 
     const handleLogout = async () => {
         await logout();
-        navigate('/login');
+        navigate('/account/login');
     };
 
     const handleCreateJob = async (e) => {

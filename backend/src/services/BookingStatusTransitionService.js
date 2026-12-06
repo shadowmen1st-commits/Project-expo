@@ -9,7 +9,7 @@ import { toSafeBookingDTO } from '../utils/dto.js';
 
 // Strict transition matrix per spec
 const ALLOWED_TRANSITIONS = {
-    REQUESTED: ['PAYMENT_PENDING', 'CANCELLED', 'REJECTED'],
+    REQUESTED: ['PAYMENT_PENDING', 'ACCEPTED', 'CANCELLED', 'REJECTED'],
     PAYMENT_PENDING: ['PAID', 'CANCELLED', 'REJECTED', 'ACCEPTED'],
     PAID: ['ACCEPTED', 'CONFIRMED', 'WORKER_EN_ROUTE', 'REJECTED', 'CANCELLED', 'DISPUTED'],
     ACCEPTED: ['CONFIRMED', 'WORKER_EN_ROUTE', 'CANCELLED', 'REJECTED', 'DISPUTED'],
@@ -58,8 +58,8 @@ export class BookingStatusTransitionService {
             return booking;
         }
 
-        const isCustomer = actor?.userId === booking.customerId.toString();
-        const isWorker = actor?.userId === booking.workerId.toString();
+        const isCustomer = actor?.userId === booking.customerId?.toString();
+        const isWorker = Boolean(booking.workerId) && actor?.userId === booking.workerId.toString();
         const isAdmin = actor?.role === 'ADMIN' || actor?.role === 'SUPER_ADMIN';
 
         // 1. Ownership & Authorization Check

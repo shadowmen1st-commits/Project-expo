@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
     checkAvailability,
     createBooking,
+    createCustomWork,
     getCustomerBookings,
     getWorkerBookings,
     getBookings,
@@ -23,6 +24,7 @@ import {
     getAdminLiveTracking,
 } from '../controllers/bookingController.js';
 import { authMiddleware } from '../middleware/auth.js';
+import { requireRole } from '../middleware/rbac.js';
 
 const router = Router();
 
@@ -32,16 +34,17 @@ router.post('/availability/check', checkAvailability);
 router.use(authMiddleware);
 
 // Creation
+router.post('/custom-work', createCustomWork);
 router.post('/create', createBooking);
 router.post('/', createBooking);
 
 // Admin Routes (Placed before :id parameters)
 router.get('/admin/live-tracking', getAdminLiveTracking);
-router.get('/admin', getAdminBookings);
+router.get('/admin', requireRole('ADMIN', 'SUPER_ADMIN'), getAdminBookings);
 
 // Listing & Details
-router.get('/customer', getCustomerBookings);
-router.get('/worker', getWorkerBookings);
+router.get('/customer', requireRole('CUSTOMER', 'ADMIN', 'SUPER_ADMIN'), getCustomerBookings);
+router.get('/worker', requireRole('WORKER', 'ADMIN', 'SUPER_ADMIN'), getWorkerBookings);
 router.get('/list', getBookings);
 router.get('/', getBookings);
 
@@ -55,11 +58,11 @@ router.get('/details/:id', getBookingDetails);
 router.get('/:id', getBookingDetails);
 
 // Intention-based action endpoints
-router.post('/:id/accept', acceptBooking);
-router.post('/:id/reject', rejectBooking);
-router.post('/:id/en-route', markEnRoute);
-router.post('/:id/start', startBooking);
-router.post('/:id/request-completion', requestCompletion);
+router.post('/:id/accept', requireRole('WORKER'), acceptBooking);
+router.post('/:id/reject', requireRole('WORKER'), rejectBooking);
+router.post('/:id/en-route', requireRole('WORKER'), markEnRoute);
+router.post('/:id/start', requireRole('WORKER'), startBooking);
+router.post('/:id/request-completion', requireRole('WORKER'), requestCompletion);
 router.post('/:id/confirm-completion', confirmCompletion);
 router.post('/:id/cancel', cancelBooking);
 router.post('/:id/dispute', disputeBooking);

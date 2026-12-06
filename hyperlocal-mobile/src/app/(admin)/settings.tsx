@@ -19,7 +19,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import api, { API_BASE_URL } from '../../config/api';
 
-type EmergencyCategory = 'AMBULANCE' | 'POLICE' | 'FIRST_AID' | 'WOMEN_SAFETY';
+type EmergencyCategory =
+  | 'NATIONAL_EMERGENCY'
+  | 'AMBULANCE'
+  | 'FIRE_RESCUE'
+  | 'POLICE'
+  | 'WOMEN_SAFETY'
+  | 'CHILD_HELPLINE'
+  | 'FIRST_AID'
+  | 'DISASTER_MANAGEMENT'
+  | 'RAILWAY'
+  | 'CYBER_CRIME'
+  | 'OTHER';
 
 interface EmergencyContactItem {
   _id: string;
@@ -33,10 +44,17 @@ interface EmergencyContactItem {
 }
 
 const CATEGORIES: { key: EmergencyCategory; label: string }[] = [
+  { key: 'NATIONAL_EMERGENCY', label: 'National Emergency / Police' },
   { key: 'AMBULANCE', label: 'Ambulance' },
+  { key: 'FIRE_RESCUE', label: 'Fire & Rescue' },
   { key: 'POLICE', label: 'Police' },
-  { key: 'FIRST_AID', label: 'First Aid' },
   { key: 'WOMEN_SAFETY', label: 'Women Safety' },
+  { key: 'CHILD_HELPLINE', label: 'Child Helpline' },
+  { key: 'FIRST_AID', label: 'First Aid' },
+  { key: 'DISASTER_MANAGEMENT', label: 'Disaster Management' },
+  { key: 'RAILWAY', label: 'Railway' },
+  { key: 'CYBER_CRIME', label: 'Cyber Crime' },
+  { key: 'OTHER', label: 'Other Emergency Services' },
 ];
 
 export default function AdminSettingsScreen() {

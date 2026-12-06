@@ -80,7 +80,7 @@ export const Register = () => {
                 return;
             } catch {
                 setSuccess('Account created successfully! Redirecting to login...');
-                setTimeout(() => navigate('/login'), 1500);
+                setTimeout(() => navigate('/account/login'), 1500);
             }
         } catch (err) {
             const field = err.response?.data?.field;
@@ -146,7 +146,7 @@ export const Register = () => {
                     {error && (
                         <div className="bg-[#DC2626]/10 border border-[#DC2626]/30 text-[#DC2626] text-xs p-4 rounded-xl">
                             <span className="font-bold">Error:</span> {error}
-                            {conflictField && <Link to="/login" className="block mt-2 font-bold underline">Sign in to the existing account</Link>}
+                            {conflictField && <Link to="/account/login" className="block mt-2 font-bold underline">Sign in to the existing account</Link>}
                         </div>
                     )}
 
@@ -330,7 +330,7 @@ export const Register = () => {
 
                     <div className="text-center text-xs text-[#4B5563]">
                         Already have an account?{' '}
-                        <Link to="/login" className="text-[#F97316] font-semibold hover:underline">
+                        <Link to="/account/login" className="text-[#F97316] font-semibold hover:underline">
                             Sign In
                         </Link>
                     </div>

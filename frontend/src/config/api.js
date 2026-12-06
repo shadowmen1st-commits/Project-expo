@@ -28,7 +28,7 @@ api.interceptors.response.use(response => response, async error => {
     const isAuthRequest = ['/auth/login','/auth/register','/auth/refresh','/auth/me'].some(path => request?.url?.includes(path));
     if (error.response?.status !== 401 || !isAuthRequest) {
         if (error.response?.status !== 401) {
-            console.log(`API ERROR: url=${request?.url} method=${request?.method} status=${error.response?.status} data=${JSON.stringify(error.response?.data)} message=${error.message}`);
+            console.log(`API ERROR: url=${request?.url} method=${request?.method} status=${error.response?.status}`);
         }
     }
     const hadToken = !!localStorage.getItem('accessToken');

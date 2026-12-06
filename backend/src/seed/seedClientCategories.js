@@ -153,12 +153,13 @@ export async function seedClientCategories() {
 const isDirectRun = process.argv[1] && process.argv[1].endsWith('seedClientCategories.js');
 if (isDirectRun) {
     const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
+    const dbName = process.env.MONGODB_DB_NAME || undefined;
     if (!mongoUri) {
         console.error('Missing MONGO_URI or MONGODB_URI in environment.');
         process.exit(1);
     }
     mongoose
-        .connect(mongoUri)
+        .connect(mongoUri, dbName ? { dbName } : {})
         .then(async () => {
             const seeded = await seedClientCategories();
             console.log('Seeded client service categories:', JSON.stringify(seeded, null, 2));

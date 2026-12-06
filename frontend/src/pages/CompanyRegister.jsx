@@ -57,7 +57,7 @@ export default function CompanyRegister() {
             });
             console.log("COMPANY REGISTER SUCCESS:", response.data);
             setSuccess('Registration successful! Redirecting to login...');
-            setTimeout(() => navigate('/login'), 2000);
+            setTimeout(() => navigate('/account/login'), 2000);
         } catch (err) {
             console.error("COMPANY REGISTER FAILED:", err.response?.data || err.message);
             setError(err.response?.data?.message || 'Registration failed. Please try again.');
@@ -318,7 +318,7 @@ export default function CompanyRegister() {
 
                     <div className="text-center text-xs text-[#4B5563] mt-4">
                         Already have an account?{' '}
-                        <Link to="/login" className="text-[#F97316] font-semibold hover:underline">
+                        <Link to="/account/login" className="text-[#F97316] font-semibold hover:underline">
                             Sign In
                         </Link>
                     </div>

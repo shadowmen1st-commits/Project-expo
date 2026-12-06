@@ -50,14 +50,14 @@ export default function OAuthCallback() {
                 } catch (error) {
                     console.error('Failed to restore session after OAuth', error);
                     setStatus('Session error. Please try logging in again.');
-                    setTimeout(() => navigate('/login', { replace: true }), 2000);
+                    setTimeout(() => navigate('/account/login', { replace: true }), 2000);
                 }
             } else if (oauthStatus === 'failed' || oauthStatus === 'access_denied') {
                 setStatus(`Authentication failed: ${errorCode || 'Unknown error'}`);
-                setTimeout(() => navigate('/login', { replace: true }), 3000);
+                setTimeout(() => navigate('/account/login', { replace: true }), 3000);
             } else {
                 setStatus('Invalid callback state.');
-                setTimeout(() => navigate('/login', { replace: true }), 3000);
+                setTimeout(() => navigate('/account/login', { replace: true }), 3000);
             }
         };
 

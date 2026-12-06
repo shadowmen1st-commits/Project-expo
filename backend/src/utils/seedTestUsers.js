@@ -172,10 +172,7 @@ const seed = async () => {
             console.log('');
         }
 
-        console.log('--- Login Credentials ---');
-        TEST_USERS.forEach(u => {
-            console.log(`  ${u.role.padEnd(10)} | ${u.email.padEnd(25)} | ${u.password}`);
-        });
+        console.log('Test users seeded. Credentials are defined in this development-only seed script.');
 
         process.exit(0);
     } catch (err) {

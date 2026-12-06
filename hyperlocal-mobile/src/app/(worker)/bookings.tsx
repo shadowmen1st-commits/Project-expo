@@ -219,16 +219,19 @@ export default function WorkerBookingsScreen() {
             const isProcessing = actionLoadingId === bookingId;
 
             const categoryTitle = item.category?.name || item.serviceCategoryId?.name || item.serviceCategoryName || item.categoryName || 'Service Request';
+            const isCustomWork = Boolean(item.isCustomWork);
             const customerName = item.customer?.name || item.customerId?.name || (typeof item.customer === 'string' ? item.customer : '') || item.customerName || 'Customer';
             const customerPhone = item.customer?.phone || null;
             const address = item.serviceAddress || item.addressSnapshot?.addressLine || item.address || 'Customer Service Location';
             const bookingNum = item.bookingNumber || `BK-${bookingId.substring(0, 8).toUpperCase()}`;
-            const dateDisplay = formatBookingDateIST(item.scheduledStart || item.bookingDate);
-            const timeDisplay = formatBookingTimeIST(item.scheduledStart, item.bookingTime);
-            const durationDisplay = item.durationMinutes ? `(${Math.round(item.durationMinutes / 60)} hrs)` : '';
-            const earningVal = formatBookingAmount(item.workerEarning || item.totalAmount || 0);
+            const dateDisplay = item.preferredDate || formatBookingDateIST(item.scheduledStart || item.bookingDate);
+            const timeDisplay = item.preferredTime || formatBookingTimeIST(item.scheduledStart, item.bookingTime);
+            const durationDisplay = !isCustomWork && item.durationMinutes ? `(${Math.round(item.durationMinutes / 60)} hrs)` : '';
+            const earningVal = isCustomWork && item.customerBudgetPaise && !item.workerEarning && !item.totalAmount
+              ? Math.round(item.customerBudgetPaise / 100).toLocaleString('en-IN')
+              : formatBookingAmount(item.workerEarning || item.totalAmount || 0);
 
-            const isPaidPendingAccept = status === 'PAID';
+            const isPaidPendingAccept = status === 'PAID' || (isCustomWork && status === 'REQUESTED');
             const isConfirmedOrAccepted = status === 'CONFIRMED' || status === 'ACCEPTED';
             const isEnRoute = status === 'WORKER_EN_ROUTE';
             const isStarted = status === 'STARTED' || status === 'IN_PROGRESS';
@@ -239,11 +242,28 @@ export default function WorkerBookingsScreen() {
               <View style={styles.card}>
                 <View style={styles.cardHeader}>
                   <View style={{ flex: 1, marginRight: 8 }}>
-                    <Text style={styles.categoryTitle}>{categoryTitle}</Text>
-                    <Text style={styles.bookingNumberText}>#{bookingNum}</Text>
+                    {isCustomWork ? (
+                      <View style={styles.customWorkBadge}>
+                        <Ionicons name="sparkles" size={11} color="#C2410C" />
+                        <Text style={styles.customWorkBadgeText}>Customer Custom Work</Text>
+                      </View>
+                    ) : null}
+                    <Text style={styles.categoryTitle}>
+                      {isCustomWork && item.customWorkTitle ? item.customWorkTitle : categoryTitle}
+                    </Text>
+                    <Text style={styles.bookingNumberText}>
+                      #{bookingNum}{isCustomWork ? ` • ${categoryTitle}${item.subcategoryName ? ` / ${item.subcategoryName}` : ''}` : ''}
+                    </Text>
                   </View>
                   <Badge status={status} />
                 </View>
+
+                {isCustomWork && item.customWorkDescription ? (
+                  <View style={styles.customDescBox}>
+                    <Text style={styles.customDescTitle}>Work Description</Text>
+                    <Text style={styles.customDescText}>{item.customWorkDescription}</Text>
+                  </View>
+                ) : null}
 
                 {/* Customer Row with Call option */}
                 <View style={styles.detailsRow}>
@@ -309,8 +329,14 @@ export default function WorkerBookingsScreen() {
                 {/* Footer & Actions */}
                 <View style={styles.cardFooter}>
                   <View>
-                    <Text style={styles.earningLabel}>Worker Payout</Text>
-                    <Text style={styles.priceText}>₹{earningVal}</Text>
+                    <Text style={styles.earningLabel}>
+                      {isCustomWork ? 'Customer Budget' : 'Worker Payout'}
+                    </Text>
+                    <Text style={styles.priceText}>
+                      {isCustomWork && !item.customerBudgetPaise && !item.workerEarning && !item.totalAmount
+                        ? 'Open Quote'
+                        : `₹${earningVal}`}
+                    </Text>
                   </View>
 
                   {/* Contextual Action Buttons */}
@@ -582,5 +608,43 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: typography.weights.bold,
     color: colors.accentDark,
+  },
+  customWorkBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    backgroundColor: '#FFF7E6',
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginBottom: 4,
+  },
+  customWorkBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#C2410C',
+  },
+  customDescBox: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    padding: 10,
+    marginBottom: 8,
+  },
+  customDescTitle: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#92400E',
+    marginBottom: 2,
+    textTransform: 'uppercase',
+  },
+  customDescText: {
+    fontSize: 12.5,
+    color: colors.textPrimary,
+    lineHeight: 18,
   },
 });

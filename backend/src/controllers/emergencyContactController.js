@@ -1,7 +1,19 @@
 import EmergencyContact from '../models/EmergencyContact.js';
 import AuditLog from '../models/AuditLog.js';
 
-const VALID_CATEGORIES = ['AMBULANCE', 'POLICE', 'FIRST_AID', 'WOMEN_SAFETY'];
+const VALID_CATEGORIES = [
+    'NATIONAL_EMERGENCY',
+    'AMBULANCE',
+    'FIRE_RESCUE',
+    'POLICE',
+    'WOMEN_SAFETY',
+    'CHILD_HELPLINE',
+    'FIRST_AID',
+    'DISASTER_MANAGEMENT',
+    'RAILWAY',
+    'CYBER_CRIME',
+    'OTHER',
+];
 const PHONE_REGEX = /^[0-9+\-\s()]{3,20}$/;
 
 function validatePhone(num) {

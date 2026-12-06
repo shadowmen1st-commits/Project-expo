@@ -56,6 +56,13 @@ export const toSafeBookingDTO = (booking) => {
         bookingTime: b.bookingTime,
         durationMinutes: b.durationMinutes,
         pricingType: b.pricingType,
+        bookingType: b.bookingType,
+        isCustomWork: Boolean(b.isCustomWork),
+        customWorkTitle: b.customWorkTitle || undefined,
+        customWorkDescription: b.customWorkDescription || undefined,
+        subcategoryName: b.subcategoryName || undefined,
+        customerBudgetPaise: b.customerBudgetPaise ?? undefined,
+        customWorkAttachments: Array.isArray(b.customWorkAttachments) ? b.customWorkAttachments : [],
 
         // Financial values in Paise & Rupee display
         baseAmount: b.baseAmount,

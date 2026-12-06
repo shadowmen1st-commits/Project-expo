@@ -195,7 +195,7 @@ export const CustomerHome = () => {
                 setCategoriesError('Unable to load services.');
             }
         } catch (err) {
-            console.error('Error fetching categories:', err);
+            console.error('Error fetching categories:', err.message);
             setCategoriesError('Unable to load services.');
         } finally {
             setCategoriesLoading(false);
@@ -209,7 +209,7 @@ export const CustomerHome = () => {
                 setWalletBalance(res.data.balances?.available || 0);
             }
         } catch (err) {
-            console.error('Error fetching wallet balance:', err);
+            console.error('Error fetching wallet balance:', err.message);
         }
     };
 
@@ -220,7 +220,7 @@ export const CustomerHome = () => {
                 setBookings(res.data.bookings || []);
             }
         } catch (err) {
-            console.error('Error fetching bookings:', err);
+            console.error('Error fetching bookings:', err.message);
         }
     };
 
@@ -243,7 +243,7 @@ export const CustomerHome = () => {
                 : res.data?.data || res.data?.workers || [];
             setWorkers(list);
         } catch (err) {
-            console.error('Error searching workers:', err);
+            console.error('Error searching workers:', err.message);
         } finally {
             setLoading(false);
         }

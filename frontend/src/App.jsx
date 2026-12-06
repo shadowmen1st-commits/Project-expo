@@ -29,7 +29,7 @@ import { XCircle } from 'lucide-react';
 import BrandLogo from './components/BrandLogo';
 
 /* ─── Route guard ─── */
-const ProtectedRoute = ({ children, allowedRoles, }) => {
+const ProtectedRoute = ({ children, allowedRoles, loginPath = '/account/login' }) => {
     const { user, loading } = useAuth();
     if (loading) {
         return (<div className="min-h-screen bg-[#0B192C] flex items-center justify-center">
@@ -42,7 +42,7 @@ const ProtectedRoute = ({ children, allowedRoles, }) => {
       </div>);
     }
     if (!user)
-        return <Navigate to="/login" replace/>;
+        return <Navigate to={loginPath} replace/>;
     if (allowedRoles && !allowedRoles.includes(user.role)) {
         if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN')
             return <Navigate to="/admin" replace/>;
@@ -74,6 +74,8 @@ const CustomerRouteGuard = ({ children }) => {
         return <Navigate to="/worker" replace/>;
     if (user.role === 'COMPANY')
         return <Navigate to="/company" replace/>;
+    if (user.role !== 'CUSTOMER')
+        return <Navigate to="/account/login" replace/>;
     return <>{children}</>;
 };
 
@@ -88,7 +90,7 @@ const CompanyRouteGuard = ({ children, isVerificationPage = false }) => {
         );
     }
     if (!user) {
-        return <Navigate to="/login" replace />;
+        return <Navigate to="/account/login" replace />;
     }
     if (user.role !== 'COMPANY') {
         return <Navigate to="/" replace />;
@@ -132,7 +134,9 @@ function AppRoutes() {
       <Route path="/pricing" element={<PricingPage />}/>
       <Route path="/privacy-policy" element={<PrivacyPolicyPage />}/>
       <Route path="/delete-account" element={<DeleteAccountPage />}/>
-      <Route path="/login" element={<Login />}/>
+      <Route path="/login" element={<Login requiredRole="CUSTOMER" />}/>
+      <Route path="/worker/login" element={<Login requiredRole="WORKER" />}/>
+      <Route path="/account/login" element={<Login />}/>
       <Route path="/register" element={<Register />}/>
       <Route path="/register/company" element={<CompanyRegister />}/>
       <Route path="/auth/oauth/callback" element={<OAuthCallback />}/>
@@ -149,10 +153,10 @@ function AppRoutes() {
           </ProtectedRoute>}/>
 
       {/* ── Worker Portal ── */}
-      <Route path="/worker" element={<ProtectedRoute allowedRoles={['WORKER', 'COMPANY']}>
+      <Route path="/worker" element={<ProtectedRoute allowedRoles={['WORKER']} loginPath="/worker/login">
             <WorkerDashboard />
           </ProtectedRoute>}/>
-      <Route path="/worker/verification" element={<ProtectedRoute allowedRoles={['WORKER', 'COMPANY']}><WorkerVerificationPage /></ProtectedRoute>}/>
+      <Route path="/worker/verification" element={<ProtectedRoute allowedRoles={['WORKER', 'COMPANY']} loginPath="/account/login"><WorkerVerificationPage /></ProtectedRoute>}/>
       <Route path="/onboarding" element={<ProtectedRoute allowedRoles={['WORKER', 'COMPANY']}>
             <WorkerOnboarding />
           </ProtectedRoute>}/>

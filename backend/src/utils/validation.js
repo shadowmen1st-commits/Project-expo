@@ -9,8 +9,13 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-    email: z.string().trim().email('Invalid email address').transform(value => value.toLowerCase()),
+    email: z.string().trim().email('Invalid email address').transform(value => value.toLowerCase()).optional(),
+    phone: z.string().trim().regex(/^\d{10}$/, 'Phone number must be exactly 10 digits').optional(),
     password: z.string().min(1, 'Password is required'),
+    requiredRole: z.enum(['CUSTOMER', 'WORKER', 'STAFF']).optional(),
+}).refine(credentials => Boolean(credentials.email) !== Boolean(credentials.phone), {
+    message: 'Enter an email address or phone number.',
+    path: ['email'],
 });
 
 export const workerOnboardingSchema = z.object({
@@ -104,6 +109,34 @@ export const bookingCancelSchema = z.object({
 
 export const bookingRejectSchema = z.object({
     reason: z.string().min(3, 'Rejection reason is required'),
+});
+
+const sanitizePlainText = (val) => String(val || '').replace(/<[^>]*>/g, '').trim();
+
+export const customWorkCreateSchema = z.object({
+    serviceCategoryId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid category ID'),
+    customWorkTitle: z.string().transform(sanitizePlainText).pipe(
+        z.string().min(3, 'Work title must be at least 3 characters').max(120, 'Work title must be under 120 characters')
+    ),
+    customWorkDescription: z.string().transform(sanitizePlainText).pipe(
+        z.string().min(10, 'Work description must be at least 10 characters').max(2000, 'Work description must be under 2000 characters')
+    ),
+    serviceAddress: z.string().transform(sanitizePlainText).pipe(
+        z.string().min(5, 'Work location/address must be at least 5 characters').max(300)
+    ),
+    subcategoryName: z.string().transform(sanitizePlainText).pipe(z.string().max(120)).optional(),
+    preferredDate: z.string().trim().optional(),
+    preferredTime: z.string().trim().optional(),
+    scheduledStart: z.string().refine((val) => !isNaN(Date.parse(val)), 'Invalid start date').optional(),
+    scheduledEnd: z.string().refine((val) => !isNaN(Date.parse(val)), 'Invalid end date').optional(),
+    budget: z.union([z.number(), z.string()]).optional().transform((val) => {
+        if (val === undefined || val === null || val === '') return undefined;
+        const n = Number(val);
+        return Number.isFinite(n) ? n : NaN;
+    }).refine((val) => val === undefined || (!Number.isNaN(val) && val >= 0 && val <= 1000000), {
+        message: 'Budget must be a valid positive amount',
+    }),
+    attachments: z.array(z.string().trim().max(500)).max(5).optional(),
 });
 
 export const bookingDisputeSchema = z.object({

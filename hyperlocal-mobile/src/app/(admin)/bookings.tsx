@@ -278,26 +278,46 @@ export default function AdminBookingsScreen() {
             });
 
             const category = item.category?.name || item.serviceCategoryId?.name || item.serviceCategoryName || 'Service Booking';
+            const isCustomWork = Boolean(item.isCustomWork);
             const customer = item.customer || item.customerId;
             const worker = item.worker || item.workerId;
             const customerName = customer?.name || item.customerName || 'Customer';
             const customerEmail = customer?.email || '';
             const workerName = worker?.name || item.workerName || 'Unassigned';
-            const amountStr = formatBookingAmount(item);
-            const dateStr = formatBookingDateTimeIST(item.scheduledStart || item.bookingDate || item.createdAt, item.bookingTime);
+            const amountStr = isCustomWork && item.customerBudgetPaise && !item.totalAmountPaise && !item.totalAmount
+              ? Math.round(item.customerBudgetPaise / 100).toLocaleString('en-IN')
+              : formatBookingAmount(item);
+            const dateStr = item.preferredDate
+              ? `${item.preferredDate}${item.preferredTime ? ` ${item.preferredTime}` : ''}`
+              : formatBookingDateTimeIST(item.scheduledStart || item.bookingDate || item.createdAt, item.bookingTime);
 
             return (
               <View style={styles.card}>
                 {/* Header */}
                 <View style={styles.cardHeader}>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.categoryTitle}>{category}</Text>
+                    {isCustomWork ? (
+                      <View style={styles.customWorkBadge}>
+                        <Ionicons name="sparkles" size={11} color="#C2410C" />
+                        <Text style={styles.customWorkBadgeText}>Customer Custom Work</Text>
+                      </View>
+                    ) : null}
+                    <Text style={styles.categoryTitle}>
+                      {isCustomWork && item.customWorkTitle ? item.customWorkTitle : category}
+                    </Text>
                     <Text style={styles.bookingNumberText}>
                       #{item.bookingNumber || String(bookingId).substring(0, 8)}
+                      {isCustomWork ? ` • ${category}${item.subcategoryName ? ` / ${item.subcategoryName}` : ''}` : ''}
                     </Text>
                   </View>
                   <Badge status={status} />
                 </View>
+
+                {isCustomWork && item.customWorkDescription ? (
+                  <View style={styles.customDescBox}>
+                    <Text style={styles.customDescText}>{item.customWorkDescription}</Text>
+                  </View>
+                ) : null}
 
                 {/* Details */}
                 <View style={styles.detailRow}>
@@ -574,5 +594,36 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: typography.weights.bold,
     color: colors.accentDark,
+  },
+  customWorkBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    backgroundColor: '#FFF7E6',
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginBottom: 4,
+  },
+  customWorkBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#C2410C',
+  },
+  customDescBox: {
+    backgroundColor: '#FFFBEB',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    padding: 8,
+    marginBottom: 8,
+  },
+  customDescText: {
+    fontSize: 12,
+    color: colors.textPrimary,
+    lineHeight: 17,
   },
 });

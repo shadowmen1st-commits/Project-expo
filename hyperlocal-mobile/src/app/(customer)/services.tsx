@@ -14,62 +14,8 @@ import { EmptyState } from '../../components/EmptyState';
 import { LoadingState } from '../../components/LoadingState';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
-import axios from 'axios';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
-import { CLIENT_SERVICE_CATEGORIES } from '../../constants/serviceCategories';
 import { EmergencySafetySection } from '../../components/EmergencySafetySection';
-
-// Safe baseline category dataset in case server has cold-start latency
-const DEFAULT_FALLBACK_CATEGORIES = [
-  {
-    _id: '6a79fa94165ec97eedbe065f',
-    name: 'Home Cleaning',
-    slug: 'home-cleaning',
-    description: 'Deep residential cleaning, dusting, sanitization & floor scrubbing.',
-    icon: 'sparkles',
-    isActive: true,
-  },
-  {
-    _id: '6a7a91e094884cf983721a8b',
-    name: 'Plumbing',
-    slug: 'plumbing',
-    description: 'Pipe repair, leak fixing, fixture installation & emergency service.',
-    icon: 'wrench',
-    isActive: true,
-  },
-  {
-    _id: '6a7a91e194884cf983721a8e',
-    name: 'Electrical',
-    slug: 'electrical',
-    description: 'Wiring, circuit repairs, fan/appliance installation & safety audits.',
-    icon: 'zap',
-    isActive: true,
-  },
-  {
-    _id: '6a7a91e194884cf983721a97',
-    name: 'Car Cleaning',
-    slug: 'car-cleaning',
-    description: 'On-site vehicle detailing, foam wash and interior sanitization.',
-    icon: 'car',
-    isActive: true,
-  },
-  {
-    _id: '6a7a91e194884cf983721a94',
-    name: 'Moving & Shifting',
-    slug: 'moving',
-    description: 'Packing, heavy lifting, loading & local relocation assistance.',
-    icon: 'truck',
-    isActive: true,
-  },
-  {
-    _id: '6a7a91e194884cf983721a9a',
-    name: 'Beauty & Wellness',
-    slug: 'beauty-services',
-    description: 'At-home salon, hair styling, grooming and relaxation therapies.',
-    icon: 'scissors',
-    isActive: true,
-  },
-];
 
 export default function ServicesScreen() {
   const router = useRouter();
@@ -90,67 +36,24 @@ export default function ServicesScreen() {
     let loadedCategories: any[] = [];
     let loadedWorkers: any[] = [];
 
-    // 1. Fetch Categories with multi-tier URL fallback
+    // 1. Fetch Categories from backend API
     try {
-      let catRes = await api.get('/categories').catch(() => null);
-      if (!catRes?.data) {
-        catRes = await api.get('/api/categories').catch(() => null);
-      }
-      if (!catRes?.data) {
-        catRes = await axios.get('https://project-expo-md7o.onrender.com/api/categories', { timeout: 12000 }).catch(() => null);
-      }
-
-      if (catRes?.data) {
-        const raw = catRes.data;
-        loadedCategories = Array.isArray(raw) ? raw : raw.categories || raw.data || [];
-      }
-    } catch (catErr) {
-      console.warn('[SERVICES] Category fetch warning:', catErr);
+      const catRes = await api.get('/categories');
+      const raw = catRes.data;
+      loadedCategories = Array.isArray(raw) ? raw : raw?.categories || raw?.data || [];
+      const activeList = loadedCategories
+        .filter((c: any) => c && c.isActive !== false)
+        .sort((a: any, b: any) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+      setCategories(activeList);
+    } catch (catErr: any) {
+      console.warn('[SERVICES] Category fetch error:', catErr);
+      setError(catErr?.userMessage || 'Unable to load service categories right now. Please try again.');
+      setCategories([]);
     }
-
-    if (!loadedCategories || loadedCategories.length === 0) {
-      loadedCategories = DEFAULT_FALLBACK_CATEGORIES;
-    }
-
-    // Merge client categories & subcategories without creating duplicates
-    const mergedBySlug = new Map<string, any>();
-    for (const c of loadedCategories) {
-      const key = String(c.slug || c.name || '').toLowerCase().trim();
-      if (key) mergedBySlug.set(key, c);
-    }
-
-    for (const clientCat of CLIENT_SERVICE_CATEGORIES) {
-      const key = clientCat.slug.toLowerCase();
-      const existing = mergedBySlug.get(key);
-      if (existing) {
-        mergedBySlug.set(key, {
-          ...existing,
-          icon: existing.icon || clientCat.icon,
-          subcategories:
-            Array.isArray(existing.subcategories) && existing.subcategories.length > 0
-              ? existing.subcategories
-              : clientCat.subcategories,
-        });
-      } else {
-        mergedBySlug.set(key, clientCat);
-      }
-    }
-
-    const mergedList = Array.from(mergedBySlug.values()).sort(
-      (a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99)
-    );
-    setCategories(mergedList);
 
     // 2. Fetch Active / Ready Workers
     try {
-      let workerRes = await api.get('/workers/search').catch(() => null);
-      if (!workerRes?.data) {
-        workerRes = await api.get('/api/workers/search').catch(() => null);
-      }
-      if (!workerRes?.data) {
-        workerRes = await axios.get('https://project-expo-md7o.onrender.com/api/workers/search', { timeout: 12000 }).catch(() => null);
-      }
-
+      const workerRes = await api.get('/workers/search').catch(() => null);
       if (workerRes?.data) {
         const raw = workerRes.data;
         loadedWorkers = Array.isArray(raw) ? raw : raw.workers || raw.data || [];
@@ -318,6 +221,14 @@ export default function ServicesScreen() {
       {/* Main Content */}
       {loading && !refreshing ? (
         <LoadingState message="Finding active categories with ready workers..." />
+      ) : error ? (
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="Unable to Load Categories"
+          description={error}
+          actionTitle="Retry"
+          onAction={fetchData}
+        />
       ) : displayedCategories.length === 0 ? (
         <EmptyState
           icon="people-outline"
@@ -449,6 +360,24 @@ export default function ServicesScreen() {
                     )}
                   </View>
                 )}
+
+                <TouchableOpacity
+                  style={styles.addCustomWorkBtn}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/(customer)/custom-work',
+                      params: {
+                        categoryId: catId,
+                        categoryName: item.name,
+                        subcategories: JSON.stringify(subcategories.map((s: any) => s.name)),
+                      },
+                    } as any)
+                  }
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="add-circle-outline" size={16} color="#EA580C" />
+                  <Text style={styles.addCustomWorkText}>+ Add Your Own Work</Text>
+                </TouchableOpacity>
               </View>
             );
           }}
@@ -573,6 +502,24 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: '#EA580C',
+  },
+  addCustomWorkBtn: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#FFF7E6',
+    borderWidth: 1,
+    borderColor: '#FF7A00',
+    borderRadius: radius.md,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+  },
+  addCustomWorkText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#0B192C',
   },
   cardLeft: {
     marginRight: spacing.md,

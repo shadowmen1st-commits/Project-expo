@@ -12,6 +12,7 @@ import {
     bookingRejectSchema,
     bookingDisputeSchema,
     bookingOverrideSchema,
+    customWorkCreateSchema,
 } from '../utils/validation.js';
 import PricingService from '../services/PricingService.js';
 import AvailabilityService from '../services/availabilityService.js';
@@ -384,6 +385,147 @@ export const createBooking = async (req, res, next) => {
 };
 
 /**
+ * Post Customer Custom Work Request (Any Active Category)
+ * POST /api/v1/bookings/custom-work
+ */
+export const createCustomWork = async (req, res, next) => {
+    const user = req.user;
+    if (!user || user.role !== 'CUSTOMER') {
+        return res.status(403).json({
+            statusCode: 403,
+            errorCode: 'FORBIDDEN',
+            message: 'Only customers can post custom work requests.',
+        });
+    }
+
+    try {
+        const data = customWorkCreateSchema.parse(req.body);
+        const serviceCat = await ServiceCategory.findById(data.serviceCategoryId);
+        if (!serviceCat || serviceCat.status !== 'ACTIVE' || serviceCat.isActive === false) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'SERVICE_NOT_AVAILABLE',
+                message: 'Selected service category is unavailable or inactive.',
+            });
+        }
+
+        let startDate = data.scheduledStart ? new Date(data.scheduledStart) : null;
+        if (!startDate || Number.isNaN(startDate.getTime())) {
+            if (data.preferredDate) {
+                const timePart = data.preferredTime && /^\d{2}:\d{2}/.test(data.preferredTime) ? data.preferredTime.slice(0, 5) : '10:00';
+                const parsed = new Date(`${data.preferredDate}T${timePart}:00`);
+                startDate = Number.isNaN(parsed.getTime()) ? new Date(Date.now() + 2 * 3600 * 1000) : parsed;
+            } else {
+                startDate = new Date(Date.now() + 2 * 3600 * 1000);
+            }
+        }
+        const durationHours = Math.max(1, Number(serviceCat.durationHours || 2));
+        let endDate = data.scheduledEnd ? new Date(data.scheduledEnd) : new Date(startDate.getTime() + durationHours * 3600 * 1000);
+        if (Number.isNaN(endDate.getTime()) || endDate <= startDate) {
+            endDate = new Date(startDate.getTime() + durationHours * 3600 * 1000);
+        }
+
+        const budgetPaise = data.budget !== undefined ? Math.round(data.budget * 100) : undefined;
+        const baseAmount = budgetPaise && budgetPaise > 0
+            ? budgetPaise
+            : Math.round((Number(serviceCat.price || 350)) * 100);
+        const commissionPercentage = Number(serviceCat.defaultCommission ?? 10);
+        const commissionAmount = Math.round((baseAmount * commissionPercentage) / 100);
+        const workerEarning = Math.max(0, baseAmount - commissionAmount);
+
+        const bookingNumber = `CW-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        const created = await Booking.create({
+            bookingNumber,
+            customerId: user.userId,
+            workerId: null,
+            serviceCategoryId: serviceCat._id,
+            serviceAddress: data.serviceAddress,
+            addressSnapshot: {
+                addressLine: data.serviceAddress,
+                city: data.serviceAddress.split(',')[1]?.trim() || 'Local City',
+                state: 'India',
+                pincode: (data.serviceAddress.match(/\b\d{6}\b/) || ['100000'])[0],
+            },
+            scheduledStart: startDate,
+            scheduledEnd: endDate,
+            bookingDate: data.preferredDate || startDate.toISOString().slice(0, 10),
+            bookingTime: data.preferredTime || startDate.toISOString().slice(11, 16),
+            durationMinutes: Math.round((endDate.getTime() - startDate.getTime()) / 60000),
+            pricingType: 'HOURLY',
+            bookingType: 'SCHEDULED',
+            isCustomWork: true,
+            customWorkTitle: data.customWorkTitle,
+            customWorkDescription: data.customWorkDescription,
+            subcategoryName: data.subcategoryName || undefined,
+            customerBudgetPaise: budgetPaise,
+            customWorkAttachments: data.attachments || [],
+            customerNotes: data.customWorkDescription,
+            baseAmount,
+            platformFee: 0,
+            taxAmount: 0,
+            discountAmount: 0,
+            totalAmount: baseAmount,
+            commissionPercentage,
+            commissionAmount,
+            workerEarning,
+            pricingSnapshot: {
+                pricingVersion: 1,
+                currency: 'INR',
+                pricingType: 'HOURLY',
+                rateSource: budgetPaise ? 'CUSTOMER_CUSTOM_BUDGET' : 'CATEGORY_DEFAULT',
+                baseAmountPaise: baseAmount,
+                customerTotalPaise: baseAmount,
+                commissionPercentageBps: commissionPercentage * 100,
+                commissionAmountPaise: commissionAmount,
+                workerEarningPaise: workerEarning,
+                calculatedAt: new Date(),
+            },
+            bookingStatus: 'REQUESTED',
+            paymentStatus: 'PENDING',
+            escrowStatus: 'NOT_FUNDED',
+        });
+
+        const populated = await Booking.findById(created._id)
+            .populate('customerId', 'name profileImage')
+            .populate('serviceCategoryId', 'name icon description');
+
+        try {
+            const matchingWorkers = await WorkerProfile.find({
+                verificationStatus: 'APPROVED',
+                isPubliclyVisible: true,
+                $or: [
+                    { serviceCategoryIds: serviceCat._id },
+                    { serviceCategoryIds: { $size: 0 } },
+                ],
+            }).select('userId').limit(25).lean();
+
+            for (const w of matchingWorkers) {
+                if (String(w.userId) === String(user.userId)) continue;
+                emitToUser(String(w.userId), 'booking:custom_work_new', {
+                    booking: toSafeBookingDTO(populated),
+                });
+            }
+        } catch {}
+
+        return res.status(201).json({
+            success: true,
+            message: 'Custom work request posted successfully.',
+            booking: toSafeBookingDTO(populated),
+        });
+    } catch (error) {
+        if (error?.name === 'ZodError') {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'VALIDATION_ERROR',
+                message: error.errors?.[0]?.message || 'Invalid custom work details.',
+                errors: error.errors,
+            });
+        }
+        return next(error);
+    }
+};
+
+/**
  * Get Customer Bookings
  * GET /api/v1/bookings/customer
  */
@@ -438,11 +580,35 @@ export const getWorkerBookings = async (req, res, next) => {
     }
     try {
         const { status, page = 1, limit = 50 } = req.query;
-        const query = (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN')
-            ? {}
-            : { workerId: user.userId };
+        let query;
+        if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
+            query = {};
+        } else {
+            const wp = await WorkerProfile.findOne({ userId: user.userId }).select('verificationStatus serviceCategoryIds').lean();
+            const isApproved = wp?.verificationStatus === 'APPROVED';
+            const catIds = Array.isArray(wp?.serviceCategoryIds) ? wp.serviceCategoryIds : [];
 
-        if (status && status !== 'ALL') query.bookingStatus = status;
+            if (isApproved) {
+                const openCustomFilter = {
+                    isCustomWork: true,
+                    workerId: null,
+                    bookingStatus: 'REQUESTED',
+                    customerId: { $ne: user.userId },
+                    ...(catIds.length > 0 ? { serviceCategoryId: { $in: catIds } } : {}),
+                };
+                query = { $or: [{ workerId: user.userId }, openCustomFilter] };
+            } else {
+                query = { workerId: user.userId };
+            }
+        }
+
+        if (status && status !== 'ALL') {
+            if (query.$or) {
+                query = { $and: [query, { bookingStatus: status }] };
+            } else {
+                query.bookingStatus = status;
+            }
+        }
 
         const skip = (Number(page) - 1) * Number(limit);
         const bookings = await Booking.find(query)
@@ -741,11 +907,20 @@ export const getBookingDetails = async (req, res, next) => {
             return;
         }
 
-        const isCustomer = user?.userId === booking.customerId._id.toString();
-        const isWorker = user?.userId === booking.workerId._id.toString();
+        const isCustomer = user?.userId === booking.customerId?._id?.toString();
+        const isWorker = Boolean(booking.workerId) && user?.userId === booking.workerId?._id?.toString();
         const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
+        let isMatchingOpenWorker = false;
+        if (!isCustomer && !isWorker && !isAdmin && booking.isCustomWork && !booking.workerId && booking.bookingStatus === 'REQUESTED' && user?.role === 'WORKER') {
+            const wp = await WorkerProfile.findOne({ userId: user.userId }).select('verificationStatus serviceCategoryIds').lean();
+            if (wp?.verificationStatus === 'APPROVED') {
+                const catIds = (wp.serviceCategoryIds || []).map(String);
+                const targetCatId = String(booking.serviceCategoryId?._id || booking.serviceCategoryId);
+                isMatchingOpenWorker = catIds.length === 0 || catIds.includes(targetCatId);
+            }
+        }
 
-        if (!isCustomer && !isWorker && !isAdmin) {
+        if (!isCustomer && !isWorker && !isAdmin && !isMatchingOpenWorker) {
             res.status(403).json({ success: false, message: 'Unauthorized access to booking.' });
             return;
         }
@@ -766,6 +941,54 @@ export const acceptBooking = async (req, res, next) => {
                 errorCode: 'KYC_NOT_APPROVED',
                 message: 'Your account must be APPROVED with completed KYC to accept bookings.'
             });
+        }
+
+        const existingBooking = await Booking.findById(id);
+        if (!existingBooking) {
+            return res.status(404).json({ statusCode: 404, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking not found.' });
+        }
+        if (
+            existingBooking.isCustomWork
+            && existingBooking.workerId
+            && String(existingBooking.workerId) !== String(req.user.userId)
+        ) {
+            return res.status(409).json({
+                statusCode: 409,
+                errorCode: 'ALREADY_CLAIMED',
+                message: 'This custom work request has already been accepted by another professional.',
+            });
+        }
+        if (existingBooking.isCustomWork && !existingBooking.workerId && existingBooking.bookingStatus === 'REQUESTED') {
+            if (String(existingBooking.customerId) === String(req.user.userId)) {
+                return res.status(403).json({ statusCode: 403, errorCode: 'FORBIDDEN', message: 'You cannot accept your own custom work request.' });
+            }
+            if (existingBooking.paymentStatus !== 'PAID') {
+                return res.status(402).json({
+                    statusCode: 402,
+                    errorCode: 'PAYMENT_REQUIRED_FOR_BOOKING_ACTION',
+                    message: 'The customer must complete payment before this custom work can be accepted.',
+                });
+            }
+            const catIds = (workerProfile.serviceCategoryIds || []).map(String);
+            if (catIds.length > 0 && !catIds.includes(String(existingBooking.serviceCategoryId))) {
+                return res.status(403).json({ statusCode: 403, errorCode: 'CATEGORY_MISMATCH', message: 'This custom work belongs to a different service category.' });
+            }
+            const claimed = await Booking.findOneAndUpdate(
+                { _id: id, isCustomWork: true, workerId: null, bookingStatus: 'REQUESTED', paymentStatus: 'PAID' },
+                { $set: { workerId: req.user.userId } },
+                { new: true }
+            );
+            if (!claimed) {
+                const current = await Booking.findById(id).select('paymentStatus');
+                if (current?.paymentStatus !== 'PAID') {
+                    return res.status(402).json({
+                        statusCode: 402,
+                        errorCode: 'PAYMENT_REQUIRED_FOR_BOOKING_ACTION',
+                        message: 'The customer must complete payment before this custom work can be accepted.',
+                    });
+                }
+                return res.status(409).json({ statusCode: 409, errorCode: 'ALREADY_CLAIMED', message: 'This custom work request has already been accepted by another professional.' });
+            }
         }
         const updated = await BookingStatusTransitionService.transition({
             bookingId: id,

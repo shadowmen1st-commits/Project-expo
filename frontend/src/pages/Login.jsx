@@ -5,7 +5,9 @@ import { Eye, EyeOff, ShieldCheck, Clock, Award } from 'lucide-react';
 import SocialAuthButtons from '../components/SocialAuthButtons';
 import BrandLogo from '../components/BrandLogo';
 
-export const Login = () => {
+export const Login = ({ requiredRole }) => {
+    const workerOnly = requiredRole === 'WORKER';
+    const customerOnly = requiredRole === 'CUSTOMER';
     const { login } = useAuth();
     const navigate = useNavigate();
     const [email, setEmail] = useState('');
@@ -23,10 +25,27 @@ export const Login = () => {
         setError('');
         setLoading(true);
         try {
-            const u = await login(email, password);
+            const u = await login(email, password, requiredRole);
             if (u) {
+                if (workerOnly) {
+                    if (u.role !== 'WORKER') {
+                        setError('This sign-in page is only for worker accounts.');
+                        return;
+                    }
+                    navigate('/worker');
+                    return;
+                }
+                if (customerOnly) {
+                    if (u.role !== 'CUSTOMER') {
+                        setError('This sign-in page is only for customer accounts.');
+                        return;
+                    }
+                    const hasPending = sessionStorage.getItem('jobnest_guest_pending_booking') || localStorage.getItem('jobnest_guest_pending_booking');
+                    navigate(hasPending ? '/dashboard?redirect=booking' : '/dashboard');
+                    return;
+                }
                 const hasPending = sessionStorage.getItem('jobnest_guest_pending_booking') || localStorage.getItem('jobnest_guest_pending_booking');
-                if (hasPending) {
+                if (u.role === 'CUSTOMER' && hasPending) {
                     navigate('/dashboard?redirect=booking');
                     return;
                 }
@@ -110,8 +129,10 @@ export const Login = () => {
             <div className="lg:w-1/2 bg-[#FFFBEB] p-8 lg:p-16 flex items-center justify-center overflow-y-auto">
                 <div className="w-full max-w-md space-y-6 bg-white border border-[#FEF3C7] rounded-3xl p-8 shadow-md shadow-orange-50/40">
                     <div>
-                        <h2 className="text-2xl lg:text-3xl font-extrabold text-[#111827] tracking-tight">Welcome back</h2>
-                        <p className="text-sm text-[#4B5563] mt-2">Sign in to manage your account and bookings.</p>
+                        <h2 className="text-2xl lg:text-3xl font-extrabold text-[#111827] tracking-tight">{workerOnly ? 'Worker Login' : 'Welcome back'}</h2>
+                        <p className="text-sm text-[#4B5563] mt-2">
+                            {workerOnly ? 'Sign in with your worker account to open your dashboard.' : 'Sign in to manage your account and bookings.'}
+                        </p>
                     </div>
 
                     {error && (
@@ -123,15 +144,16 @@ export const Login = () => {
                     <form onSubmit={handleSubmit} className="space-y-4">
                         <div>
                             <label className="block text-xs font-semibold uppercase tracking-wider text-[#374151] mb-2">
-                                Email Address
+                                {workerOnly ? 'Email or Phone' : 'Email Address'}
                             </label>
                             <input 
-                                type="email" 
-                                name="email"
+                                type={workerOnly ? 'text' : 'email'}
+                                name={workerOnly ? 'identifier' : 'email'}
                                 value={email} 
                                 onChange={e => setEmail(e.target.value)} 
-                                placeholder="name@example.com" 
+                                placeholder={workerOnly ? 'name@example.com or 10-digit phone' : 'name@example.com'}
                                 className="w-full input-field-style rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-[#FACC15]/25 focus:border-[#F97316] transition-all" 
+                                autoComplete="username"
                                 required
                             />
                         </div>
@@ -171,13 +193,58 @@ export const Login = () => {
                         </button>
                     </form>
 
-                    <SocialAuthButtons mode="login" onError={setError}/>
+                    {!workerOnly && <SocialAuthButtons mode="login" onError={setError}/>}
 
                     <div className="text-center text-xs text-[#4B5563] pt-1">
-                        Don't have an account yet?{' '}
-                        <Link to="/register" className="text-[#F97316] font-semibold hover:underline">
-                            Create Account
-                        </Link>
+                        {workerOnly ? (
+                            <>
+                                <Link to="/login" className="text-[#F97316] font-semibold hover:underline">
+                                    Customer sign in
+                                </Link>
+                                <span className="block mt-3">
+                                    Company or admin?{' '}
+                                    <Link to="/account/login" className="text-[#F97316] font-semibold hover:underline">
+                                        Use account sign in
+                                    </Link>
+                                </span>
+                            </>
+                        ) : (
+                            <>
+                                Don't have an account yet?{' '}
+                                <Link to="/register" className="text-[#F97316] font-semibold hover:underline">
+                                    Create Account
+                                </Link>
+                                {customerOnly ? (
+                                    <span className="block mt-3">
+                                        Worker?{' '}
+                                        <Link to="/worker/login" className="text-[#F97316] font-semibold hover:underline">
+                                            Sign in here
+                                        </Link>
+                                        <span className="block mt-3">
+                                            Company or admin?{' '}
+                                            <Link to="/account/login" className="text-[#F97316] font-semibold hover:underline">
+                                                Use account sign in
+                                            </Link>
+                                        </span>
+                                    </span>
+                                ) : (
+                                    <>
+                                        <span className="block mt-3">
+                                            Customer?{' '}
+                                            <Link to="/login" className="text-[#F97316] font-semibold hover:underline">
+                                                Sign in here
+                                            </Link>
+                                        </span>
+                                        <span className="block mt-3">
+                                            Worker?{' '}
+                                            <Link to="/worker/login" className="text-[#F97316] font-semibold hover:underline">
+                                                Sign in here
+                                            </Link>
+                                        </span>
+                                    </>
+                                )}
+                            </>
+                        )}
                     </div>
                 </div>
             </div>

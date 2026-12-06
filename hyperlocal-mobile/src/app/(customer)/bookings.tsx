@@ -193,12 +193,16 @@ export default function CustomerBookingsScreen() {
             const currentStatus = item.bookingStatus || item.status || 'PENDING';
             const isPaid = item.paymentStatus === 'PAID' || ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'ARRIVED', 'IN_PROGRESS', 'STARTED'].includes(currentStatus);
             const categoryName = item.category?.name || item.serviceCategoryId?.name || item.serviceCategoryName || item.categoryName || 'Service Booking';
-            const workerName = item.worker?.name || item.workerId?.name || (typeof item.worker === 'string' ? item.worker : '') || item.workerName || 'Assigned Professional';
+            const isCustomWork = Boolean(item.isCustomWork);
+            const hasWorker = Boolean(item.worker?.name || item.workerId?.name || item.workerName);
+            const workerName = item.worker?.name || item.workerId?.name || (typeof item.worker === 'string' ? item.worker : '') || item.workerName || (isCustomWork ? 'Awaiting Professional' : 'Assigned Professional');
             const scheduledDate = item.scheduledStart || item.bookingDate;
-            const dateStr = formatBookingDateIST(scheduledDate);
-            const timeStr = formatBookingTimeIST(item.scheduledStart, item.bookingTime || item.startTime);
+            const dateStr = item.preferredDate || formatBookingDateIST(scheduledDate);
+            const timeStr = item.preferredTime || formatBookingTimeIST(item.scheduledStart, item.bookingTime || item.startTime);
             const durationStr = item.durationMinutes ? `${Math.round(item.durationMinutes / 60)} hrs` : `${item.durationHours || 2} hrs`;
-            const priceVal = formatBookingAmount(item);
+            const priceVal = isCustomWork && item.customerBudgetPaise && !item.totalAmountPaise && !item.totalAmount
+              ? Math.round(item.customerBudgetPaise / 100).toLocaleString('en-IN')
+              : formatBookingAmount(item);
 
             return (
               <TouchableOpacity
@@ -207,25 +211,57 @@ export default function CustomerBookingsScreen() {
                 activeOpacity={0.8}
               >
                 <View style={styles.cardHeader}>
-                  <Text style={styles.categoryTitle}>{categoryName}</Text>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    {isCustomWork ? (
+                      <View style={styles.customWorkBadge}>
+                        <Ionicons name="sparkles" size={11} color="#C2410C" />
+                        <Text style={styles.customWorkBadgeText}>Customer Custom Work</Text>
+                      </View>
+                    ) : null}
+                    <Text style={styles.categoryTitle}>
+                      {isCustomWork && item.customWorkTitle ? item.customWorkTitle : categoryName}
+                    </Text>
+                    {isCustomWork ? (
+                      <Text style={styles.customCategorySub}>
+                        {categoryName}{item.subcategoryName ? ` • ${item.subcategoryName}` : ''}
+                      </Text>
+                    ) : null}
+                  </View>
                   <Badge status={currentStatus} />
                 </View>
 
+                {isCustomWork && item.customWorkDescription ? (
+                  <View style={styles.customDescBox}>
+                    <Text style={styles.customDescText}>{item.customWorkDescription}</Text>
+                  </View>
+                ) : null}
+
                 <View style={styles.detailsRow}>
                   <Ionicons name="person-outline" size={16} color={colors.textSecondary} />
-                  <Text style={styles.detailText}>{workerName}</Text>
+                  <Text style={styles.detailText}>
+                    {hasWorker ? workerName : (isCustomWork ? 'Awaiting matching professional' : workerName)}
+                  </Text>
                 </View>
+
+                {item.serviceAddress ? (
+                  <View style={styles.detailsRow}>
+                    <Ionicons name="location-outline" size={16} color={colors.textSecondary} />
+                    <Text style={styles.detailText} numberOfLines={2}>{item.serviceAddress}</Text>
+                  </View>
+                ) : null}
 
                 <View style={styles.detailsRow}>
                   <Ionicons name="time-outline" size={16} color={colors.textSecondary} />
                   <Text style={styles.detailText}>
-                    {dateStr} at {timeStr} ({durationStr})
+                    {dateStr}{timeStr ? ` at ${timeStr}` : ''}{isCustomWork ? '' : ` (${durationStr})`}
                   </Text>
                 </View>
 
                 <View style={styles.cardFooter}>
                   <Text style={styles.priceText}>
-                    ₹{priceVal}
+                    {isCustomWork && !item.customerBudgetPaise && !item.totalAmountPaise && !item.totalAmount
+                      ? 'Budget: Open'
+                      : `${isCustomWork ? 'Budget: ' : ''}₹${priceVal}`}
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
                     {isPaid && (
@@ -357,5 +393,43 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: typography.weights.bold,
     color: '#059669',
+  },
+  customWorkBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    backgroundColor: '#FFF7E6',
+    borderWidth: 1,
+    borderColor: '#FDBA74',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    marginBottom: 4,
+  },
+  customWorkBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#C2410C',
+  },
+  customCategorySub: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  customDescBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 10,
+    marginTop: 8,
+    marginBottom: 6,
+  },
+  customDescText: {
+    fontSize: 12.5,
+    color: colors.textPrimary,
+    lineHeight: 18,
   },
 });
