@@ -1,4 +1,5 @@
 import React from 'react';
+import BrandLogo from './BrandLogo';
 import { 
     LayoutDashboard, 
     Building2, 
@@ -47,7 +48,7 @@ export default function CompanySidebar({ activeTab, setActiveTab, onLogout, comp
                 <div className="flex items-center justify-between mb-6 lg:mb-8">
                     <div className="flex items-center gap-3">
                         <div className="flex flex-col">
-                            <span className="text-[#F5A800] font-extrabold text-2xl tracking-tight">SHADOWMEN</span>
+                            <BrandLogo size="sm" />
                             <span className="text-[10px] uppercase tracking-wider text-[#F97316] font-extrabold">COMPANY</span>
                         </div>
                     </div>

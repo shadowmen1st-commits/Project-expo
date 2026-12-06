@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { isApp } from '../utils/platform';
+import BrandLogo from './BrandLogo';
 
 export const SharedNavbar = () => {
     const navigate = useNavigate();
@@ -29,7 +30,7 @@ export const SharedNavbar = () => {
                 <div className="max-w-7xl mx-auto px-6 flex items-center justify-between">
                     {isHome ? (
                         <div className="flex items-center gap-2.5">
-                            <span className="text-[#F5A800] font-extrabold text-xl tracking-tight">SHADOWMEN</span>
+                            <BrandLogo size="sm" />
                         </div>
                     ) : (
                         <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-[#F97316] font-semibold text-sm cursor-pointer outline-none">
@@ -55,7 +56,7 @@ export const SharedNavbar = () => {
                 <div className="max-w-7xl mx-auto px-6 flex items-center justify-between">
                     {/* Logo */}
                     <button onClick={() => { navigate('/'); setMobileMenuOpen(false); }} className="flex items-center gap-2.5 cursor-pointer outline-none">
-                        <span className="text-[#F5A800] font-extrabold text-xl tracking-tight">SHADOWMEN</span>
+                        <BrandLogo size="sm" />
                     </button>
 
                     {/* Desktop Nav links */}

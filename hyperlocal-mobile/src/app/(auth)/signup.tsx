@@ -14,6 +14,7 @@ import { AppInput } from '../../components/AppInput';
 import { AppButton } from '../../components/AppButton';
 import { GoogleSignInButton } from '../../components/GoogleSignInButton';
 import { MobileHeader } from '../../components/MobileHeader';
+import { BrandLogo } from '../../components/BrandLogo';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, typography, radius } from '../../theme';
 import { storage } from '../../utils/storage';
@@ -122,6 +123,7 @@ export default function SignupScreen() {
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.headerContainer}>
+            <BrandLogo size="md" showWordmark={false} style={{ marginBottom: 10 }} />
             <Text style={styles.welcomeText}>Join SHADOWMEN</Text>
             <Text style={styles.subtitleText}>Create your account to start booking or offering services</Text>
           </View>

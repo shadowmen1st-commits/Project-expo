@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import BrandLogo from '../components/BrandLogo';
 import api from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { ShieldCheck, UserCheck, Settings, BarChart3, ListFilter, Users, ShoppingBag, DollarSign, ZoomIn, ZoomOut, RotateCw, Check, X, ShieldAlert, ArrowUpRight, Clock, FileText, Building2, Trash2, User } from 'lucide-react';
@@ -476,7 +477,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             <aside className="w-full lg:w-64 border-r border-[#E7E0D8] bg-white px-6 py-6 flex flex-col justify-between shrink-0 shadow-sm">
                 <div className="space-y-6">
                     <div className="flex items-center gap-3">
-                        <span className="text-[#F5A800] font-extrabold text-xl tracking-tight">SHADOWMEN</span>
+                        <BrandLogo size="sm" />
                         <span className="bg-[#FEF2F2] text-[#DC2626] text-[8px] font-extrabold uppercase px-1.5 py-0.5 rounded border border-[#FCA5A5]">
                             Admin
                         </span>

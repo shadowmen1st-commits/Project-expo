@@ -7,14 +7,16 @@ import {
   KeyboardAvoidingView,
   Platform,
   TouchableOpacity,
-  Image,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import { useAuth } from '../../context/AuthContext';
 import { AppButton } from '../../components/AppButton';
 import { AppInput } from '../../components/AppInput';
 import { GoogleSignInButton } from '../../components/GoogleSignInButton';
 import { Ionicons } from '@expo/vector-icons';
+import { BrandLogo } from '../../components/BrandLogo';
 import { checkServerHealth } from '../../config/api';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
 import { storage } from '../../utils/storage';
@@ -28,6 +30,7 @@ export default function LoginScreen() {
   const { login } = useAuth();
   const router = useRouter();
   const params = useLocalSearchParams();
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     // Perform server health check diagnostic on login screen load
@@ -97,6 +100,7 @@ export default function LoginScreen() {
 
   return (
     <View style={styles.container}>
+      <StatusBar style="light" />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
@@ -108,20 +112,36 @@ export default function LoginScreen() {
           bounces={false}
         >
           {/* Header Brand */}
-          <View style={styles.topBrandArea}>
-            <Image
-              source={require('../../../assets/shadowmen-logo.jpg')}
-              style={styles.logoImage}
-              resizeMode="contain"
-            />
-            <Text style={styles.tagline}>Your Trusted Service Partner</Text>
+          <View
+            style={[
+              styles.topBrandArea,
+              { paddingTop: Math.max(insets.top, 24) + spacing.lg },
+            ]}
+          >
+            <View style={styles.headerCurveAccent} pointerEvents="none" />
+            <BrandLogo size="xl" showWordmark={false} style={styles.brandLogoCenter} />
+            <Text style={styles.brandTitle}>
+              SHADOW<Text style={styles.brandTitleAccent}>MEN</Text>
+            </Text>
+            <View style={styles.taglineRow}>
+              <View style={styles.taglineLine} />
+              <Text style={styles.tagline}>Your Trusted Service Partner</Text>
+              <View style={styles.taglineLine} />
+            </View>
           </View>
 
           {/* Form Sheet */}
-          <View style={styles.sheetContainer}>
+          <View
+            style={[
+              styles.sheetContainer,
+              { paddingBottom: Math.max(insets.bottom, spacing.xl) },
+            ]}
+          >
             <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Welcome Back</Text>
-              <Text style={styles.sheetSubtitle}>Sign in to access your account & services</Text>
+              <Text style={styles.sheetTitle}>
+                Welcome <Text style={styles.sheetTitleAccent}>Back</Text>
+              </Text>
+              <Text style={styles.sheetSubtitle}>Sign in to access your account &amp; services</Text>
             </View>
 
           {/* Form */}
@@ -185,10 +205,13 @@ export default function LoginScreen() {
           </View>
 
           <View style={[styles.footerContainer, { marginTop: spacing.md }]}>
-            <TouchableOpacity onPress={() => router.push('/(auth)/company-register')}>
-              <Text style={[styles.signupLink, { color: colors.accent, fontWeight: '700' }]}>
-                🏢 Register as a Company / Business
-              </Text>
+            <TouchableOpacity
+              style={styles.companyLinkBtn}
+              onPress={() => router.push('/(auth)/company-register')}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="business-outline" size={16} color={colors.accentDark} />
+              <Text style={styles.companyLinkText}>Register as a Company / Business</Text>
             </TouchableOpacity>
           </View>
           </View>
@@ -201,7 +224,7 @@ export default function LoginScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: (colors as any).navy || '#061426',
+    backgroundColor: '#0B192C',
   },
   scrollContent: {
     flexGrow: 1,
@@ -210,27 +233,63 @@ const styles = StyleSheet.create({
   topBrandArea: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: spacing.xxl * 1.5,
+    paddingBottom: spacing.xxl + 14,
     paddingHorizontal: spacing.xl,
+    position: 'relative',
+    overflow: 'hidden',
   },
-  logoImage: {
-    width: 140,
-    height: 140,
-    borderRadius: 70,
-    marginBottom: spacing.md,
+  headerCurveAccent: {
+    position: 'absolute',
+    right: -60,
+    bottom: -76,
+    width: 255,
+    height: 118,
+    borderTopLeftRadius: 220,
+    borderTopRightRadius: 40,
+    backgroundColor: '#FFC928',
+    transform: [{ rotate: '-9deg' }],
+    opacity: 0.96,
+  },
+  brandLogoCenter: {
+    marginBottom: spacing.md + 4,
+  },
+  brandTitle: {
+    fontSize: 26,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: -0.4,
+    marginBottom: 10,
+  },
+  brandTitleAccent: {
+    color: '#FFC928',
+  },
+  taglineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  taglineLine: {
+    width: 24,
+    height: 1.5,
+    borderRadius: 1,
+    backgroundColor: '#FFC928',
+    opacity: 0.85,
   },
   tagline: {
-    color: '#CBD5E1', // Light slate
-    fontSize: typography.sizes.md,
+    color: '#E2E8F0',
+    fontSize: typography.sizes.sm,
     fontWeight: typography.weights.medium,
+    textAlign: 'center',
   },
   sheetContainer: {
     backgroundColor: colors.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     padding: spacing.xl,
-    paddingTop: spacing.xl * 1.2,
+    paddingTop: spacing.xl * 1.25,
     flex: 1,
+    justifyContent: 'center',
     ...shadows.lg,
   },
   sheetHeader: {
@@ -238,17 +297,22 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xl,
   },
   sheetTitle: {
-    fontSize: typography.sizes.xxl,
-    fontWeight: typography.weights.bold,
-    color: colors.textPrimary,
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#0B192C',
     marginBottom: spacing.xs,
+    textAlign: 'center',
+  },
+  sheetTitleAccent: {
+    color: '#F59E0B',
   },
   sheetSubtitle: {
     fontSize: typography.sizes.sm,
     color: colors.textSecondary,
+    textAlign: 'center',
   },
   formContainer: {
-    gap: spacing.md,
+    gap: spacing.md + 2,
   },
   errorBox: {
     flexDirection: 'row',
@@ -283,10 +347,28 @@ const styles = StyleSheet.create({
     fontSize: typography.sizes.sm,
     fontWeight: typography.weights.bold,
   },
+  companyLinkBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#FFF7E6',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: radius.md,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+  },
+  companyLinkText: {
+    color: colors.accentDark,
+    fontSize: typography.sizes.sm,
+    fontWeight: '700',
+  },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: spacing.xs,
+    marginVertical: spacing.sm,
     gap: spacing.sm,
   },
   dividerLine: {

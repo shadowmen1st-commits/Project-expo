@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import BrandLogo from '../components/BrandLogo';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../utils/api';
@@ -132,7 +133,7 @@ export const WorkerDashboard = () => {
             {/* Header */}
             <nav className="border-b border-[#E7E0D8] bg-[#FAF6F0]/95 backdrop-blur-md sticky top-0 z-40 px-6 py-4 flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                    <span className="text-[#F5A800] font-extrabold text-xl tracking-tight">SHADOWMEN</span>
+                    <BrandLogo size="sm" />
                     <span className="bg-[#F0FDF4] text-[#16A34A] text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border border-[#86EFAC]">
                         Worker Workspace
                     </span>

@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Eye, EyeOff, ShieldCheck, Clock, Award } from 'lucide-react';
 import SocialAuthButtons from '../components/SocialAuthButtons';
+import BrandLogo from '../components/BrandLogo';
 
 export const Login = () => {
     const { login } = useAuth();
@@ -61,7 +62,7 @@ export const Login = () => {
                 <div>
                     {/* SHADOWMEN Logo */}
                     <div className="flex items-center gap-3 mb-12">
-                        <span className="text-[#F5A800] font-extrabold text-2xl tracking-tight">SHADOWMEN</span>
+                        <BrandLogo size="md" />
                     </div>
 
                     {/* Main Brand Messaging */}

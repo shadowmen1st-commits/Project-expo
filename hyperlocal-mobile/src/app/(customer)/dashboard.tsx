@@ -16,11 +16,12 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { useLocationContext } from '../../context/LocationContext';
 import { WorkerSwipeStack } from '../../components/WorkerSwipeStack';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import api from '../../config/api';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCanonicalWorkerId } from '../../utils/workerUtils';
+import { LinearGradient } from 'expo-linear-gradient';
 
 export default function CustomerDashboard() {
   const { user } = useAuth();
@@ -41,24 +42,30 @@ export default function CustomerDashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [marqueeItemWidth, setMarqueeItemWidth] = useState(0);
-  const marqueeTranslateX = useRef(new Animated.Value(0)).current;
+  const [marqueeViewportWidth, setMarqueeViewportWidth] = useState(0);
+  const marqueeProgress = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (marqueeItemWidth <= 0) return;
-    marqueeTranslateX.setValue(-marqueeItemWidth);
+
+    marqueeProgress.setValue(0);
+    const duration = Math.max(3500, Math.round(marqueeItemWidth * 24));
+
     const loop = Animated.loop(
-      Animated.timing(marqueeTranslateX, {
-        toValue: 0,
-        duration: Math.max(3500, Math.round(marqueeItemWidth * 24)),
+      Animated.timing(marqueeProgress, {
+        toValue: 1,
+        duration,
         easing: Easing.linear,
         useNativeDriver: true,
       })
     );
+
     loop.start();
     return () => {
       loop.stop();
+      marqueeProgress.stopAnimation();
     };
-  }, [marqueeItemWidth, marqueeTranslateX]);
+  }, [marqueeItemWidth, marqueeProgress]);
 
   const fetchData = useCallback(async () => {
     try {
@@ -121,11 +128,26 @@ export default function CustomerDashboard() {
   };
 
   const firstName = user?.name ? String(user.name).trim().split(/\s+/)[0] : 'Guest';
+  const marqueeCount =
+    marqueeItemWidth > 0 && marqueeViewportWidth > 0
+      ? Math.max(4, Math.ceil(marqueeViewportWidth / marqueeItemWidth) + 2)
+      : 4;
+  const marqueeTranslateX =
+    marqueeItemWidth > 0
+      ? marqueeProgress.interpolate({
+          inputRange: [0, 1],
+          outputRange: [-marqueeItemWidth, 0],
+        })
+      : 0;
 
   return (
     <View style={styles.container}>
-      {/* 1. Location Header & SHADOWMEN Logo + Notification & Help Icons */}
-      <View
+      {/* 1. Location Header */}
+      <LinearGradient
+        colors={['#FAE6CE', '#FEECD6', '#FFD098']}
+        locations={[0, 0.62, 1]}
+        start={{ x: 0, y: 0.2 }}
+        end={{ x: 1, y: 0.8 }}
         style={[
           styles.header,
           {
@@ -150,24 +172,24 @@ export default function CustomerDashboard() {
               </>
             ) : locationError ? (
               <>
-                <Ionicons name="location-sharp" size={14} color="#FFFFFF" />
+                <Ionicons name="location-sharp" size={14} color={colors.textPrimary} />
                 <Text style={styles.locationTextError} numberOfLines={1}>
                   Location Unavailable
                 </Text>
-                <Ionicons name="chevron-down" size={13} color="#FFFFFF" />
+                <Ionicons name="chevron-down" size={13} color={colors.textPrimary} />
               </>
             ) : (
               <>
-                <Ionicons name="location-sharp" size={14} color="#FFFFFF" />
+                <Ionicons name="location-sharp" size={14} color={colors.textPrimary} />
                 <Text style={styles.locationText} numberOfLines={1}>
                   {displayName || city || 'Current Location'}
                 </Text>
-                <Ionicons name="chevron-down" size={13} color="#FFFFFF" />
+                <Ionicons name="chevron-down" size={13} color={colors.textPrimary} />
               </>
             )}
           </TouchableOpacity>
         </View>
-      </View>
+      </LinearGradient>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -176,8 +198,31 @@ export default function CustomerDashboard() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primaryDark]} />
         }
       >
-        {/* Continuous Navy-Blue Upper Home Container */}
-        <View style={styles.upperNavyWrapper}>
+        {/* Continuous Peach-to-Orange/Yellow Wave Upper Home Container */}
+        <LinearGradient
+          colors={['#FCEFDC', '#FEEFDC', '#FEDAA8', '#FFE5B6']}
+          locations={[0, 0.32, 0.7, 1]}
+          start={{ x: 0.05, y: 0 }}
+          end={{ x: 0.95, y: 1 }}
+          style={styles.upperNavyWrapper}
+        >
+          {/* Smooth Curved Yellow & Orange Waves across lower hero */}
+          <LinearGradient
+            colors={['#FED291', '#FFE9C2', '#FBAF28']}
+            locations={[0, 0.45, 1]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.2 }}
+            style={styles.heroWaveBack}
+            pointerEvents="none"
+          />
+          <LinearGradient
+            colors={['#FEA219', '#FBAF28', '#FF9C09']}
+            locations={[0, 0.55, 1]}
+            start={{ x: 0, y: 0.8 }}
+            end={{ x: 1, y: 0.1 }}
+            style={styles.heroWaveFront}
+            pointerEvents="none"
+          />
           {/* 2. Welcome Back Greeting + Notification & Support Icons */}
           <View style={styles.welcomeRow}>
             <View style={styles.welcomeTextCol}>
@@ -224,14 +269,24 @@ export default function CustomerDashboard() {
         {/* 4. How May I Help You? Section (Seamless Left-to-Right Marquee) */}
         <View style={styles.helpHeaderRow}>
           <View style={styles.verticalAccentBar} />
-          <View style={styles.marqueeViewport} pointerEvents="none">
+          <View
+            style={styles.marqueeViewport}
+            pointerEvents="none"
+            onLayout={(e) => {
+              const vw = e.nativeEvent.layout.width;
+              if (vw > 0 && Math.abs(vw - marqueeViewportWidth) > 1) {
+                setMarqueeViewportWidth(vw);
+              }
+            }}
+          >
             <Animated.View
               style={[
                 styles.marqueeTrack,
+                marqueeItemWidth > 0 ? { width: marqueeItemWidth * marqueeCount } : null,
                 { transform: [{ translateX: marqueeTranslateX }] },
               ]}
             >
-              {[0, 1, 2].map((idx) => (
+              {Array.from({ length: marqueeCount }).map((_, idx) => (
                 <View
                   key={idx}
                   style={styles.marqueeItem}
@@ -246,26 +301,54 @@ export default function CustomerDashboard() {
                       : undefined
                   }
                 >
-                  <Text style={styles.helpSectionTitle}>How May I Help You?</Text>
+                  <Text style={styles.helpSectionTitle} numberOfLines={1}>
+                    How May I Help You?
+                  </Text>
                 </View>
               ))}
             </Animated.View>
           </View>
         </View>
 
-        {/* 5. Navy-Blue Hero Section with Professional Image & Booking Cards */}
+        {/* 5. Emergency Search Card */}
+        <TouchableOpacity
+          style={styles.emergencyCard}
+          onPress={() => router.push('/(customer)/workers')}
+          activeOpacity={0.9}
+        >
+          <View style={styles.emergencyIconWrap}>
+            <MaterialCommunityIcons name="alarm-light" size={26} color="#EA580C" />
+          </View>
+          <View style={styles.emergencyDivider} />
+          <View style={styles.emergencyTextWrap}>
+            <Text style={styles.emergencyTitle}>Any Type of Emergency</Text>
+            <Text style={styles.emergencySub}>You Need a Part Time Men/Women?</Text>
+          </View>
+          <TouchableOpacity
+            style={styles.emergencySearchBtn}
+            onPress={() => router.push('/(customer)/workers')}
+            activeOpacity={0.85}
+          >
+            <Ionicons name="search-outline" size={15} color={colors.accentDark} />
+            <Text style={styles.emergencySearchText}>Search</Text>
+          </TouchableOpacity>
+        </TouchableOpacity>
+
+        {/* 6. Navy-Blue Hero Section with Professional Image & Booking Cards */}
         <View style={styles.heroContainer}>
           <View style={styles.heroTopRow}>
             <View style={styles.heroTextCol}>
-              <Text style={styles.heroHeading}>A trusted assistant.{'\n'}In minutes!</Text>
+              <Text style={styles.heroHeading}>
+                Police-verified and well-mannered partners in minutes.
+              </Text>
               <Text style={styles.heroSubtitle}>
-                Police-verified caregivers & professionals for hospital, elderly care and more.
+                 Book part-time men or women for your type of need.
               </Text>
             </View>
             <Image
-              source={require('../../../assets/images/hero-professional.jpg')}
+              source={require('../../../assets/images/hero-professional.png')}
               style={styles.heroImage}
-              resizeMode="cover"
+              resizeMode="contain"
             />
           </View>
 
@@ -281,7 +364,7 @@ export default function CustomerDashboard() {
               activeOpacity={0.9}
             >
               <View style={styles.heroCardTopRow}>
-                <Text style={styles.heroCardTitle}>Book{'\n'}Now</Text>
+                <Text style={styles.heroCardTitle}>Book Now</Text>
                 <Ionicons name="flash" size={24} color="#F59E0B" />
               </View>
               <View style={styles.heroCardPill}>
@@ -301,7 +384,7 @@ export default function CustomerDashboard() {
               activeOpacity={0.9}
             >
               <View style={styles.heroCardTopRow}>
-                <Text style={styles.heroCardTitle}>Schedule{'\n'}for Later</Text>
+                <Text style={styles.heroCardTitle}>Plan for Later</Text>
                 <Ionicons name="calendar" size={24} color="#F59E0B" />
               </View>
               <View style={styles.heroCardPill}>
@@ -310,37 +393,15 @@ export default function CustomerDashboard() {
             </TouchableOpacity>
           </View>
         </View>
-        </View>
-
-        {/* 6. Emergency Search Card */}
-        <TouchableOpacity
-          style={styles.emergencyCard}
-          onPress={() => router.push('/(customer)/workers')}
-          activeOpacity={0.9}
-        >
-          <View style={styles.emergencyIconWrap}>
-            <Ionicons name="alert-circle" size={26} color={colors.accentDark} />
-          </View>
-          <View style={styles.emergencyTextWrap}>
-            <Text style={styles.emergencyTitle}>Any Type of Emergency</Text>
-            <Text style={styles.emergencySub}>You Need a Part Time Men/Women?</Text>
-          </View>
-          <TouchableOpacity
-            style={styles.emergencySearchBtn}
-            onPress={() => router.push('/(customer)/workers')}
-            activeOpacity={0.85}
-          >
-            <Ionicons name="search-outline" size={15} color={colors.accentDark} />
-            <Text style={styles.emergencySearchText}>Search</Text>
-          </TouchableOpacity>
-        </TouchableOpacity>
+        </LinearGradient>
 
         {/* 7. SHADOWMEN Family Banner */}
         <View style={styles.familyBanner}>
           <Ionicons name="people" size={26} color={colors.accent} />
           <Text style={styles.familyText}>
-            <Text style={styles.familyBold}>SHADOWMEN</Text> FAMILY WILL TAKE{'\n'}
-            CARE OF AS A FAMILY <Text style={styles.familyBold}>FOR YOUR FAMILY</Text>
+            <Text style={styles.familyBold}>SHADOWMEN FAMILY</Text>
+            <Text style={styles.familyBold}> WILL TAKE CARE {"\n"}OF AS A FAMILY</Text>
+            <Text style={styles.familyBold}> FOR YOUR FAMILY</Text>
           </Text>
           <Ionicons name="heart" size={24} color="#FDBA74" />
         </View>
@@ -393,7 +454,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: spacing.lg,
     paddingBottom: 6,
-    backgroundColor: '#0B2245',
   },
   headerLeft: {
     flex: 1,
@@ -406,13 +466,13 @@ const styles = StyleSheet.create({
   locationText: {
     fontSize: 12,
     fontWeight: typography.weights.semibold,
-    color: '#FFFFFF',
+    color: colors.textPrimary,
     maxWidth: 210,
   },
   locationTextError: {
     fontSize: 12,
     fontWeight: typography.weights.semibold,
-    color: '#FFFFFF',
+    color: colors.textPrimary,
     maxWidth: 200,
   },
   headerActions: {
@@ -446,7 +506,6 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   upperNavyWrapper: {
-    backgroundColor: '#0B2245',
     marginHorizontal: -spacing.lg,
     paddingHorizontal: spacing.lg,
     paddingTop: 2,
@@ -455,6 +514,28 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 24,
     marginBottom: 12,
     overflow: 'hidden',
+    position: 'relative',
+  },
+  heroWaveBack: {
+    position: 'absolute',
+    left: -60,
+    right: -60,
+    bottom: -30,
+    height: 235,
+    borderTopLeftRadius: 260,
+    borderTopRightRadius: 180,
+    transform: [{ rotate: '-5deg' }],
+    opacity: 0.9,
+  },
+  heroWaveFront: {
+    position: 'absolute',
+    left: -50,
+    right: -70,
+    bottom: -45,
+    height: 195,
+    borderTopLeftRadius: 300,
+    borderTopRightRadius: 140,
+    transform: [{ rotate: '-4deg' }],
   },
   welcomeRow: {
     flexDirection: 'row',
@@ -471,15 +552,15 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     lineHeight: 20,
-    color: '#FFFFFF',
+    color: colors.textPrimary,
   },
   welcomeName: {
-    color: colors.accent,
+    color: colors.accentDark,
   },
   assuranceBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF5EE',
+    backgroundColor: '#FDE68A',
     borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -490,28 +571,29 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#FFEDD5',
+    backgroundColor: colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
   assuranceText: {
     fontSize: 10.5,
     lineHeight: 15,
+    fontFamily: 'Montserrat_600SemiBold',
     color: colors.textPrimary,
     flex: 1,
     textAlign: 'left',
   },
   assuranceBold: {
-    fontWeight: '800',
+    fontFamily: 'Montserrat_600SemiBold',
     color: colors.textPrimary,
   },
   assuranceMid: {
-    fontWeight: '700',
+    fontFamily: 'Montserrat_600SemiBold',
     color: colors.textPrimary,
   },
   assuranceHighlight: {
-    fontWeight: '800',
-    color: colors.accentDark,
+    fontFamily: 'Montserrat_600SemiBold',
+    color: '#C2410C',
   },
   helpHeaderRow: {
     flexDirection: 'row',
@@ -544,7 +626,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     lineHeight: 22,
-    color: '#FFFFFF',
+    color: colors.textPrimary,
     includeFontPadding: false,
   },
   emergencyCard: {
@@ -553,9 +635,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: 16,
     paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingVertical: 11,
     borderWidth: 1,
-    borderColor: colors.borderLight,
+    borderColor: '#FDBA74',
     ...shadows.sm,
     marginBottom: 10,
     gap: 10,
@@ -567,35 +649,43 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFF5EE',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
+  },
+  emergencyDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: '#FED7AA',
   },
   emergencyTextWrap: {
     flex: 1,
+    flexShrink: 1,
   },
   emergencyTitle: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 13.5,
+    fontWeight: '800',
     color: colors.textPrimary,
   },
   emergencySub: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 11.5,
+    fontWeight: '700',
     color: colors.textPrimary,
-    marginTop: 1,
+    marginTop: 2,
   },
   emergencySearchBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    borderWidth: 1.2,
+    borderWidth: 1.3,
     borderColor: colors.accent,
     borderRadius: radius.full,
     paddingHorizontal: 12,
     paddingVertical: 6,
     backgroundColor: colors.surface,
+    flexShrink: 0,
   },
   emergencySearchText: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '800',
     color: colors.accentDark,
   },
   heroContainer: {
@@ -619,21 +709,21 @@ const styles = StyleSheet.create({
   heroHeading: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#FFFFFF',
+    color: colors.textPrimary,
     lineHeight: 25,
     marginBottom: 4,
   },
   heroSubtitle: {
     fontSize: 12,
-    color: '#CBD5E1',
+    color: '#1E293B',
     lineHeight: 17,
     marginTop: 2,
   },
   heroImage: {
-    width: 138,
-    height: 174,
+    width: 142,
+    height: 184,
     alignSelf: 'flex-end',
-    marginRight: -6,
+    marginRight: -8,
     marginBottom: -14,
   },
   heroBookingRow: {
@@ -727,7 +817,7 @@ const styles = StyleSheet.create({
   },
   verifiedBadgeText: {
     fontSize: 10,
-    fontWeight: typography.weights.bold,
+    fontFamily: 'Montserrat_600SemiBold',
     color: '#16A34A',
     letterSpacing: 0.3,
   },

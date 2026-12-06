@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import BrandLogo from '../components/BrandLogo';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../utils/api';
@@ -676,7 +677,7 @@ export const CustomerHome = () => {
             <nav className="border-b border-[#FEF3C7] bg-[#FFFBEB]/95 backdrop-blur-md sticky top-0 z-45 px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center sm:justify-between gap-3 sm:gap-0">
                 <div className="flex items-center justify-between w-full sm:w-auto">
                     <div className="flex items-center gap-3">
-                        <span className="text-[#F5A800] font-extrabold text-xl tracking-tight">SHADOWMEN</span>
+                        <BrandLogo size="sm" />
                         <span className="bg-[#FFEDD5] text-[#F97316] text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border border-[#FED7AA] shadow-sm">
                             Customer
                         </span>

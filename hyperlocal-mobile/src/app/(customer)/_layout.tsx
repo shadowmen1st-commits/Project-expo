@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { LoadingState } from '../../components/LoadingState';
@@ -63,14 +64,33 @@ export default function CustomerLayout() {
         }}
       />
 
-      {/* 3. Search Workers */}
+      {/* 3. WhatsApp Support Tab */}
       <Tabs.Screen
-        name="workers"
+        name="whatsapp"
         options={{
-          title: 'Search',
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'search' : 'search-outline'} size={22} color={color} />
-          ),
+          title: 'WhatsApp',
+          tabBarButton: ({ style, accessibilityState }) => {
+            const focused = !!accessibilityState?.selected;
+            return (
+              <TouchableOpacity
+                onPress={() => router.push('/(customer)/whatsapp')}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="Open WhatsApp Support"
+                style={[style, styles.whatsappTabBtn]}
+              >
+                <View style={[styles.whatsappCircle, focused && styles.whatsappCircleActive]}>
+                  <Ionicons name="logo-whatsapp" size={25} color="#0B192C" />
+                </View>
+                <Text
+                  style={[styles.whatsappLabel, focused && styles.whatsappLabelActive]}
+                  numberOfLines={1}
+                >
+                  WhatsApp
+                </Text>
+              </TouchableOpacity>
+            );
+          },
         }}
       />
 
@@ -97,6 +117,7 @@ export default function CustomerLayout() {
       />
 
       {/* Hidden routes without bottom tabs */}
+      <Tabs.Screen name="workers" options={{ href: null }} />
       <Tabs.Screen name="worker/[id]" options={{ href: null }} />
       <Tabs.Screen name="booking/[workerId]" options={{ href: null }} />
       <Tabs.Screen name="booking/details/[id]" options={{ href: null }} />
@@ -106,3 +127,40 @@ export default function CustomerLayout() {
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  whatsappTabBtn: {
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingBottom: 2,
+  },
+  whatsappCircle: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: '#FFC928',
+    borderWidth: 2,
+    borderColor: '#FF7A00',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: -18,
+    marginBottom: 2,
+    shadowColor: '#0B192C',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2,
+    shadowRadius: 5,
+    elevation: 5,
+  },
+  whatsappCircleActive: {
+    backgroundColor: '#FF7A00',
+    borderColor: '#0B192C',
+  },
+  whatsappLabel: {
+    fontSize: 11,
+    fontWeight: typography.weights.bold,
+    color: '#0B192C',
+  },
+  whatsappLabelActive: {
+    color: colors.accent,
+  },
+});

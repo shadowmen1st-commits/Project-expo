@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../utils/api';
+import BrandLogo from '../components/BrandLogo';
 import { 
     Upload, FileText, ArrowRight, ArrowLeft, Check, Loader2, 
     ShieldCheck, Calendar, MapPin, User, Briefcase, Languages, 
@@ -491,7 +492,7 @@ export const WorkerOnboarding = () => {
                     <div className="w-9 h-9 rounded-xl logo-gradient flex items-center justify-center font-black text-white text-base">
                         H
                     </div>
-                    <span className="text-[#F5A800] font-extrabold text-xl tracking-tight">SHADOWMEN</span>
+                    <BrandLogo size="sm" />
                     <span className="bg-[#FEFCE8] text-[#EAB308] text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full border border-[#FEF08A]">
                         Verification Wizard
                     </span>

@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import BrandLogo from '../components/BrandLogo';
 import { useNavigate, Link } from 'react-router-dom';
 import api from '../config/api';
 import { ShieldCheck, Building2, User, Wrench } from 'lucide-react';
@@ -71,7 +72,7 @@ export default function CompanyRegister() {
             <div className="lg:w-1/3 auth-panel-bg p-8 lg:p-16 flex flex-col justify-between relative border-b lg:border-b-0 lg:border-r border-[#FEF3C7]">
                 <div>
                     <div className="flex items-center gap-3 mb-12">
-                        <span className="text-[#F5A800] font-extrabold text-2xl tracking-tight">SHADOWMEN</span>
+                        <BrandLogo size="md" />
                     </div>
 
                     <div className="max-w-md my-auto space-y-6">

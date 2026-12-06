@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "SHADOWMAN",
+    "name": "SHADOWMEN",
     "slug": "shadowmen",
     "version": "1.0.1",
     "orientation": "portrait",
@@ -10,15 +10,16 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#061426"
+      "backgroundColor": "#FFF7E6"
     },
     "ios": {
       "icon": "./assets/icon.png"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#061426",
-        "foregroundImage": "./assets/adaptive-icon.png"
+        "backgroundColor": "#FFC928",
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.anonymous.hyperlocalmobile",

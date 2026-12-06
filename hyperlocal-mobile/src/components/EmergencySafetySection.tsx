@@ -108,7 +108,7 @@ export const EmergencySafetySection: React.FC = () => {
         <View style={styles.noticeBox}>
           <Ionicons name="information-circle-outline" size={18} color="#B45309" />
           <Text style={styles.noticeText}>
-            Emergency contacts are not configured yet. Please contact your administrator or dial local emergency services directly.
+            No emergency contacts available
           </Text>
         </View>
       ) : (

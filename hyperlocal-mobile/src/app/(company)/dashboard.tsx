@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
 import { useLocationContext } from '../../context/LocationContext';
 import Badge from '../../components/Badge';
+import { BrandLogo } from '../../components/BrandLogo';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
 
@@ -83,6 +84,7 @@ export default function CompanyDashboard() {
         {/* Header */}
         <View style={styles.header}>
           <View style={{ flex: 1, marginRight: 12 }}>
+            <BrandLogo size="xs" showWordmark style={{ marginBottom: 6 }} />
             <View style={styles.badgePill}>
               <Ionicons name="business" size={12} color="#16A34A" />
               <Text style={styles.badgePillText}>Corporate Account</Text>

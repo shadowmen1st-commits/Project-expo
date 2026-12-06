@@ -26,17 +26,18 @@ import AdminCompanyVerification from './pages/AdminCompanyVerification';
 import LiveTrackingPage from './pages/LiveTrackingPage';
 import BookingDetailsPage from './pages/BookingDetailsPage';
 import { XCircle } from 'lucide-react';
+import BrandLogo from './components/BrandLogo';
 
 /* ─── Route guard ─── */
 const ProtectedRoute = ({ children, allowedRoles, }) => {
     const { user, loading } = useAuth();
     if (loading) {
-        return (<div className="min-h-screen bg-[#070b13] flex items-center justify-center">
+        return (<div className="min-h-screen bg-[#0B192C] flex items-center justify-center">
         <div className="flex flex-col items-center gap-4">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center animate-pulse">
-            <span className="text-white font-black text-sm">H</span>
+          <div className="animate-pulse">
+            <BrandLogo size="lg" showWordmark={false} />
           </div>
-          <span className="text-slate-400 text-sm font-medium">Loading session…</span>
+          <span className="text-[#FFF7E6] text-sm font-semibold tracking-wide">Loading SHADOWMEN…</span>
         </div>
       </div>);
     }
@@ -58,8 +59,9 @@ const CustomerRouteGuard = ({ children }) => {
     const { user, loading } = useAuth();
     if (loading) {
         return (
-            <div className="min-h-screen bg-[#FFFCF5] flex items-center justify-center">
-                <div className="w-10 h-10 border-4 border-[#F97316] border-t-transparent rounded-full animate-spin"></div>
+            <div className="min-h-screen bg-[#FFF7E6] flex flex-col items-center justify-center gap-4">
+                <BrandLogo size="md" showWordmark={false} />
+                <div className="w-8 h-8 border-4 border-[#FF7A00] border-t-transparent rounded-full animate-spin"></div>
             </div>
         );
     }
@@ -79,8 +81,9 @@ const CompanyRouteGuard = ({ children, isVerificationPage = false }) => {
     const { user, loading } = useAuth();
     if (loading) {
         return (
-            <div className="min-h-screen bg-[#FFFCF5] flex items-center justify-center">
-                <div className="w-10 h-10 border-4 border-[#F97316] border-t-transparent rounded-full animate-spin"></div>
+            <div className="min-h-screen bg-[#FFF7E6] flex flex-col items-center justify-center gap-4">
+                <BrandLogo size="md" showWordmark={false} />
+                <div className="w-8 h-8 border-4 border-[#FF7A00] border-t-transparent rounded-full animate-spin"></div>
             </div>
         );
     }

@@ -60,7 +60,7 @@ const api = axios.create({
 // Request Interceptor: Attach bearer token & log safely
 api.interceptors.request.use(
   async (config) => {
-    const isPublicRoute = ['/auth/login', '/auth/register', '/auth/refresh', '/categories', '/services', '/workers/search', '/health'].some(
+    const isPublicRoute = ['/auth/login', '/auth/register', '/auth/refresh', '/categories', '/services', '/workers/search', '/emergency-contacts', '/health'].some(
       (path) => config.url?.includes(path)
     );
 

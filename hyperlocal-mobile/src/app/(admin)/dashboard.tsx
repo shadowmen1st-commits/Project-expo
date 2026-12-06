@@ -12,6 +12,7 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ProfileAvatar from '../../components/ProfileAvatar';
+import { BrandLogo } from '../../components/BrandLogo';
 import Badge from '../../components/Badge';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
@@ -95,6 +96,7 @@ export default function AdminDashboard() {
         {/* Admin Header */}
         <View style={styles.header}>
           <View>
+            <BrandLogo size="xs" showWordmark style={{ marginBottom: 4 }} />
             <Text style={styles.greetingSub}>Control Center 🛡️</Text>
             <Text style={styles.greetingTitle}>Admin Portal</Text>
           </View>

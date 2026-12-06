@@ -3,6 +3,7 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "dependencies": {
+    "@expo-google-fonts/montserrat": "^0.4.2",
     "@expo/config-plugins": "~57.0.7",
     "@expo/server": "^0.7.5",
     "@expo/ui": "~57.0.10",
@@ -16,6 +17,7 @@
     "expo-font": "~57.0.1",
     "expo-image": "~57.0.2",
     "expo-image-picker": "~57.0.9",
+    "expo-linear-gradient": "~57.0.2",
     "expo-linking": "~57.0.6",
     "expo-location": "~57.0.10",
     "expo-router": "~57.0.13",

@@ -9,6 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import { LogBox } from 'react-native';
 
 import * as SplashScreen from 'expo-splash-screen';
+import { useFonts, Montserrat_600SemiBold } from '@expo-google-fonts/montserrat';
 
 // Suppress React Native Web deprecation warnings from internal Expo/RN components.
 // These are from library internals (not our code) and will be fixed upstream.
@@ -20,9 +21,19 @@ LogBox.ignoreLogs([
 ]);
 
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    Montserrat_600SemiBold,
+  });
+
   React.useEffect(() => {
-    SplashScreen.hideAsync().catch(() => {});
-  }, []);
+    if (fontsLoaded || fontError) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [fontsLoaded, fontError]);
+
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
 
   return (
     <SafeAreaProvider>

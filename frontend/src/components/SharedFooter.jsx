@@ -1,13 +1,14 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import BrandLogo from './BrandLogo';
 
 const SharedFooter = () => {
     return (
-        <footer className="bg-[#111827] text-white py-12 px-6">
+        <footer className="bg-[#0B192C] text-white py-12 px-6">
             <div className="max-w-6xl mx-auto flex flex-col md:flex-row justify-between items-center gap-6">
                 <div>
-                    <h3 className="text-2xl font-black mb-2">SHADOWMEN</h3>
-                    <p className="text-sm text-gray-400">Professional Peoples, At Your Doorstep</p>
+                    <BrandLogo size="md" dark className="mb-2" />
+                    <p className="text-sm text-gray-300">Professional Peoples, At Your Doorstep</p>
                 </div>
                 <div className="flex gap-6 text-sm text-gray-300">
                     <Link to="/privacy-policy" className="hover:text-white transition-colors">Privacy Policy</Link>

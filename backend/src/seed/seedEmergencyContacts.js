@@ -56,12 +56,13 @@ export async function seedEmergencyContacts() {
 const isDirectRun = process.argv[1] && process.argv[1].endsWith('seedEmergencyContacts.js');
 if (isDirectRun) {
     const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
+    const dbName = process.env.MONGODB_DB_NAME || undefined;
     if (!mongoUri) {
         console.error('Missing MONGO_URI or MONGODB_URI in environment.');
         process.exit(1);
     }
     mongoose
-        .connect(mongoUri)
+        .connect(mongoUri, dbName ? { dbName } : {})
         .then(async () => {
             const seeded = await seedEmergencyContacts();
             console.log('Seeded emergency contacts:', JSON.stringify(seeded, null, 2));

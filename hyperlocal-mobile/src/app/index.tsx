@@ -3,6 +3,7 @@ import { View, Text, ActivityIndicator, StyleSheet, Image } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../context/AuthContext';
 import { colors, spacing, typography, radius } from '../theme';
+import { BrandLogo } from '../components/BrandLogo';
 
 export default function IndexScreen() {
   const { user, loading } = useAuth();
@@ -28,6 +29,7 @@ export default function IndexScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.content}>
+        <BrandLogo size="xl" showWordmark={false} style={{ marginBottom: spacing.md }} />
         <Text style={styles.logoText}>SHADOWMEN</Text>
         <Text style={styles.tagline}>Services & Field Marketplace</Text>
         <ActivityIndicator size="large" color={colors.primaryDark} style={styles.spinner} />

@@ -14,6 +14,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useLocationContext } from '../../context/LocationContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ProfileAvatar from '../../components/ProfileAvatar';
+import { BrandLogo } from '../../components/BrandLogo';
 import Badge from '../../components/Badge';
 import { Ionicons } from '@expo/vector-icons';
 import api, { SOCKET_BASE_URL } from '../../config/api';
@@ -218,6 +219,7 @@ export default function WorkerDashboard() {
         {/* Worker Header Banner with Real GPS Location */}
         <View style={styles.header}>
           <View style={styles.headerLeft}>
+            <BrandLogo size="xs" showWordmark style={{ marginBottom: 6 }} />
             {/* Real-time Location Pill */}
             <View style={styles.locationPill}>
               {locationLoading ? (

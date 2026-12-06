@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from '../config/api';
 import { useAuth } from '../context/AuthContext';
 import CompanySidebar from '../components/CompanySidebar';
+import BrandLogo from '../components/BrandLogo';
 import WorkerMultiSelect from '../components/WorkerMultiSelect';
 import ProfileAvatar from '../components/ProfileAvatar';
 import { 
@@ -476,7 +477,7 @@ export default function CompanyDashboard() {
                                     <span className="text-[#171717] text-base font-black">S</span>
                                 </div>
                                 <span className="text-sm font-bold tracking-tight text-[#171717]">
-                                    <span className="text-[#F5A800] font-extrabold text-xl tracking-tight">SHADOWMEN</span>
+                                    <BrandLogo size="sm" />
                                 </span>
                             </div>
                             {companyInfo?.verificationStatus === 'VERIFIED' ? (
