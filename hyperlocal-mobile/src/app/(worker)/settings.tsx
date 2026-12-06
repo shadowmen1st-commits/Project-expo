@@ -29,7 +29,7 @@ export default function WorkerSettingsScreen() {
               await api.delete('/auth/delete-account');
               Alert.alert("Success", "Account deleted successfully.");
               await logout();
-              router.replace('/(auth)/login');
+              router.replace('/worker/login');
             } catch (e: any) {
               Alert.alert("Error", e.response?.data?.message || "Failed to delete account. Please contact support.");
             }
@@ -86,7 +86,7 @@ export default function WorkerSettingsScreen() {
           variant="danger"
           onPress={async () => {
             await logout();
-            router.replace('/(auth)/login');
+            router.replace('/worker/login');
           }}
           style={{ marginTop: 12 }}
         />

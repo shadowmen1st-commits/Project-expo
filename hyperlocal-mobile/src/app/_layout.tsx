@@ -50,6 +50,8 @@ export default function RootLayout() {
                 <Stack.Screen name="(worker)" />
                 <Stack.Screen name="(company)" />
                 <Stack.Screen name="(admin)" />
+                <Stack.Screen name="account" />
+                <Stack.Screen name="worker" />
               </Stack>
             </AuthProvider>
           </LocationProvider>

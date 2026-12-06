@@ -27,7 +27,7 @@ export interface UserType {
 interface AuthContextType {
   user: UserType | null;
   loading: boolean;
-  login: (email: string, pass: string) => Promise<UserType>;
+  login: (identifier: string, pass: string, requiredRole?: 'CUSTOMER' | 'WORKER') => Promise<UserType>;
   registerUser: (data: any) => Promise<UserType>;
   googleLogin: (mode?: 'LOGIN' | 'SIGNUP', role?: 'CUSTOMER' | 'WORKER') => Promise<UserType>;
   loginWithToken: (accessToken: string, refreshToken?: string) => Promise<UserType>;
@@ -75,17 +75,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     restoreSession();
   }, [restoreSession]);
 
-  const login = async (email: string, password: string): Promise<UserType> => {
+  const login = async (
+    identifier: string,
+    password: string,
+    requiredRole?: 'CUSTOMER' | 'WORKER',
+  ): Promise<UserType> => {
     setLoading(true);
-    const normalizedEmail = email.trim().toLowerCase();
-    console.log('[LOGIN_START]', { email: normalizedEmail, timestamp: new Date().toISOString() });
+    const normalizedIdentifier = identifier.trim();
+    const identifierType = normalizedIdentifier.includes('@') ? 'email' : 'phone';
+    const credentials = identifierType === 'email'
+      ? { email: normalizedIdentifier.toLowerCase() }
+      : { phone: normalizedIdentifier };
+    console.log('[LOGIN_START]', { identifierType, timestamp: new Date().toISOString() });
     console.log('[LOGIN_API_URL]', `${api.defaults.baseURL}/auth/login`);
-    console.log('[LOGIN_REQUEST]', { email: normalizedEmail, hasPassword: Boolean(password) });
+    console.log('[LOGIN_REQUEST]', { identifierType, hasPassword: Boolean(password) });
 
     try {
       const response = await api.post('/auth/login', {
-        email: normalizedEmail,
+        ...credentials,
         password,
+        ...(requiredRole ? { requiredRole } : {}),
       });
 
       console.log('[LOGIN_RESPONSE]', {
@@ -107,7 +116,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       console.log('[LOGIN_SUCCESS]', {
-        email: userData?.email,
         role: userData?.role,
         id: userData?.id || userData?._id,
       });
@@ -256,7 +264,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(null);
       if (__DEV__) console.log('AUTH: Logout complete, storage tokens cleared');
       try {
-        router.replace('/(auth)/login');
+        if (user?.role === 'WORKER') {
+          router.replace('/worker/login');
+        } else if (user?.role === 'ADMIN' || user?.role === 'COMPANY') {
+          router.replace('/account/login');
+        } else {
+          router.replace('/login');
+        }
       } catch {
         // ignore router errors if unmounted
       }

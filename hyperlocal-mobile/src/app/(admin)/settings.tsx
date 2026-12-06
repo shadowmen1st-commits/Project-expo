@@ -269,7 +269,7 @@ export default function AdminSettingsScreen() {
           variant="danger"
           onPress={async () => {
             await logout();
-            router.replace('/(auth)/login');
+            router.replace('/account/login');
           }}
           style={{ marginTop: 12 }}
         />

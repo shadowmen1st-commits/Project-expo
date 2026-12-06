@@ -16,7 +16,7 @@ export default function AdminLayout() {
   useEffect(() => {
     if (loading) return;
     if (!user) {
-      routerRef.current.replace('/(auth)/login');
+      routerRef.current.replace('/account/login');
     } else if (user.role !== 'ADMIN') {
       if (user.role === 'WORKER') {
         routerRef.current.replace('/(worker)/dashboard');

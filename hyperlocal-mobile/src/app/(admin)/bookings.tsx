@@ -217,7 +217,7 @@ export default function AdminBookingsScreen() {
           title="Access Restricted"
           description="Admin authorization is required to view platform bookings."
           actionTitle="Sign In as Admin"
-          onAction={() => router.replace('/(auth)/login')}
+          onAction={() => router.replace('/account/login')}
         />
       ) : (
         <FlatList

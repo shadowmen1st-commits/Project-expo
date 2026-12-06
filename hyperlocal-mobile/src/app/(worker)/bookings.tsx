@@ -195,7 +195,7 @@ export default function WorkerBookingsScreen() {
           title="Session Expired"
           description="Please sign in as a worker to access assigned jobs."
           actionTitle="Sign In"
-          onAction={() => router.replace('/(auth)/login')}
+          onAction={() => router.replace('/worker/login')}
         />
       ) : (
         <FlatList

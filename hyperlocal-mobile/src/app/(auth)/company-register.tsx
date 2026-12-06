@@ -193,7 +193,7 @@ export default function CompanyRegisterScreen() {
         [
           {
             text: 'Sign In Now',
-            onPress: () => router.replace('/(auth)/login'),
+            onPress: () => router.replace('/account/login'),
           },
         ]
       );
@@ -586,7 +586,7 @@ export default function CompanyRegisterScreen() {
 
           <View style={styles.footerContainer}>
             <Text style={styles.footerText}>Already have a company account? </Text>
-            <TouchableOpacity onPress={() => router.push('/(auth)/login')}>
+            <TouchableOpacity onPress={() => router.push('/account/login')}>
               <Text style={styles.loginLink}>Sign In</Text>
             </TouchableOpacity>
           </View>
