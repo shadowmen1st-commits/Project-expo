@@ -122,6 +122,47 @@ await test('Render runtime defaults unset NODE_ENV to production', async () => {
   assert.equal(stdout.trim(), 'production');
 });
 
+await test('Render runtime overrides accidental NODE_ENV=development to production', async () => {
+  const env = {
+    ...process.env,
+    RENDER: 'true',
+    NODE_ENV: 'development',
+    PORT: '5001',
+    MONGODB_URI: 'mongodb+srv://user:pass@cluster0.example.mongodb.net/hyperlocal',
+    CUSTOMER_APP_URL: 'https://shadowmen.in',
+    WEB_ADMIN_URL: 'https://admin.shadowmen.in',
+    FRONTEND_URL: 'https://shadowmen.in',
+    CORS_ALLOWED_ORIGINS: 'https://shadowmen.in,https://admin.shadowmen.in',
+    JWT_ACCESS_SECRET: 'a'.repeat(48),
+    JWT_REFRESH_SECRET: 'b'.repeat(48),
+    LOG_LEVEL: 'info',
+    TRUST_PROXY: '1',
+    PAYMENT_PROVIDER_MODE: 'live',
+    PAYMENT_ENABLED: 'true',
+    RAZORPAY_WEBHOOK_SECRET: 'd'.repeat(32),
+    GOOGLE_OAUTH_ENABLED: 'false',
+  };
+
+  const { stdout } = await execFileAsync(
+    process.execPath,
+    ['-e', "import('./src/config/env.js').then(m => console.log(m.default.NODE_ENV))"],
+    { cwd: backendRoot, env }
+  );
+  assert.equal(stdout.trim(), 'production');
+});
+
+await test('resolveDatabaseConnectionConfig selects Atlas URI on Render even if nodeEnv=development', () => {
+  const atlasUri = 'mongodb+srv://user:pass@cluster0.example.mongodb.net/hyperlocal';
+  const result = resolveDatabaseConnectionConfig({
+    nodeEnv: 'development',
+    mongoUri: atlasUri,
+    dbName: 'hyperlocal',
+    isRenderRuntime: true,
+  });
+  assert.equal(result.uri, atlasUri);
+  assert.equal(result.options.dbName, 'hyperlocal');
+});
+
 await test('Render runtime rejects missing MONGODB_URI with clear validation error', async () => {
   const env = {
     ...process.env,

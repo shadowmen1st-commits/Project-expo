@@ -10,7 +10,12 @@ if (explicitEnvFile) {
     dotenv.config();
 }
 
-const NODE_ENV = process.env.NODE_ENV || (isRenderRuntime ? 'production' : 'development');
+if (isRenderRuntime && process.env.NODE_ENV === 'development') {
+    console.warn('⚠️ Render runtime detected with NODE_ENV=development; switching to production mode.');
+}
+const NODE_ENV = isRenderRuntime && (!process.env.NODE_ENV || process.env.NODE_ENV === 'development')
+    ? 'production'
+    : (process.env.NODE_ENV || 'development');
 process.env.NODE_ENV = NODE_ENV;
 const PORT = parseInt(process.env.PORT || '5001', 10);
 const MONGODB_URI = process.env.MONGODB_URI;

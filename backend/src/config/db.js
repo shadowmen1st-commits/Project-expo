@@ -7,8 +7,10 @@ export function resolveDatabaseConnectionConfig({
     nodeEnv = config.NODE_ENV,
     mongoUri = config.MONGODB_URI,
     dbName = process.env.DB_NAME,
+    isRenderRuntime = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID || process.env.RENDER_EXTERNAL_URL),
 } = {}) {
-    if (nodeEnv === 'development') {
+    const effectiveEnv = isRenderRuntime && nodeEnv === 'development' ? 'production' : nodeEnv;
+    if (effectiveEnv === 'development') {
         let target;
         try {
             target = new URL(mongoUri || '');
