@@ -20,6 +20,11 @@ import { Ionicons } from '@expo/vector-icons';
 import api, { SOCKET_BASE_URL } from '../../config/api';
 import { storage } from '../../utils/storage';
 import { WorkerLocationService } from '../../utils/WorkerLocationService';
+import {
+  normalizeVerificationProfileResponse,
+  normalizeWalletDetailsResponse,
+  normalizeWorkerBookingsResponse,
+} from '../../utils/workerDashboardState.mjs';
 import { io, Socket } from 'socket.io-client';
 
 export default function WorkerDashboard() {
@@ -65,14 +70,11 @@ export default function WorkerDashboard() {
       ]);
 
       if (profRes.status === 'fulfilled' && profRes.value?.data) {
-        setProfile(profRes.value.data.profile || profRes.value.data);
+        setProfile(normalizeVerificationProfileResponse(profRes.value.data));
       }
 
       if (jobRes.status === 'fulfilled' && jobRes.value?.data) {
-        const raw = jobRes.value.data;
-        const list = Array.isArray(raw)
-          ? raw
-          : raw.bookings || raw.jobs || raw.data || [];
+        const list = normalizeWorkerBookingsResponse(jobRes.value.data);
 
         console.log('[WORKER_BOOKINGS_RESPONSE]', { count: list.length });
         setAssignedJobs(list);
@@ -87,7 +89,7 @@ export default function WorkerDashboard() {
       }
 
       if (walletRes.status === 'fulfilled' && walletRes.value?.data) {
-        setWallet(walletRes.value.data);
+        setWallet(normalizeWalletDetailsResponse(walletRes.value.data));
       }
     } catch (err: any) {
       console.error('[WORKER_DASHBOARD_ERROR]', err?.message || err);
@@ -388,7 +390,7 @@ export default function WorkerDashboard() {
               job.addressSnapshot?.addressLine ||
               job.address ||
               'Customer Location';
-            const priceVal = job.workerEarning || job.totalAmount || 0;
+            const priceVal = Number(job.workerEarning ?? job.totalAmount ?? 0) || 0;
             const dateStr =
               job.bookingDate ||
               (job.scheduledStart ? new Date(job.scheduledStart).toLocaleDateString() : 'Scheduled');

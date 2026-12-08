@@ -193,3 +193,52 @@ export const commissionRuleCreateSchema = z.object({
     effectiveFrom: z.string().refine((val) => !isNaN(Date.parse(val)), 'Invalid effective date'),
     effectiveUntil: z.string().optional().nullable().refine((val) => !val || !isNaN(Date.parse(val)), 'Invalid expiry date'),
 });
+
+export const isValidCalendarDate = (value) => {
+    if (typeof value !== 'string') return false;
+    const trimmed = value.trim();
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    if (!match) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+        return false;
+    }
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    return (
+        dt.getUTCFullYear() === year
+        && dt.getUTCMonth() === month - 1
+        && dt.getUTCDate() === day
+    );
+};
+
+export const getKycCalendarDate = (value) => {
+    if (value === undefined || value === null) return null;
+    if (value instanceof Date) {
+        if (Number.isNaN(value.getTime())) return undefined;
+        const calendarDate = value.toISOString().slice(0, 10);
+        return isValidCalendarDate(calendarDate) ? calendarDate : undefined;
+    }
+
+    if (typeof value !== 'string') return undefined;
+    const calendarDate = value.trim();
+    if (!calendarDate) return null;
+    return isValidCalendarDate(calendarDate) ? calendarDate : undefined;
+};
+
+export const validateKycDocumentDateFields = ({ issueDate, expiryDate }) => {
+    const trimmedIssue = issueDate !== undefined && issueDate !== null ? String(issueDate).trim() : '';
+    const trimmedExpiry = expiryDate !== undefined && expiryDate !== null ? String(expiryDate).trim() : '';
+
+    if (trimmedIssue && !isValidCalendarDate(trimmedIssue)) {
+        return 'Issue date must be a valid calendar date in YYYY-MM-DD format.';
+    }
+    if (trimmedExpiry && !isValidCalendarDate(trimmedExpiry)) {
+        return 'Expiry date must be a valid calendar date in YYYY-MM-DD format.';
+    }
+    if (trimmedIssue && trimmedExpiry && trimmedIssue > trimmedExpiry) {
+        return 'Expiry date cannot be earlier than the issue date.';
+    }
+    return null;
+};

@@ -25,7 +25,10 @@ import { storage } from '../../utils/storage';
 import {
   clearUploadedSideSelection,
   getKycDocumentSideActions,
+  getKycExpiryDaysRemaining,
+  isValidCalendarDate,
   mergeUploadedDocument,
+  validateKycDocumentDates,
 } from '../../utils/kycDocumentSideActions.mjs';
 
 type AvailabilitySlot = { day: number; start: string; end: string; isWorking: boolean };
@@ -183,6 +186,19 @@ const makeDraft = (profile: WorkerProfile | null, user: { name?: string; phone?:
   availability: profile?.availability?.length === 7 ? profile.availability : DEFAULT_AVAILABILITY,
 });
 
+const dateOnly = (value?: string) => value ? value.slice(0, 10) : '';
+
+const hasUnsavedDocumentDates = (
+  document: WorkerDocument,
+  input: { issueDate: string; expiryDate: string }
+) => dateOnly(document.issueDate) !== input.issueDate.trim()
+  || dateOnly(document.expiryDate) !== input.expiryDate.trim();
+
+const hasUnsavedDocumentMetadata = (
+  document: WorkerDocument,
+  input: { number: string; issueDate: string; expiryDate: string }
+) => hasUnsavedDocumentDates(document, input) || Boolean(input.number.trim());
+
 const getApiErrorMessage = (error: unknown, fallback: string) => {
   const apiError = error as { response?: { data?: { message?: string; errorCode?: string } }; userMessage?: string; message?: string };
   const message = apiError.response?.data?.message || apiError.userMessage || apiError.message || fallback;
@@ -207,6 +223,7 @@ export default function WorkerProfileScreen() {
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [savingDocumentDates, setSavingDocumentDates] = useState<string | null>(null);
   const submissionInFlight = useRef(false);
   const [declarationAccepted, setDeclarationAccepted] = useState(false);
   const [consentAccepted, setConsentAccepted] = useState(false);
@@ -218,6 +235,7 @@ export default function WorkerProfileScreen() {
   const [removingDocumentId, setRemovingDocumentId] = useState<string | null>(null);
   const [documentToRemove, setDocumentToRemove] = useState<WorkerDocument | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
+  const [submitFeedback, setSubmitFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
 
   const loadProfile = useCallback(async (options: { silent?: boolean } = {}): Promise<LoadedVerification | null> => {
@@ -254,8 +272,8 @@ export default function WorkerProfileScreen() {
           const existing = next[doc.documentType] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
           next[doc.documentType] = {
             ...existing,
-            issueDate: doc.issueDate ? doc.issueDate.slice(0, 10) : existing.issueDate,
-            expiryDate: doc.expiryDate ? doc.expiryDate.slice(0, 10) : existing.expiryDate,
+            issueDate: dateOnly(doc.issueDate),
+            expiryDate: dateOnly(doc.expiryDate),
             vehicleCategories: doc.vehicleCategories?.join(', ') || existing.vehicleCategories,
           };
         });
@@ -312,6 +330,93 @@ export default function WorkerProfileScreen() {
       const currentInput = current[type] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
       return { ...current, [type]: { ...currentInput, [key]: value } };
     });
+    if (key === 'issueDate' || key === 'expiryDate' || key === 'number') {
+      setUploadErrors(current => {
+        const frontKey = `${type}-front`;
+        const backKey = `${type}-back`;
+        if (!(frontKey in current) && !(backKey in current)) return current;
+        const next = { ...current };
+        delete next[frontKey];
+        delete next[backKey];
+        return next;
+      });
+    }
+  };
+
+  const saveDocumentDates = async (
+    documentType: string,
+    options: { silent?: boolean; refresh?: boolean } = {}
+  ): Promise<boolean> => {
+    const document = documentMap.get(documentType);
+    if (!document) return true;
+    const input = documentInputs[documentType] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
+    if (!hasUnsavedDocumentMetadata(document, input)) return true;
+
+    const dateValidation = validateKycDocumentDates({
+      documentType,
+      issueDate: input.issueDate,
+      expiryDate: input.expiryDate,
+      hasSavedIssueDate: Boolean(document.issueDate),
+    });
+    if (!dateValidation.valid) {
+      const message = dateValidation.firstError || 'Enter valid document dates.';
+      if (options.silent) throw new Error(message);
+      setSubmitFeedback({ type: 'error', message });
+      return false;
+    }
+
+    const changes: { issueDate?: string; expiryDate?: string; documentNumber?: string } = {};
+    if (dateOnly(document.issueDate) !== input.issueDate.trim()) changes.issueDate = input.issueDate.trim();
+    if (dateOnly(document.expiryDate) !== input.expiryDate.trim()) changes.expiryDate = input.expiryDate.trim();
+    if (input.number.trim()) changes.documentNumber = input.number.trim();
+    if (Object.keys(changes).length === 0) return true;
+
+    setSavingDocumentDates(documentType);
+    try {
+      const response = await api.patch(`/worker/verification/documents/${document.id}`, changes);
+      if (response.data?.success !== true || String(response.data?.document?.id) !== String(document.id)) {
+        throw new Error('The server did not confirm the document metadata update.');
+      }
+      if (changes.documentNumber
+        && response.data?.document?.documentNumberLast4 !== changes.documentNumber.slice(-4)) {
+        throw new Error('The server did not confirm the saved document number.');
+      }
+
+      if (options.refresh !== false) {
+        const refreshed = await loadProfile({ silent: true });
+        const savedDocument = refreshed?.documents.find(item => String(item.id) === String(document.id));
+        const expectedIssueDate = changes.issueDate === undefined ? dateOnly(document.issueDate) : changes.issueDate;
+        const expectedExpiryDate = changes.expiryDate === undefined ? dateOnly(document.expiryDate) : changes.expiryDate;
+        if (!savedDocument
+          || dateOnly(savedDocument.issueDate) !== expectedIssueDate
+          || dateOnly(savedDocument.expiryDate) !== expectedExpiryDate) {
+          throw new Error('The document dates were updated, but could not be confirmed from your refreshed profile.');
+        }
+      }
+
+      if (changes.documentNumber) {
+        setDocumentInputs(current => ({
+          ...current,
+          [documentType]: { ...input, number: '' },
+        }));
+      }
+      if (!options.silent) setSubmitFeedback({ type: 'success', message: `${documentType.replace(/_/g, ' ')} details saved from your worker profile.` });
+      return true;
+    } catch (error) {
+      const axiosStatus = (error as { response?: { status?: number } })?.response?.status;
+      const fallbackMessage = axiosStatus === 404
+        ? 'Standalone date update endpoint (PATCH) is not deployed on the server yet. Replace a document side to save updated dates, or deploy the latest backend.'
+        : 'Document dates could not be saved.';
+      if (options.silent) {
+        throw axiosStatus === 404 ? new Error(fallbackMessage) : error;
+      }
+      const message = axiosStatus === 404 ? fallbackMessage : getApiErrorMessage(error, fallbackMessage);
+      setSubmitFeedback({ type: 'error', message });
+      Alert.alert('Date update failed', message);
+      return false;
+    } finally {
+      setSavingDocumentDates(null);
+    }
   };
 
   const validateDraft = (requireComplete = false) => {
@@ -340,9 +445,10 @@ export default function WorkerProfileScreen() {
     return '';
   };
 
-  const saveProfile = async (showSuccess = true) => {
+  const saveProfile = async (showSuccess = true, options: { silentRefresh?: boolean } = {}) => {
     const validationError = validateDraft();
     if (validationError) {
+      setSubmitFeedback({ type: 'error', message: validationError });
       Alert.alert('Check your profile', validationError);
       return false;
     }
@@ -377,14 +483,16 @@ export default function WorkerProfileScreen() {
         ...(draft.fullName.trim() ? { name: draft.fullName.trim() } : {}),
         ...(draft.phone.trim() ? { phone: draft.phone.trim() } : {}),
       });
-      await loadProfile();
+      await loadProfile({ silent: options.silentRefresh });
       setEditing(false);
       if (showSuccess) Alert.alert('Saved', 'Your worker profile has been updated.');
       return true;
     } catch (error) {
-      setErrorMessage(getApiErrorMessage(error, 'Your profile could not be saved.'));
-      Alert.alert('Save failed', getApiErrorMessage(error, 'Your profile could not be saved.'));
-      await loadProfile();
+      const msg = getApiErrorMessage(error, 'Your profile could not be saved.');
+      setErrorMessage(msg);
+      setSubmitFeedback({ type: 'error', message: msg });
+      Alert.alert('Save failed', msg);
+      await loadProfile({ silent: options.silentRefresh });
       return false;
     } finally {
       setSaving(false);
@@ -501,16 +609,16 @@ export default function WorkerProfileScreen() {
       Alert.alert('Invalid PAN number', msg);
       return;
     }
-    if (target.documentType === 'POLICE_VERIFICATION' && (!input.issueDate || Number.isNaN(Date.parse(input.issueDate)))) {
-      const msg = 'Enter a valid issue date shown on the police verification certificate.';
-      setUploadErrors(current => ({ ...current, [progressKey]: msg }));
-      Alert.alert('Issue date required', msg);
-      return;
-    }
-    if (input.expiryDate && Number.isNaN(Date.parse(input.expiryDate))) {
-      const msg = 'Enter the expiry date as YYYY-MM-DD.';
-      setUploadErrors(current => ({ ...current, [progressKey]: msg }));
-      Alert.alert('Invalid expiry date', msg);
+    const dateValidation = validateKycDocumentDates({
+      documentType: target.documentType,
+      issueDate: input.issueDate,
+      expiryDate: input.expiryDate,
+      hasSavedIssueDate: Boolean(document?.issueDate),
+      requireIssueDateOnMissing: true,
+    });
+    if (!dateValidation.valid && dateValidation.firstError) {
+      setUploadErrors(current => ({ ...current, [progressKey]: dateValidation.firstError! }));
+      Alert.alert(dateValidation.issueDateError ? 'Issue date required' : 'Invalid expiry date', dateValidation.firstError);
       return;
     }
     setUploading(progressKey);
@@ -580,6 +688,12 @@ export default function WorkerProfileScreen() {
       const savedDocument = refreshed?.documents.find(item => String(item.id) === savedId);
       if (!savedDocument || (target.side === 'front' ? !savedDocument.hasFront : !savedDocument.hasBack)) {
         throw new Error('The upload was accepted, but the saved document could not be confirmed in your refreshed profile. Refresh your profile before retrying.');
+      }
+      if (input.number.trim()) {
+        setDocumentInputs(current => ({
+          ...current,
+          [target.documentType]: { ...input, number: '' },
+        }));
       }
       Alert.alert('Document uploaded', 'Your document is saved and waiting for admin review. Uploading never approves it automatically.');
     } catch (error) {
@@ -717,61 +831,119 @@ export default function WorkerProfileScreen() {
 
   const submitVerification = async () => {
     if (submissionInFlight.current) return;
+    setSubmitFeedback(null);
+
     if (!declarationAccepted || !consentAccepted) {
-      Alert.alert('Consent required', 'Confirm the declaration and identity-verification consent before submitting.');
+      const msg = 'Confirm the declaration and identity-verification consent before submitting.';
+      setSubmitFeedback({ type: 'error', message: msg });
+      Alert.alert('Consent required', msg);
       return;
     }
     if (Object.keys(selectedDocuments).length) {
-      Alert.alert('Upload selected files first', 'Selected local files are not part of your saved KYC record. Upload or discard each selected file before submitting.');
+      const msg = 'Selected local files are not part of your saved KYC record. Upload or discard each selected file before submitting.';
+      setSubmitFeedback({ type: 'error', message: msg });
+      Alert.alert('Upload selected files first', msg);
       return;
     }
     const validationError = validateDraft(true);
     if (validationError) {
+      setSubmitFeedback({ type: 'error', message: validationError });
       Alert.alert('Complete your profile first', validationError);
       return;
     }
-    const missing = requiredDocumentTypes.filter(type => !documentMap.get(type)?.hasFront);
-    if (missing.length) {
-      Alert.alert('Documents required', `Upload: ${missing.join(', ').replace(/_/g, ' ')}.`);
+    const missingSides: string[] = [];
+    requiredDocumentTypes.forEach(type => {
+      const doc = documentMap.get(type);
+      const cardDef = DOCUMENT_CARDS.find(c => c.type === type);
+      const requiresBack = Boolean((cardDef?.sides as readonly string[] | undefined)?.includes('back'));
+      if (!doc?.hasFront) {
+        missingSides.push(`${type.replace(/_/g, ' ')} (Front)`);
+      } else if (requiresBack && !doc?.hasBack) {
+        missingSides.push(`${type.replace(/_/g, ' ')} (Back)`);
+      }
+    });
+    if (missingSides.length) {
+      const msg = `Upload required document sides before submitting: ${missingSides.join(', ')}.`;
+      setSubmitFeedback({ type: 'error', message: msg });
+      Alert.alert('Documents required', msg);
       return;
     }
+
     submissionInFlight.current = true;
     setSubmitting(true);
+    const endpoint = ['CHANGES_REQUIRED', 'REJECTED'].includes(profileStatus)
+      ? '/worker/verification/resubmit'
+      : '/worker/verification/submit';
     try {
+      const documentsWithDateChanges = documents.filter(document => {
+        const input = documentInputs[document.documentType] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
+        return hasUnsavedDocumentMetadata(document, input);
+      });
+      for (const document of documentsWithDateChanges) {
+        await saveDocumentDates(document.documentType, { silent: true, refresh: false });
+      }
+      if (documentsWithDateChanges.length) {
+        const refreshedDates = await loadProfile({ silent: true });
+        if (!refreshedDates) throw new Error('Could not confirm your saved document dates. Retry before submitting.');
+        for (const document of documentsWithDateChanges) {
+          const input = documentInputs[document.documentType] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
+          const savedDocument = refreshedDates.documents.find(item => String(item.id) === String(document.id));
+          if (!savedDocument
+            || dateOnly(savedDocument.issueDate) !== input.issueDate.trim()
+            || dateOnly(savedDocument.expiryDate) !== input.expiryDate.trim()
+            || (input.number.trim() && savedDocument.documentNumberLast4 !== input.number.trim().slice(-4))) {
+            throw new Error(`Could not confirm the saved dates for ${document.documentType.replace(/_/g, ' ')}. Retry before submitting.`);
+          }
+        }
+      }
       if (editing) {
-        const saved = await saveProfile(false);
-        if (!saved) return;
-      } else {
-        const saved = await saveProfile(false);
+        const saved = await saveProfile(false, { silentRefresh: true });
         if (!saved) return;
       }
-      const endpoint = ['CHANGES_REQUIRED', 'REJECTED'].includes(profileStatus)
-        ? '/worker/verification/resubmit'
-        : '/worker/verification/submit';
+      console.log('[KYC_SUBMIT_REQUEST]', { method: 'POST', endpoint });
       const response = await api.post(endpoint, { declarationAccepted, consentAccepted });
+      console.log('[KYC_SUBMIT_RESPONSE]', {
+        method: 'POST',
+        endpoint,
+        status: response.status,
+        success: response.data?.success,
+        verificationStatus: response.data?.data?.status,
+      });
       if (response.data?.success !== true) throw new Error('The server did not confirm KYC submission.');
-      const refreshed = await loadProfile();
+      const refreshed = await loadProfile({ silent: true });
       setDeclarationAccepted(false);
       setConsentAccepted(false);
       const currentStatus = refreshed?.profile?.verificationStatus || response.data?.data?.status || 'SUBMITTED';
       if (refreshed && !['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(currentStatus)) {
-        Alert.alert('Submission status needs attention', `The server accepted the submission, but the refreshed status is ${statusLabel(currentStatus)}.`);
+        const msg = `The server accepted the submission, but the refreshed status is ${statusLabel(currentStatus)}.`;
+        setSubmitFeedback({ type: 'error', message: msg });
+        Alert.alert('Submission status needs attention', msg);
         return;
       }
-      Alert.alert(
-        'Submitted for review',
-        refreshed
-          ? 'Your saved KYC documents are now pending admin review. They will not be approved automatically.'
-          : `The server accepted your submission (${statusLabel(currentStatus)}), but your profile could not be refreshed. Use Retry to confirm the saved documents.`
-      );
-    } catch (error) {
-      const refreshed = await loadProfile();
+      const successMsg = refreshed
+        ? 'Your saved KYC documents are now pending admin review. They will not be approved automatically.'
+        : `The server accepted your submission (${statusLabel(currentStatus)}), but your profile could not be refreshed. Use Retry to confirm the saved documents.`;
+      setSubmitFeedback({ type: 'success', message: successMsg });
+      Alert.alert('Submitted for review', successMsg);
+    } catch (error: any) {
+      console.error('[KYC_SUBMIT_ERROR]', {
+        method: 'POST',
+        endpoint,
+        status: error?.response?.status || 0,
+        errorCode: error?.response?.data?.errorCode,
+        message: error?.response?.data?.message || error?.userMessage || error?.message,
+      });
+      const refreshed = await loadProfile({ silent: true });
       if (['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(refreshed?.profile?.verificationStatus || '')) {
         setDeclarationAccepted(false);
         setConsentAccepted(false);
-        Alert.alert('Submitted for review', 'The server has your KYC submission. Your profile was refreshed to confirm its status.');
+        const msg = 'The server has your KYC submission. Your profile was refreshed to confirm its status.';
+        setSubmitFeedback({ type: 'success', message: msg });
+        Alert.alert('Submitted for review', msg);
       } else {
-        Alert.alert('Submission failed', getApiErrorMessage(error, 'Your profile could not be submitted for review.'));
+        const msg = getApiErrorMessage(error, 'Your profile could not be submitted for review.');
+        setSubmitFeedback({ type: 'error', message: msg });
+        Alert.alert('Submission failed', msg);
       }
     } finally {
       submissionInFlight.current = false;
@@ -952,9 +1124,33 @@ export default function WorkerProfileScreen() {
             const doc = documentMap.get(card.type);
             const isRequired = requiredDocumentTypes.includes(card.type) || card.required;
             const cardInput = documentInputs[card.type] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
-            const expiry = doc?.expiryDate ? new Date(doc.expiryDate) : null;
-            const daysToExpiry = expiry ? Math.ceil((expiry.getTime() - Date.now()) / 86400000) : null;
+            const cardDatesDirty = Boolean(doc && hasUnsavedDocumentDates(doc, cardInput));
+            const cardMetadataDirty = Boolean(doc && hasUnsavedDocumentMetadata(doc, cardInput));
+            const savingDates = savingDocumentDates === card.type;
+            const cardDateValidation = validateKycDocumentDates({
+              documentType: card.type,
+              issueDate: cardInput.issueDate,
+              expiryDate: cardInput.expiryDate,
+              hasSavedIssueDate: Boolean(doc?.issueDate),
+              requireIssueDateOnMissing: false,
+            });
+            const savedExpiryText = doc?.expiryDate ? dateOnly(doc.expiryDate) : '';
+            const savedDaysToExpiry = savedExpiryText ? getKycExpiryDaysRemaining(savedExpiryText) : null;
+            const inputExpiryText = cardInput.expiryDate.trim();
+            const inputDaysToExpiry = isValidCalendarDate(inputExpiryText)
+              ? getKycExpiryDaysRemaining(inputExpiryText)
+              : null;
+            const daysToExpiry = cardDatesDirty && inputDaysToExpiry !== null
+              ? inputDaysToExpiry
+              : savedDaysToExpiry;
             const expiryWarning = daysToExpiry !== null && daysToExpiry <= 30;
+            const savedExpiredPendingUpdate = Boolean(
+              cardDatesDirty
+              && inputDaysToExpiry !== null
+              && inputDaysToExpiry > 30
+              && savedDaysToExpiry !== null
+              && savedDaysToExpiry < 0
+            );
             return (
               <View key={card.type} style={styles.documentCard}>
                 <View style={styles.documentHeading}>
@@ -994,17 +1190,43 @@ export default function WorkerProfileScreen() {
                 <View style={styles.field}>
                   <Text style={styles.fieldLabel}>Expiry date (optional)</Text>
                   <TextInput value={cardInput.expiryDate} editable={!lockedForReview} onChangeText={value => updateDocumentInput(card.type, 'expiryDate', value)} placeholder="YYYY-MM-DD" style={styles.input} />
+                  {cardDateValidation.expiryDateError && (
+                    <Text style={styles.uploadErrorText}>{cardDateValidation.expiryDateError}</Text>
+                  )}
                 </View>
                 {card.type === 'POLICE_VERIFICATION' && (
                   <View style={styles.field}>
                     <Text style={styles.fieldLabel}>Issue date</Text>
                     <TextInput value={cardInput.issueDate} editable={!lockedForReview} onChangeText={value => updateDocumentInput(card.type, 'issueDate', value)} placeholder="YYYY-MM-DD" style={styles.input} />
+                    {cardDateValidation.issueDateError && (
+                      <Text style={styles.uploadErrorText}>{cardDateValidation.issueDateError}</Text>
+                    )}
+                  </View>
+                )}
+                {doc && cardMetadataDirty && (
+                  <View style={styles.field}>
+                    {cardDatesDirty && <Text style={styles.helperText}>Saved server expiry: {savedExpiryText || 'Not set'} · Edited expiry: {inputExpiryText || 'Not set'}</Text>}
+                    <Text style={styles.helperText}>Changes are not saved until you save them. They will also be saved before verification submission.</Text>
+                    <TouchableOpacity
+                      style={[styles.uploadButton, (savingDates || submitting || Boolean(savingDocumentDates)) && styles.disabledButton]}
+                      onPress={() => void saveDocumentDates(card.type)}
+                      disabled={savingDates || submitting || Boolean(savingDocumentDates)}
+                    >
+                      {savingDates ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="save-outline" size={16} color="#fff" />}
+                      <Text style={styles.uploadButtonText}>{savingDates ? 'Saving details…' : 'Save document details'}</Text>
+                    </TouchableOpacity>
                   </View>
                 )}
                 {expiryWarning && (
                   <View style={styles.expiryWarning}>
                     <Ionicons name="warning-outline" size={16} color="#A85A00" />
                     <Text style={styles.expiryText}>{daysToExpiry !== null && daysToExpiry < 0 ? 'This document has expired. Replace it.' : `Expires within ${daysToExpiry} days. Please renew it.`}</Text>
+                  </View>
+                )}
+                {savedExpiredPendingUpdate && (
+                  <View style={styles.expiryWarning}>
+                    <Ionicons name="warning-outline" size={16} color="#A85A00" />
+                    <Text style={styles.expiryText}>Saved expiry date ({savedExpiryText}) has expired on the server. Save your updated date or replace a document side.</Text>
                   </View>
                 )}
                 {doc?.reviewComment && ['CHANGES_REQUIRED', 'REJECTED'].includes(doc.verificationStatus) && (
@@ -1163,6 +1385,18 @@ export default function WorkerProfileScreen() {
             <View style={[styles.checkbox, consentAccepted && styles.checkboxOn]}>{consentAccepted && <Ionicons name="checkmark" size={13} color="#fff" />}</View>
             <Text style={styles.consentText}>I consent to SHADOWMEN verifying these documents for worker onboarding.</Text>
           </TouchableOpacity>
+          {submitFeedback && (
+            <View style={submitFeedback.type === 'error' ? styles.errorBanner : styles.privacyBanner}>
+              <Ionicons
+                name={submitFeedback.type === 'error' ? 'alert-circle-outline' : 'checkmark-circle-outline'}
+                size={18}
+                color={submitFeedback.type === 'error' ? '#B42318' : '#256B50'}
+              />
+              <Text style={submitFeedback.type === 'error' ? styles.errorText : styles.privacyText}>
+                {submitFeedback.message}
+              </Text>
+            </View>
+          )}
           <TouchableOpacity style={[styles.submitButton, submitting && styles.disabledButton]} onPress={() => void submitVerification()} disabled={submitting || lockedForReview}>
             {submitting ? <ActivityIndicator color="#fff" /> : <Ionicons name="send-outline" size={18} color="#fff" />}
             <Text style={styles.submitButtonText}>{profileStatus === 'CHANGES_REQUIRED' || profileStatus === 'REJECTED' ? 'Resubmit for verification' : 'Submit for verification'}</Text>

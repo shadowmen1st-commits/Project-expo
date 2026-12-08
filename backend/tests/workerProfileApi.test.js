@@ -8,6 +8,11 @@ import path from 'node:path';
 import request from 'supertest';
 import { startReplicaSetTestEnvironment, stopTestEnvironment, createTestApp } from './helpers/testEnvironment.js';
 import { createServiceCategory, createApprovedWorker } from './helpers/testFixtures.js';
+import {
+  normalizeVerificationProfileResponse,
+  normalizeWalletDetailsResponse,
+  normalizeWorkerBookingsResponse,
+} from '../../hyperlocal-mobile/src/utils/workerDashboardState.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -125,6 +130,94 @@ async function main() {
       assert.equal(reloadRes.status, 200);
       assert.ok(reloadRes.body.data.profile.profilePhotoId);
       assert.ok(uploadRes.body.photoUrl.includes(reloadRes.body.data.profile.profilePhotoId));
+    });
+
+    await test('worker verification submission succeeds without GPS/location when required docs are persisted', async () => {
+      assert.ok(profileTsx.includes('[KYC_SUBMIT_REQUEST]'));
+      assert.ok(profileTsx.includes('[KYC_SUBMIT_RESPONSE]'));
+      assert.ok(profileTsx.includes('[KYC_SUBMIT_ERROR]'));
+      assert.ok(profileTsx.includes('requiresBack && !doc?.hasBack'));
+      assert.equal(/Location\.getCurrentPositionAsync|Location\.requestForegroundPermissionsAsync/.test(profileTsx), false);
+
+      const profRes = await request(app)
+        .put('/api/v1/worker/verification/professional-details')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          primaryServiceCategoryId: category._id.toString(),
+          serviceCategoryIds: [category._id.toString()],
+          skills: ['Plumbing'],
+          languages: ['English'],
+          hourlyRate: 35000,
+          dailyRate: 280000,
+          yearsOfExperience: 3,
+          bio: 'Experienced and verified local service technician.',
+          serviceRadiusKm: 10,
+        });
+      assert.equal(profRes.status, 200);
+
+      const pngBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+      const aadhaarFront = await request(app)
+        .post('/api/v1/worker/verification/documents')
+        .set('Authorization', `Bearer ${token}`)
+        .field('documentType', 'AADHAAR')
+        .field('documentNumber', '123412341234')
+        .attach('file', pngBuffer, 'aadhaar-front.png');
+      assert.equal(aadhaarFront.status, 201);
+
+      const aadhaarBack = await request(app)
+        .post(`/api/v1/worker/verification/documents/${aadhaarFront.body.document.id}/sides/back`)
+        .set('Authorization', `Bearer ${token}`)
+        .attach('file', pngBuffer, 'aadhaar-back.png');
+      assert.equal(aadhaarBack.status, 200);
+
+      const panFront = await request(app)
+        .post('/api/v1/worker/verification/documents')
+        .set('Authorization', `Bearer ${token}`)
+        .field('documentType', 'PAN')
+        .field('documentNumber', 'ABCDE1234F')
+        .attach('file', pngBuffer, 'pan.png');
+      assert.equal(panFront.status, 201);
+
+      const policeCertificate = await request(app)
+        .post('/api/v1/worker/verification/documents')
+        .set('Authorization', `Bearer ${token}`)
+        .field('documentType', 'POLICE_VERIFICATION')
+        .field('documentNumber', 'PV-REF-NO-EXPIRY')
+        .field('issueDate', '2026-01-15')
+        .attach('file', pngBuffer, 'police-verification.png');
+      assert.equal(policeCertificate.status, 201);
+
+      const reloadWithPolice = await request(app)
+        .get(`/api/v1/worker/verification?_t=${Date.now()}`)
+        .set('Authorization', `Bearer ${token}`);
+      const savedPoliceCertificate = reloadWithPolice.body.data.uploadedDocuments.find(
+        document => document.id === policeCertificate.body.document.id
+      );
+      assert.equal(savedPoliceCertificate.documentType, 'POLICE_VERIFICATION');
+      assert.equal(savedPoliceCertificate.issueDate, '2026-01-15T00:00:00.000Z');
+      assert.equal(savedPoliceCertificate.expiryDate, undefined);
+
+      const submitRes = await request(app)
+        .post('/api/v1/worker/verification/submit')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ declarationAccepted: true, consentAccepted: true });
+      assert.equal(submitRes.status, 200);
+      assert.equal(submitRes.body.success, true);
+      assert.equal(submitRes.body.data.status, 'PENDING_APPROVAL');
+    });
+
+    await test('worker dashboard state normalizers unwrap nested profile and safely handle missing/undefined shapes', () => {
+      const nestedProfile = { success: true, data: { profile: { verificationStatus: 'APPROVED', averageRating: 4.9 } } };
+      assert.deepEqual(normalizeVerificationProfileResponse(nestedProfile), { verificationStatus: 'APPROVED', averageRating: 4.9 });
+      assert.equal(normalizeVerificationProfileResponse(undefined), null);
+      assert.equal(normalizeVerificationProfileResponse({ success: true, data: {} }), null);
+
+      assert.deepEqual(normalizeWorkerBookingsResponse(undefined), []);
+      assert.deepEqual(normalizeWorkerBookingsResponse({ success: true, bookings: [null, { id: 'b1' }] }), [{ id: 'b1' }]);
+
+      assert.equal(normalizeWalletDetailsResponse(undefined), null);
+      assert.deepEqual(normalizeWalletDetailsResponse({ success: true, balances: { totalEarned: 500 } }), { success: true, balances: { totalEarned: 500 } });
+      assert.deepEqual(normalizeWalletDetailsResponse({ success: true, data: { balances: { totalEarned: 750 } } }), { balances: { totalEarned: 750 } });
     });
   } finally {
     await stopTestEnvironment();

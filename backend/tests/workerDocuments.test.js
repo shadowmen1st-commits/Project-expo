@@ -16,7 +16,10 @@ import { hashPassword } from '../src/utils/authUtils.js';
 import {
     clearUploadedSideSelection,
     getKycDocumentSideActions,
+    getKycExpiryDaysRemaining,
+    isValidCalendarDate,
     mergeUploadedDocument,
+    validateKycDocumentDates,
 } from '../../hyperlocal-mobile/src/utils/kycDocumentSideActions.mjs';
 
 let passed = 0, failed = 0;
@@ -135,6 +138,16 @@ async function main() {
             assert.equal(backPickerAfterFrontUpload.uploadDisabled, false);
         });
 
+        await test('worker cannot update another worker document dates', async () => {
+            const res = await charlieAgent.patch(`/api/v1/worker/verification/documents/${aadhaarDocumentId}`)
+                .send({ expiryDate: '2030-07-05' });
+            assert.equal(res.status, 404);
+            assert.equal(res.body.errorCode, 'DOCUMENT_NOT_FOUND');
+            const profileRes = await bobAgent.get('/api/v1/worker/verification');
+            const saved = profileRes.body.data.uploadedDocuments.find(item => item.id === aadhaarDocumentId);
+            assert.equal(saved.expiryDate, undefined);
+        });
+
         await test('Aadhaar front and back uploads preserve the Back replacement action', async () => {
             const res = await bobAgent.post(`/api/v1/worker/verification/documents/${aadhaarDocumentId}/sides/back`)
                 .attach('file', pngBuffer, 'aadhaar-back.png');
@@ -214,6 +227,8 @@ async function main() {
             assert.equal(saved.frontFileName, 'police.png');
             assert.equal(saved.hasFront, true);
             assert.equal(saved.hasBack, false);
+            assert.equal(saved.issueDate, '2026-01-15T00:00:00.000Z');
+            assert.equal(saved.expiryDate, undefined);
         });
 
         // 2. Valid PDF upload
@@ -744,6 +759,163 @@ async function main() {
             assert.equal(persisted.hasBack, true);
             assert.equal(persisted.frontFileName, 'aadhaar-front.png');
             assert.equal(persisted.backFileName, 'aadhaar-back.png');
+        });
+
+        // 25. Regression: strict calendar dates, issue <= expiry, optional expiry, and per-document isolation
+        await test('date validation rejects invalid calendar dates and issue > expiry without blocking unrelated docs', async () => {
+            assert.equal(isValidCalendarDate('2030-08-46'), false);
+            assert.equal(isValidCalendarDate('2026-02-30'), false);
+            assert.equal(isValidCalendarDate('2026-02-29'), false);
+            assert.equal(isValidCalendarDate('2024-02-29'), true);
+            assert.equal(isValidCalendarDate('2000-09-09'), true);
+
+            const invalidCal = validateKycDocumentDates({
+                documentType: 'POLICE_VERIFICATION',
+                issueDate: '2030-08-46',
+                expiryDate: '2000-09-09',
+                requireIssueDateOnMissing: true,
+            });
+            assert.equal(invalidCal.valid, false);
+            assert.ok(invalidCal.issueDateError);
+
+            const issueAfterExpiry = validateKycDocumentDates({
+                documentType: 'POLICE_VERIFICATION',
+                issueDate: '2026-06-01',
+                expiryDate: '2026-01-01',
+                requireIssueDateOnMissing: true,
+            });
+            assert.equal(issueAfterExpiry.valid, false);
+            assert.ok(issueAfterExpiry.expiryDateError);
+
+            const validOptionalExpiry = validateKycDocumentDates({
+                documentType: 'POLICE_VERIFICATION',
+                issueDate: '2026-01-15',
+                expiryDate: '',
+                requireIssueDateOnMissing: true,
+            });
+            assert.equal(validOptionalExpiry.valid, true);
+
+            const aadhaarWhilePoliceInvalid = validateKycDocumentDates({
+                documentType: 'AADHAAR',
+                issueDate: '',
+                expiryDate: '',
+                requireIssueDateOnMissing: true,
+            });
+            assert.equal(aadhaarWhilePoliceInvalid.valid, true);
+
+            const badBackendDay = await bobAgent.post('/api/v1/worker/verification/documents')
+                .field('documentType', 'POLICE_VERIFICATION')
+                .field('documentNumber', 'PV-BAD-46')
+                .field('issueDate', '2030-08-46')
+                .attach('file', pngBuffer, 'pv-bad.png');
+            assert.equal(badBackendDay.status, 400);
+            assert.equal(badBackendDay.body.errorCode, 'DOCUMENT_DATE_INVALID');
+
+            const badBackendOrder = await bobAgent.post('/api/v1/worker/verification/documents')
+                .field('documentType', 'POLICE_VERIFICATION')
+                .field('documentNumber', 'PV-ORDER-1')
+                .field('issueDate', '2026-06-01')
+                .field('expiryDate', '2026-01-01')
+                .attach('file', pngBuffer, 'pv-order.png');
+            assert.equal(badBackendOrder.status, 400);
+            assert.equal(badBackendOrder.body.errorCode, 'DOCUMENT_DATE_INVALID');
+        });
+
+        await test('replacing sides and PATCH metadata preserves ownership, file sides, and verification state', async () => {
+            const existingProfile = await bobAgent.get('/api/v1/worker/verification');
+            let pvDoc = existingProfile.body.data.uploadedDocuments.find(item => item.documentType === 'POLICE_VERIFICATION');
+            if (!pvDoc) {
+                const pvUpload = await bobAgent.post('/api/v1/worker/verification/documents')
+                    .field('documentType', 'POLICE_VERIFICATION')
+                    .field('documentNumber', 'PV-SIDE-2026')
+                    .field('issueDate', '2026-01-10')
+                    .field('expiryDate', '2027-01-10')
+                    .attach('file', pngBuffer, 'pv-front-v1.png');
+                assert.equal(pvUpload.status, 201);
+                pvDoc = pvUpload.body.document;
+            }
+            const pvId = pvDoc.id;
+
+            const patchInitDates = await bobAgent.patch(`/api/v1/worker/verification/documents/${pvId}`)
+                .send({ issueDate: '2026-01-10', expiryDate: '2027-01-10' });
+            assert.equal(patchInitDates.status, 200);
+            assert.equal(patchInitDates.body.success, true);
+
+            const frontReplace = await bobAgent.post(`/api/v1/worker/verification/documents/${pvId}/sides/front`)
+                .attach('file', pngBuffer, 'pv-front-v2.png');
+            assert.equal(frontReplace.status, 200);
+            assert.equal(frontReplace.body.success, true);
+
+            const backReplace = await bobAgent.post(`/api/v1/worker/verification/documents/${pvId}/sides/back`)
+                .attach('file', pngBuffer, 'pv-back-v2.png');
+            assert.equal(backReplace.status, 200);
+            assert.equal(backReplace.body.success, true);
+
+            const afterSides = await bobAgent.get('/api/v1/worker/verification');
+            const pvSavedAfterSides = afterSides.body.data.uploadedDocuments.find(item => item.id === pvId);
+            assert.equal(pvSavedAfterSides.frontFileName, 'pv-front-v2.png');
+            assert.equal(pvSavedAfterSides.backFileName, 'pv-back-v2.png');
+            assert.equal(pvSavedAfterSides.documentNumberLast4, pvDoc.documentNumberLast4);
+            assert.equal(String(pvSavedAfterSides.issueDate).slice(0, 10), '2026-01-10');
+            assert.equal(String(pvSavedAfterSides.expiryDate).slice(0, 10), '2027-01-10');
+            const statusBeforeMetadataPatch = pvSavedAfterSides.verificationStatus;
+
+            const patchDates = await bobAgent.patch(`/api/v1/worker/verification/documents/${pvId}`)
+                .send({ issueDate: '2026-02-15', expiryDate: '2027-02-15' });
+            assert.equal(patchDates.status, 200);
+            assert.equal(patchDates.body.success, true);
+
+            const patchReference = await bobAgent.patch(`/api/v1/worker/verification/documents/${pvId}`)
+                .send({ documentNumber: 'PV-REF-UPDATED' });
+            assert.equal(patchReference.status, 200);
+            assert.equal(patchReference.body.document.documentNumberLast4, 'ATED');
+            const encryptedReference = await VerificationDocument.findById(pvId).select('+documentNumberEncrypted');
+            assert.notEqual(encryptedReference.documentNumberEncrypted, 'PV-REF-UPDATED');
+
+            const afterPatch = await bobAgent.get('/api/v1/worker/verification');
+            const pvSavedAfterPatch = afterPatch.body.data.uploadedDocuments.find(item => item.id === pvId);
+            assert.equal(pvSavedAfterPatch.frontFileName, 'pv-front-v2.png');
+            assert.equal(pvSavedAfterPatch.backFileName, 'pv-back-v2.png');
+            assert.equal(String(pvSavedAfterPatch.issueDate).slice(0, 10), '2026-02-15');
+            assert.equal(String(pvSavedAfterPatch.expiryDate).slice(0, 10), '2027-02-15');
+            assert.equal(pvSavedAfterPatch.documentNumberLast4, 'ATED');
+            assert.equal(pvSavedAfterPatch.verificationStatus, statusBeforeMetadataPatch);
+
+            const invalidDate = await bobAgent.patch(`/api/v1/worker/verification/documents/${pvId}`)
+                .send({ expiryDate: '2027-02-30' });
+            assert.equal(invalidDate.status, 400);
+            assert.equal(invalidDate.body.errorCode, 'DOCUMENT_DATE_INVALID');
+
+            const invalidReference = await bobAgent.patch(`/api/v1/worker/verification/documents/${pvId}`)
+                .send({ documentNumber: '' });
+            assert.equal(invalidReference.status, 400);
+            assert.equal(invalidReference.body.errorCode, 'DOCUMENT_NUMBER_INVALID');
+
+            const unsupportedField = await bobAgent.patch(`/api/v1/worker/verification/documents/${pvId}`)
+                .send({ verificationStatus: 'APPROVED' });
+            assert.equal(unsupportedField.status, 400);
+            assert.equal(unsupportedField.body.errorCode, 'DOCUMENT_METADATA_FIELD_INVALID');
+
+            const missingDocument = await bobAgent.patch(`/api/v1/worker/verification/documents/${new mongoose.Types.ObjectId()}`)
+                .send({ expiryDate: '2027-03-15' });
+            assert.equal(missingDocument.status, 404);
+            assert.equal(missingDocument.body.errorCode, 'DOCUMENT_NOT_FOUND');
+
+            const foreignDocument = await charlieAgent.patch(`/api/v1/worker/verification/documents/${pvId}`)
+                .send({ documentNumber: 'PV-REF-FOREIGN' });
+            assert.equal(foreignDocument.status, 404);
+            const afterForeignPatch = await bobAgent.get('/api/v1/worker/verification');
+            const pvAfterForeignPatch = afterForeignPatch.body.data.uploadedDocuments.find(item => item.id === pvId);
+            assert.equal(pvAfterForeignPatch.documentNumberLast4, 'ATED');
+            assert.equal(pvAfterForeignPatch.frontFileName, 'pv-front-v2.png');
+            assert.equal(pvAfterForeignPatch.backFileName, 'pv-back-v2.png');
+        });
+
+        await test('expiry days calculation avoids timezone off-by-one and treats future dates as valid', async () => {
+            const ref = new Date(2026, 11, 8, 23, 30, 0); // 2026-12-08 late local evening
+            assert.equal(getKycExpiryDaysRemaining('2026-12-08T00:00:00.000Z', ref), 0);
+            assert.equal(getKycExpiryDaysRemaining('2027-08-09', ref), 244);
+            assert.ok(getKycExpiryDaysRemaining('2000-09-09', ref) < 0);
         });
 
         console.log(`WORKER_DOCUMENTS_TESTS_EXECUTED=${passed + failed} PASSED=${passed} FAILED=${failed}`);

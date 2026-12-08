@@ -36,3 +36,23 @@ export function clearUploadedSideSelection<T>(
   side: KycDocumentSide,
   expectedAsset?: T
 ): Record<string, T>;
+
+export function isValidCalendarDate(value: string): boolean;
+
+export function validateKycDocumentDates(input: {
+  documentType: string;
+  issueDate?: string;
+  expiryDate?: string;
+  hasSavedIssueDate?: boolean;
+  requireIssueDateOnMissing?: boolean;
+}): {
+  valid: boolean;
+  issueDateError?: string;
+  expiryDateError?: string;
+  firstError?: string;
+};
+
+export function getKycExpiryDaysRemaining(
+  expiryDate?: string | null,
+  referenceDate?: Date
+): number | null;

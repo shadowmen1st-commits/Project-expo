@@ -12,6 +12,7 @@ import AuditLog from '../models/AuditLog.js';
 import Notification from '../models/Notification.js';
 import { validateFileBuffer } from '../utils/fileValidator.js';
 import { encryptText, maskDocumentNumber } from '../utils/crypto.js';
+import { getKycCalendarDate, validateKycDocumentDateFields } from '../utils/validation.js';
 
 import { fileURLToPath } from 'url';
 
@@ -416,8 +417,9 @@ export const uploadDocument = async (req, res, next) => {
         if (docNumStr.length > 100) {
             return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_NUMBER_INVALID', message: 'Document number is too long.' });
         }
-        if ((expiryDate && Number.isNaN(Date.parse(expiryDate))) || (issueDate && Number.isNaN(Date.parse(issueDate)))) {
-            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_DATE_INVALID', message: 'Document date is invalid.' });
+        const dateError = validateKycDocumentDateFields({ issueDate, expiryDate });
+        if (dateError) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_DATE_INVALID', message: dateError });
         }
 
         const operationHash = crypto.createHash('sha256')
@@ -628,8 +630,15 @@ export const uploadDocumentSide = async (req, res, next) => {
         if (number && !validateDocumentNumber(doc.documentType, number)) {
             return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_NUMBER_INVALID', message: 'Document number format is invalid.' });
         }
-        if ((expiryDate && Number.isNaN(Date.parse(expiryDate))) || (issueDate && Number.isNaN(Date.parse(issueDate)))) {
-            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_DATE_INVALID', message: 'Document date is invalid.' });
+        const effectiveIssueDate = issueDate !== undefined
+            ? issueDate
+            : (doc.issueDate ? new Date(doc.issueDate).toISOString().slice(0, 10) : undefined);
+        const effectiveExpiryDate = expiryDate !== undefined
+            ? expiryDate
+            : (doc.expiryDate ? new Date(doc.expiryDate).toISOString().slice(0, 10) : undefined);
+        const sideDateError = validateKycDocumentDateFields({ issueDate: effectiveIssueDate, expiryDate: effectiveExpiryDate });
+        if (sideDateError) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_DATE_INVALID', message: sideDateError });
         }
 
         const fileExt = path.extname(req.file.originalname);
@@ -703,6 +712,129 @@ export const uploadDocumentSide = async (req, res, next) => {
                 console.warn('[WORKER_KYC_FILE_CLEANUP_FAILED]', cleanupError?.message);
             });
         }
+        next(error);
+    }
+};
+
+export const updateDocumentMetadata = async (req, res, next) => {
+    try {
+        const workerId = req.user.userId;
+        const { documentId } = req.params;
+        const updates = req.body || {};
+        const allowedFields = new Set(['issueDate', 'expiryDate', 'documentNumber']);
+        const unsupportedField = Object.keys(updates).find(field => !allowedFields.has(field));
+        if (unsupportedField) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'DOCUMENT_METADATA_FIELD_INVALID',
+                message: 'One or more document metadata fields cannot be updated.'
+            });
+        }
+        const { issueDate, expiryDate, documentNumber } = updates;
+
+        if (issueDate === undefined && expiryDate === undefined && documentNumber === undefined) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'DOCUMENT_METADATA_REQUIRED',
+                message: 'Provide a document date or reference number to update.'
+            });
+        }
+
+        const dateError = validateKycDocumentDateFields({ issueDate, expiryDate });
+        if (dateError) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'DOCUMENT_DATE_INVALID',
+                message: dateError
+            });
+        }
+
+        const profile = await WorkerProfile.findOne({ userId: workerId });
+        if (profile && ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile.verificationStatus)) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'VERIFICATION_ALREADY_SUBMITTED',
+                message: 'Document metadata is locked while verification is under review.'
+            });
+        }
+
+        const document = await VerificationDocument.findOne({ _id: documentId, workerId, isCurrent: true });
+        if (!document) {
+            return res.status(404).json({
+                statusCode: 404,
+                errorCode: 'DOCUMENT_NOT_FOUND',
+                message: 'Current verification document not found.'
+            });
+        }
+
+        let normalizedDocumentNumber;
+        if (documentNumber !== undefined) {
+            normalizedDocumentNumber = typeof documentNumber === 'string' ? documentNumber.trim() : '';
+            if (!['AADHAAR', 'PAN', 'DRIVING_LICENSE', 'POLICE_VERIFICATION'].includes(document.documentType)
+                || !normalizedDocumentNumber
+                || normalizedDocumentNumber.length > 100
+                || !validateDocumentNumber(document.documentType, normalizedDocumentNumber)) {
+                return res.status(400).json({
+                    statusCode: 400,
+                    errorCode: 'DOCUMENT_NUMBER_INVALID',
+                    message: 'Document number format is invalid.'
+                });
+            }
+        }
+
+        const effectiveIssueDate = issueDate === undefined ? document.issueDate : issueDate;
+        const effectiveExpiryDate = expiryDate === undefined ? document.expiryDate : expiryDate;
+        const effectiveDatesError = validateKycDocumentDateFields({
+            issueDate: effectiveIssueDate instanceof Date
+                ? effectiveIssueDate.toISOString().slice(0, 10)
+                : effectiveIssueDate,
+            expiryDate: effectiveExpiryDate instanceof Date
+                ? effectiveExpiryDate.toISOString().slice(0, 10)
+                : effectiveExpiryDate
+        });
+        if (effectiveDatesError) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'DOCUMENT_DATE_INVALID',
+                message: effectiveDatesError
+            });
+        }
+        if (document.documentType === 'POLICE_VERIFICATION' && !effectiveIssueDate) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'DOCUMENT_METADATA_REQUIRED',
+                message: 'A police verification issue date is required.'
+            });
+        }
+
+        if (issueDate !== undefined) {
+            document.issueDate = issueDate ? new Date(`${String(issueDate).trim()}T00:00:00.000Z`) : undefined;
+        }
+        if (expiryDate !== undefined) {
+            document.expiryDate = expiryDate ? new Date(`${String(expiryDate).trim()}T00:00:00.000Z`) : undefined;
+        }
+        if (normalizedDocumentNumber !== undefined) {
+            document.documentNumberEncrypted = encryptText(normalizedDocumentNumber);
+            document.documentNumberLast4 = normalizedDocumentNumber.slice(-4);
+            document.documentNumberHash = undefined;
+        }
+        await document.save();
+        await AuditLog.create({
+            actor: workerId,
+            action: 'WORKER_DOCUMENT_METADATA_UPDATED',
+            resourceType: 'VerificationDocument',
+            resourceId: documentId,
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+            requestId: req.requestId
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: 'Document dates updated.',
+            document: toSafeVerificationDocumentDTO(document)
+        });
+    } catch (error) {
         next(error);
     }
 };
@@ -811,7 +943,20 @@ export const submitVerification = async (req, res, next) => {
         }
 
         // Expiry checks
-        const expiredDoc = docs.find(d => d.expiryDate && new Date(d.expiryDate) < new Date());
+        const documentDates = docs.map(document => ({
+            document,
+            expiryDate: getKycCalendarDate(document.expiryDate),
+        }));
+        const invalidExpiryDoc = documentDates.find(item => item.expiryDate === undefined);
+        if (invalidExpiryDoc) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'DOCUMENT_DATE_INVALID',
+                message: `Your document '${invalidExpiryDoc.document.documentType}' has an invalid expiry date.`
+            });
+        }
+        const today = new Date().toISOString().slice(0, 10);
+        const expiredDoc = documentDates.find(item => item.expiryDate && item.expiryDate < today)?.document;
         if (expiredDoc) {
             return res.status(400).json({
                 statusCode: 400,

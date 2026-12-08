@@ -220,9 +220,102 @@ async function main() {
             assert.equal(res.body.success, true);
         });
 
+        let policeVerificationDocumentId;
+        const restoreWorkerDraftAfterExpiryTest = async () => {
+            await VerificationSubmission.deleteMany({ workerId: workerUser._id });
+            await VerificationDocument.updateMany(
+                { workerId: workerUser._id, isCurrent: true },
+                { $set: { verificationStatus: 'UPLOADED' } }
+            );
+            await WorkerProfile.updateOne(
+                { userId: workerUser._id },
+                {
+                    $set: { verificationStatus: 'DRAFT' },
+                    $unset: { latestSubmissionId: 1, submittedAt: 1 }
+                }
+            );
+        };
+
+        await test('Police Verification can be submitted without an expiry date', async () => {
+            const uploadRes = await workerAgent.post('/api/v1/worker/verification/documents')
+                .field('documentType', 'POLICE_VERIFICATION')
+                .field('documentNumber', 'POLICE-REF-2026')
+                .field('issueDate', '2020-07-05')
+                .attach('file', pdfBuffer, 'police-verification.pdf');
+            assert.equal(uploadRes.status, 201);
+            policeVerificationDocumentId = uploadRes.body.document.id;
+
+            const profileRes = await workerAgent.get('/api/v1/worker/verification');
+            const policeDocument = profileRes.body.data.uploadedDocuments.find(
+                document => document.id === policeVerificationDocumentId
+            );
+            assert.equal(policeDocument.documentType, 'POLICE_VERIFICATION');
+            assert.equal(policeDocument.issueDate, '2020-07-05T00:00:00.000Z');
+            assert.equal(policeDocument.expiryDate, undefined);
+            assert.equal(policeDocument.verificationStatus, 'UPLOADED');
+
+            const submitRes = await workerAgent.post('/api/v1/worker/verification/submit').send({
+                declarationAccepted: true,
+                consentAccepted: true
+            });
+            assert.equal(submitRes.status, 200);
+            assert.equal(submitRes.body.success, true);
+            await restoreWorkerDraftAfterExpiryTest();
+        });
+
+        await test('future police verification expiry is saved, returned by GET, and accepted at submit', async () => {
+            const updateRes = await workerAgent.patch(
+                `/api/v1/worker/verification/documents/${policeVerificationDocumentId}`
+            ).send({ expiryDate: '2030-07-05' });
+            assert.equal(updateRes.status, 200);
+            assert.equal(updateRes.body.document.documentType, 'POLICE_VERIFICATION');
+            assert.equal(updateRes.body.document.expiryDate, '2030-07-05T00:00:00.000Z');
+
+            const profileRes = await workerAgent.get('/api/v1/worker/verification');
+            const policeDocument = profileRes.body.data.uploadedDocuments.find(
+                document => document.id === policeVerificationDocumentId
+            );
+            assert.equal(policeDocument.documentType, 'POLICE_VERIFICATION');
+            assert.equal(policeDocument.issueDate, '2020-07-05T00:00:00.000Z');
+            assert.equal(policeDocument.expiryDate, '2030-07-05T00:00:00.000Z');
+            assert.equal(policeDocument.verificationStatus, 'UPLOADED');
+
+            const submitRes = await workerAgent.post('/api/v1/worker/verification/submit').send({
+                declarationAccepted: true,
+                consentAccepted: true
+            });
+            assert.equal(submitRes.status, 200);
+            assert.equal(submitRes.body.success, true);
+            await restoreWorkerDraftAfterExpiryTest();
+        });
+
+        await test('submission rejects a genuinely expired police verification date', async () => {
+            const updateRes = await workerAgent.patch(
+                `/api/v1/worker/verification/documents/${policeVerificationDocumentId}`
+            ).send({ expiryDate: '2020-07-05' });
+            assert.equal(updateRes.status, 200);
+            const profileRes = await workerAgent.get('/api/v1/worker/verification');
+            const policeDocument = profileRes.body.data.uploadedDocuments.find(
+                document => document.id === policeVerificationDocumentId
+            );
+            assert.equal(policeDocument.expiryDate, '2020-07-05T00:00:00.000Z');
+
+            const submitRes = await workerAgent.post('/api/v1/worker/verification/submit').send({
+                declarationAccepted: true,
+                consentAccepted: true
+            });
+            assert.equal(submitRes.status, 400);
+            assert.equal(submitRes.body.errorCode, 'DOCUMENT_EXPIRED');
+
+            const restoreExpiry = await workerAgent.patch(
+                `/api/v1/worker/verification/documents/${policeVerificationDocumentId}`
+            ).send({ expiryDate: '2030-07-05' });
+            assert.equal(restoreExpiry.status, 200);
+        });
+
         // Submit for verification
         let submissionId;
-        await test('submit verification workflow succeeds and updates status to PENDING_APPROVAL', async () => {
+        await test('successful verification submission updates status to PENDING_APPROVAL', async () => {
             const res = await workerAgent.post('/api/v1/worker/verification/submit').send({
                 declarationAccepted: true,
                 consentAccepted: true

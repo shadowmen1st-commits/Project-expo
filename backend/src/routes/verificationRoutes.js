@@ -8,6 +8,7 @@ import {
     saveProfessionalDetailsDraft,
     uploadDocument,
     uploadDocumentSide,
+    updateDocumentMetadata,
     softDeleteDocument,
     submitVerification,
     resubmitVerification,
@@ -47,6 +48,7 @@ router.put('/worker/verification/profile', authMiddleware, requireWorkerRole, sa
 router.put('/worker/verification/professional-details', authMiddleware, requireWorkerRole, saveProfessionalDetailsDraft);
 router.post('/worker/verification/documents', authMiddleware, requireWorkerRole, upload.single('file'), uploadDocument);
 router.put('/worker/verification/documents/:documentId', authMiddleware, requireWorkerRole, upload.single('file'), uploadDocument);
+router.patch('/worker/verification/documents/:documentId', authMiddleware, requireWorkerRole, updateDocumentMetadata);
 router.post('/worker/verification/documents/:documentId/sides/:side', authMiddleware, requireWorkerRole, upload.single('file'), uploadDocumentSide);
 router.delete('/worker/verification/documents/:documentId', authMiddleware, requireWorkerRole, softDeleteDocument);
 router.post('/worker/verification/profile-photo', authMiddleware, requireWorkerRole, upload.single('file'), uploadProfilePhoto);
