@@ -17,6 +17,10 @@ import { fileURLToPath } from 'url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+const safeOriginalFileName = (fileName) => path.basename(fileName || '')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 120);
+
 // Setup private storage directory
 const uploadRoot = process.env.UPLOAD_DIR || path.join(process.cwd(), 'uploads');
 const STORAGE_DIR = path.join(uploadRoot, 'verification');
@@ -40,9 +44,16 @@ const calculateAge = (dob) => {
     return age;
 };
 
+const validateDocumentNumber = (documentType, value) => {
+    if (documentType === 'AADHAAR') return /^\d{12}$/.test(value);
+    if (documentType === 'PAN') return /^[A-Z]{5}\d{4}[A-Z]$/.test(value.toUpperCase());
+    if (documentType === 'DRIVING_LICENSE') return /^[A-Z0-9 -]{6,30}$/i.test(value);
+    return value.length <= 100;
+};
+
 // Dynamic conditional document requirements based on category slug
 const getRequiredDocsForCategory = async (categoryId) => {
-    const docs = ['AADHAAR', 'PAN', 'ADDRESS_PROOF'];
+    const docs = ['AADHAAR', 'PAN'];
     if (!categoryId) return docs;
     
     const category = await ServiceCategory.findById(categoryId);
@@ -51,16 +62,6 @@ const getRequiredDocsForCategory = async (categoryId) => {
     const slug = category.slug || category.name.toLowerCase();
     if (slug.includes('driver')) {
         docs.push('DRIVING_LICENSE');
-    } else if (
-        slug.includes('care') || 
-        slug.includes('health') || 
-        slug.includes('nurse') || 
-        slug.includes('senior') || 
-        slug.includes('patient')
-    ) {
-        docs.push('EXPERIENCE_CERTIFICATE');
-    } else if (slug.includes('sit') || slug.includes('baby')) {
-        docs.push('POLICE_VERIFICATION');
     }
     return docs;
 };
@@ -86,17 +87,39 @@ const calculateProgress = (profile, docsCount, requiredDocsCount) => {
 
     // Document checklist
     fields += requiredDocsCount;
-    filled += docsCount;
+    filled += Math.min(docsCount, requiredDocsCount);
 
     return Math.round((filled / fields) * 100);
 };
+
+const toSafeVerificationDocumentDTO = (d, historicalVersionCount = 0) => ({
+    id: String(d._id),
+    documentType: d.documentType,
+    documentNumberLast4: d.documentNumberLast4,
+    verificationStatus: d.verificationStatus,
+    reviewReasonCode: d.reviewReasonCode,
+    reviewComment: d.reviewComment,
+    uploadedAt: d.uploadedAt,
+    scanStatus: d.scanStatus,
+    expiryDate: d.expiryDate,
+    issueDate: d.issueDate,
+    hasFront: Boolean(d.frontFileId),
+    hasBack: Boolean(d.backFileId),
+    vehicleCategories: Array.isArray(d.metadata?.vehicleCategories) ? d.metadata.vehicleCategories : [],
+    fileMimeType: d.fileMimeType,
+    backFileMimeType: d.backFileMimeType,
+    frontFileName: d.metadata?.frontFileName,
+    backFileName: d.metadata?.backFileName,
+    version: d.version || 1,
+    historicalVersionCount,
+});
 
 export const getVerificationStatus = async (req, res, next) => {
     try {
         const workerId = req.user.userId;
         let profile = await WorkerProfile.findOne({ userId: workerId });
         if (!profile) {
-            profile = new WorkerProfile({ userId: workerId, verificationStatus: 'NOT_SUBMITTED', isPubliclyVisible: false, verificationBadge: false });
+            profile = new WorkerProfile({ userId: workerId, verificationStatus: 'INCOMPLETE_PROFILE', isPubliclyVisible: false, verificationBadge: false });
             await profile.save();
         }
 
@@ -125,19 +148,7 @@ export const getVerificationStatus = async (req, res, next) => {
         }
 
         // Safe DTO summary of documents
-        const safeDocs = docs.map(d => ({
-            id: d._id,
-            documentType: d.documentType,
-            documentNumberLast4: d.documentNumberLast4,
-            verificationStatus: d.verificationStatus,
-            reviewReasonCode: d.reviewReasonCode,
-            reviewComment: d.reviewComment,
-            uploadedAt: d.uploadedAt,
-            scanStatus: d.scanStatus,
-            expiryDate: d.expiryDate
-            ,version: d.version || 1
-            ,historicalVersionCount: historyByType.get(d.documentType) || 0
-        }));
+        const safeDocs = docs.map(d => toSafeVerificationDocumentDTO(d, historyByType.get(d.documentType) || 0));
 
         res.status(200).json({
             success: true,
@@ -162,6 +173,9 @@ export const getVerificationStatus = async (req, res, next) => {
                     hourlyRate: profile.hourlyRate,
                     dailyRate: profile.dailyRate,
                     serviceRadiusKm: profile.serviceRadiusKm,
+                    availability: profile.availability,
+                    averageRating: profile.averageRating,
+                    ratingCount: profile.ratingCount,
                     verificationStatus: profile.verificationStatus,
                     kycStatus: profile.verificationStatus,
                     isKycVerified: profile.verificationStatus === 'APPROVED',
@@ -198,6 +212,9 @@ export const saveProfileDraft = async (req, res, next) => {
         const workerId = req.user.userId;
         const { fullName, dateOfBirth, gender, phone, alternatePhone, address, city, state, postalCode, country, profilePhotoId } = req.body;
 
+        if (dateOfBirth && Number.isNaN(new Date(dateOfBirth).getTime())) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_DATE_OF_BIRTH', message: 'Enter a valid date of birth.' });
+        }
         if (dateOfBirth && calculateAge(dateOfBirth) < 18) {
             return res.status(400).json({
                 statusCode: 400,
@@ -205,13 +222,22 @@ export const saveProfileDraft = async (req, res, next) => {
                 message: 'Worker must be at least 18 years old.'
             });
         }
+        if (fullName !== undefined && String(fullName).trim() && String(fullName).trim().length < 2) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_NAME', message: 'Enter a valid full name.' });
+        }
+        if (phone !== undefined && phone !== '' && !/^[+\d\s()-]{10,18}$/.test(String(phone))) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_PHONE', message: 'Enter a valid phone number.' });
+        }
+        if (postalCode !== undefined && postalCode !== '' && !/^\d{6}$/.test(String(postalCode))) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_POSTAL_CODE', message: 'Enter a valid 6-digit PIN code.' });
+        }
 
         let profile = await WorkerProfile.findOne({ userId: workerId });
         if (!profile) {
             profile = new WorkerProfile({ userId: workerId });
         }
 
-        if (profile.verificationStatus === 'PENDING_APPROVAL') {
+        if (['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile.verificationStatus)) {
             return res.status(400).json({
                 statusCode: 400,
                 errorCode: 'VERIFICATION_ALREADY_SUBMITTED',
@@ -220,7 +246,7 @@ export const saveProfileDraft = async (req, res, next) => {
         }
 
         profile.fullName = fullName;
-        profile.dateOfBirth = dateOfBirth;
+        profile.dateOfBirth = dateOfBirth || undefined;
         profile.gender = gender;
         profile.phone = phone;
         profile.alternatePhone = alternatePhone;
@@ -246,8 +272,15 @@ export const saveProfileDraft = async (req, res, next) => {
 export const saveProfessionalDetailsDraft = async (req, res, next) => {
     try {
         const workerId = req.user.userId;
-        const { primaryServiceCategoryId, serviceCategoryIds, skills, languages, hourlyRate, dailyRate, serviceRadiusKm, bio, yearsOfExperience } = req.body;
+        const { primaryServiceCategoryId, serviceCategoryIds, skills, languages, hourlyRate, dailyRate, serviceRadiusKm, bio, yearsOfExperience, availability } = req.body;
 
+        if (primaryServiceCategoryId && !mongoose.Types.ObjectId.isValid(primaryServiceCategoryId)) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'SERVICE_NOT_ALLOWED',
+                message: 'Selected service category is invalid or inactive.'
+            });
+        }
         if (primaryServiceCategoryId) {
             const cat = await ServiceCategory.findById(primaryServiceCategoryId);
             if (!cat) {
@@ -264,7 +297,7 @@ export const saveProfessionalDetailsDraft = async (req, res, next) => {
             profile = new WorkerProfile({ userId: workerId });
         }
 
-        if (profile.verificationStatus === 'PENDING_APPROVAL') {
+        if (['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile.verificationStatus)) {
             return res.status(400).json({
                 statusCode: 400,
                 errorCode: 'VERIFICATION_ALREADY_SUBMITTED',
@@ -272,18 +305,50 @@ export const saveProfessionalDetailsDraft = async (req, res, next) => {
             });
         }
 
+        if (hourlyRate !== undefined && (!Number.isFinite(Number(hourlyRate)) || Number(hourlyRate) < 0)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_HOURLY_RATE', message: 'Hourly rate must be a non-negative number.' });
+        }
+        if (dailyRate !== undefined && (!Number.isFinite(Number(dailyRate)) || Number(dailyRate) < 0)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_DAILY_RATE', message: 'Daily rate must be a non-negative number.' });
+        }
+        if (yearsOfExperience !== undefined && (!Number.isFinite(Number(yearsOfExperience)) || Number(yearsOfExperience) < 0 || Number(yearsOfExperience) > 80)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_EXPERIENCE', message: 'Experience must be between 0 and 80 years.' });
+        }
+        if (serviceRadiusKm !== undefined && (!Number.isFinite(Number(serviceRadiusKm)) || Number(serviceRadiusKm) < 1 || Number(serviceRadiusKm) > 200)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_SERVICE_RADIUS', message: 'Service area must be between 1 and 200 km.' });
+        }
+        if (skills !== undefined && (!Array.isArray(skills) || skills.length > 30 || skills.some(skill => typeof skill !== 'string' || skill.trim().length > 60))) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_SKILLS', message: 'Provide up to 30 skills, each 60 characters or fewer.' });
+        }
+        if (languages !== undefined && (!Array.isArray(languages) || languages.length > 20 || languages.some(language => typeof language !== 'string' || language.trim().length > 40))) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_LANGUAGES', message: 'Provide up to 20 languages, each 40 characters or fewer.' });
+        }
+        if (availability !== undefined) {
+            const validAvailability = Array.isArray(availability) && availability.length === 7 && availability.every((slot, index) =>
+                Number(slot.day) === index &&
+                typeof slot.isWorking === 'boolean' &&
+                /^([01]\d|2[0-3]):[0-5]\d$/.test(slot.start) &&
+                /^([01]\d|2[0-3]):[0-5]\d$/.test(slot.end) &&
+                (!slot.isWorking || slot.start < slot.end)
+            );
+            if (!validAvailability) {
+                return res.status(400).json({ statusCode: 400, errorCode: 'INVALID_AVAILABILITY', message: 'Provide valid working hours for all seven days.' });
+            }
+        }
+
         if (primaryServiceCategoryId) profile.primaryServiceCategoryId = primaryServiceCategoryId;
-        if (serviceCategoryIds) profile.serviceCategoryIds = serviceCategoryIds;
-        if (skills) profile.skills = skills;
-        if (languages) profile.languages = languages;
+        if (serviceCategoryIds !== undefined) profile.serviceCategoryIds = serviceCategoryIds;
+        if (skills !== undefined) profile.skills = skills;
+        if (languages !== undefined) profile.languages = languages;
         if (hourlyRate !== undefined) profile.hourlyRate = hourlyRate;
         if (dailyRate !== undefined) profile.dailyRate = dailyRate;
         if (serviceRadiusKm !== undefined) {
             profile.serviceRadiusKm = serviceRadiusKm;
             profile.workRadiusKm = serviceRadiusKm;
         }
-        if (bio) profile.bio = bio;
+        if (bio !== undefined) profile.bio = bio;
         if (yearsOfExperience !== undefined) profile.yearsOfExperience = yearsOfExperience;
+        if (availability !== undefined) profile.availability = availability;
 
         if (profile.verificationStatus === 'INCOMPLETE_PROFILE') {
             profile.verificationStatus = 'DRAFT';
@@ -298,12 +363,12 @@ export const saveProfessionalDetailsDraft = async (req, res, next) => {
 };
 
 export const uploadDocument = async (req, res, next) => {
-    let createdFilePath;
+    let createdFileId;
     let session;
     try {
         const workerId = req.user.userId;
         const canonicalType = req.body.documentType === 'DRIVING_LICENCE' ? 'DRIVING_LICENSE' : req.body.documentType;
-        const { documentNumber, expiryDate, issuingAuthority } = req.body;
+        const { documentNumber, expiryDate, issueDate, issuingAuthority, vehicleCategories } = req.body;
         const operationId = String(req.headers['idempotency-key'] || req.headers['x-idempotency-key'] || req.body.clientOperationId || '').trim() || undefined;
         const replacementId = req.params.documentId;
 
@@ -316,7 +381,7 @@ export const uploadDocument = async (req, res, next) => {
         }
 
         let profile = await WorkerProfile.findOne({ userId: workerId });
-        if (profile && profile.verificationStatus === 'PENDING_APPROVAL') {
+        if (profile && ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile.verificationStatus)) {
             return res.status(400).json({
                 statusCode: 400,
                 errorCode: 'VERIFICATION_ALREADY_SUBMITTED',
@@ -335,13 +400,29 @@ export const uploadDocument = async (req, res, next) => {
             });
         }
 
-        if (!documentNumber || !canonicalType) {
-            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_METADATA_REQUIRED', message: 'Document type and identifier are required.' });
+        if (!canonicalType || !['AADHAAR', 'PAN', 'DRIVING_LICENSE', 'ADDRESS_PROOF', 'POLICE_VERIFICATION', 'EXPERIENCE_CERTIFICATE', 'OTHER'].includes(canonicalType)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_TYPE_INVALID', message: 'Choose a supported document type.' });
+        }
+        const docNumStr = String(documentNumber || '').trim();
+        if (['AADHAAR', 'PAN', 'DRIVING_LICENSE'].includes(canonicalType) && !docNumStr) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_METADATA_REQUIRED', message: 'A document number is required.' });
+        }
+        if (canonicalType === 'POLICE_VERIFICATION' && (!docNumStr || !issueDate)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_METADATA_REQUIRED', message: 'A police reference number and issue date are required.' });
+        }
+        if (docNumStr && !validateDocumentNumber(canonicalType, docNumStr)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_NUMBER_INVALID', message: 'Document number format is invalid.' });
+        }
+        if (docNumStr.length > 100) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_NUMBER_INVALID', message: 'Document number is too long.' });
+        }
+        if ((expiryDate && Number.isNaN(Date.parse(expiryDate))) || (issueDate && Number.isNaN(Date.parse(issueDate)))) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_DATE_INVALID', message: 'Document date is invalid.' });
         }
 
         const operationHash = crypto.createHash('sha256')
             .update(req.file.buffer)
-            .update(JSON.stringify({ documentType: canonicalType, documentNumber: String(documentNumber), expiryDate: expiryDate || '', issuingAuthority: issuingAuthority || '', replacementId: replacementId || '' }))
+            .update(JSON.stringify({ documentType: canonicalType, documentNumber: docNumStr, expiryDate: expiryDate || '', issueDate: issueDate || '', issuingAuthority: issuingAuthority || '', replacementId: replacementId || '' }))
             .digest('hex');
         if (operationId) {
             const prior = await VerificationDocument.findOne({ workerId, operationId });
@@ -349,7 +430,7 @@ export const uploadDocument = async (req, res, next) => {
                 if (prior.operationHash !== operationHash) {
                     return res.status(409).json({ statusCode: 409, errorCode: 'IDEMPOTENCY_CONFLICT', message: 'This operation key was already used with different content.' });
                 }
-                return res.status(200).json({ success: true, idempotent: true, message: 'Document operation already completed.', document: { id: prior._id, documentType: prior.documentType, documentNumberLast4: prior.documentNumberLast4, verificationStatus: prior.verificationStatus, version: prior.version || 1 } });
+                return res.status(200).json({ success: true, idempotent: true, message: 'Document operation already completed.', document: toSafeVerificationDocumentDTO(prior) });
             }
         }
 
@@ -360,18 +441,24 @@ export const uploadDocument = async (req, res, next) => {
             }
         }
 
-        // Create randomized private file before the transaction; remove it on any failure.
+        // GridFS keeps private KYC content in the persistent MongoDB deployment.
         const fileExt = path.extname(req.file.originalname);
         const randomName = `${crypto.randomUUID()}${fileExt}`;
-        const filePath = path.join(STORAGE_DIR, randomName);
-        fs.writeFileSync(filePath, req.file.buffer);
-        createdFilePath = filePath;
+        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'verificationDocuments' });
+        const uploadStream = bucket.openUploadStream(randomName, { contentType: req.file.mimetype });
+        createdFileId = uploadStream.id;
+        await new Promise((resolve, reject) => {
+            uploadStream.on('finish', resolve);
+            uploadStream.on('error', reject);
+            uploadStream.end(req.file.buffer);
+        });
 
         // Sensitive-data handling
-        const docNumStr = String(documentNumber).trim();
-        const encryptedNum = encryptText(docNumStr);
-        const last4 = docNumStr.slice(-4);
-        const hash = crypto.createHash('sha256').update(docNumStr).digest('hex');
+        const encryptedNum = docNumStr ? encryptText(docNumStr) : undefined;
+        const last4 = docNumStr ? docNumStr.slice(-4) : undefined;
+        const parsedVehicleCategories = typeof vehicleCategories === 'string'
+            ? vehicleCategories.split(',').map(value => value.trim()).filter(Boolean).slice(0, 20)
+            : Array.isArray(vehicleCategories) ? vehicleCategories.map(value => String(value).trim()).filter(Boolean).slice(0, 20) : [];
 
         let doc;
         const persistDocument = async (activeSession = null) => {
@@ -394,9 +481,13 @@ export const uploadDocument = async (req, res, next) => {
 
             const newDocument = new VerificationDocument({
                 workerId, documentType: canonicalType, documentNumberEncrypted: encryptedNum,
-                documentNumberLast4: last4, documentNumberHash: hash, frontFile: 'PRIVATE', frontFileId: randomName,
-                fileMimeType: req.file.mimetype, fileSize: req.file.size, verificationStatus: 'UPLOADED', expiryDate,
-                issuingAuthority, isCurrent: true, scanStatus: 'SCANNER_NOT_CONFIGURED', replacedDocumentId: oldDoc?._id,
+                documentNumberLast4: last4, frontFile: 'PRIVATE', frontFileId: randomName,
+                fileMimeType: req.file.mimetype, fileSize: req.file.size, verificationStatus: 'UPLOADED', expiryDate, issueDate,
+                issuingAuthority, storageProvider: 'GRIDFS', isCurrent: true, scanStatus: 'SCANNER_NOT_CONFIGURED', replacedDocumentId: oldDoc?._id,
+                metadata: {
+                    vehicleCategories: parsedVehicleCategories,
+                    frontFileName: safeOriginalFileName(req.file.originalname)
+                },
                 version: oldDoc ? (oldDoc.version || 1) + 1 : 1, operationId, operationHash
             });
             try {
@@ -432,7 +523,7 @@ export const uploadDocument = async (req, res, next) => {
             session = undefined;
             await persistDocument();
         }
-        createdFilePath = undefined;
+        createdFileId = undefined;
 
         // Create Audit Log
         await new AuditLog({
@@ -448,16 +539,15 @@ export const uploadDocument = async (req, res, next) => {
         res.status(201).json({
             success: true,
             message: 'Document uploaded successfully.',
-            document: {
-                id: doc._id,
-                documentType: doc.documentType,
-                documentNumberLast4: doc.documentNumberLast4,
-                verificationStatus: doc.verificationStatus
-                ,version: doc.version
-            }
+            document: toSafeVerificationDocumentDTO(doc),
         });
     } catch (error) {
-        if (createdFilePath && fs.existsSync(createdFilePath)) fs.unlinkSync(createdFilePath);
+        if (createdFileId) {
+            const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'verificationDocuments' });
+            await bucket.delete(createdFileId).catch(cleanupError => {
+                console.warn('[WORKER_KYC_FILE_CLEANUP_FAILED]', cleanupError?.message);
+            });
+        }
         if (error?.code === 11000) {
             const errorMsg = error.message || '';
             const keyPattern = error.keyPattern || {};
@@ -492,6 +582,128 @@ export const uploadDocument = async (req, res, next) => {
         next(error);
     } finally {
         if (session) await session.endSession();
+    }
+};
+
+export const uploadDocumentSide = async (req, res, next) => {
+    let createdFileId;
+    try {
+        const workerId = req.user.userId;
+        const { documentId, side } = req.params;
+        const { documentNumber, expiryDate, issueDate, issuingAuthority, vehicleCategories } = req.body;
+        if (!['front', 'back'].includes(side)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_SIDE_INVALID', message: 'Choose a front or back document side.' });
+        }
+        if (!req.file) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_REQUIRED', message: 'No file uploaded.' });
+        }
+        try {
+            validateFileBuffer(req.file.buffer, req.file.originalname, req.file.mimetype);
+        } catch (fileError) {
+            return res.status(400).json({ statusCode: 400, errorCode: fileError.message, message: 'File security or type check failed.' });
+        }
+        const profile = await WorkerProfile.findOne({ userId: workerId });
+        if (profile && ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile.verificationStatus)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'VERIFICATION_ALREADY_SUBMITTED', message: 'Uploads are locked while verification is under review.' });
+        }
+        const doc = await VerificationDocument.findOne({ _id: documentId, workerId, isCurrent: true });
+        if (!doc) {
+            const exists = await VerificationDocument.exists({ _id: documentId });
+            return res.status(exists ? 403 : 404).json({
+                statusCode: exists ? 403 : 404,
+                errorCode: exists ? 'DOCUMENT_NOT_OWNED' : 'DOCUMENT_NOT_FOUND',
+                message: exists ? 'Unauthorized document access.' : 'Document not found.'
+            });
+        }
+        const number = String(documentNumber || '').trim();
+        if (number.length > 100) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_NUMBER_INVALID', message: 'Document number is too long.' });
+        }
+        if (['AADHAAR', 'PAN', 'DRIVING_LICENSE'].includes(doc.documentType) && !number && !doc.documentNumberEncrypted) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_METADATA_REQUIRED', message: 'A document number is required.' });
+        }
+        if (doc.documentType === 'POLICE_VERIFICATION' && ((!number && !doc.documentNumberEncrypted) || (!issueDate && !doc.issueDate))) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_METADATA_REQUIRED', message: 'A police reference number and issue date are required.' });
+        }
+        if (number && !validateDocumentNumber(doc.documentType, number)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_NUMBER_INVALID', message: 'Document number format is invalid.' });
+        }
+        if ((expiryDate && Number.isNaN(Date.parse(expiryDate))) || (issueDate && Number.isNaN(Date.parse(issueDate)))) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_DATE_INVALID', message: 'Document date is invalid.' });
+        }
+
+        const fileExt = path.extname(req.file.originalname);
+        const filename = `${crypto.randomUUID()}${fileExt}`;
+        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'verificationDocuments' });
+        const uploadStream = bucket.openUploadStream(filename, { contentType: req.file.mimetype });
+        createdFileId = uploadStream.id;
+        await new Promise((resolve, reject) => {
+            uploadStream.on('finish', resolve);
+            uploadStream.on('error', reject);
+            uploadStream.end(req.file.buffer);
+        });
+
+        doc.metadata = doc.metadata || {};
+        const previousFileId = side === 'front' ? doc.frontFileId : doc.backFileId;
+        if (previousFileId) {
+            const history = Array.isArray(doc.metadata.sideHistory) ? doc.metadata.sideHistory : [];
+            doc.metadata.sideHistory = [...history, { side, fileId: previousFileId, replacedAt: new Date() }];
+        }
+        if (side === 'front') {
+            doc.frontFileId = filename;
+            doc.frontFile = 'PRIVATE';
+            doc.fileMimeType = req.file.mimetype;
+            doc.fileSize = req.file.size;
+        } else {
+            doc.backFileId = filename;
+            doc.backFileMimeType = req.file.mimetype;
+            doc.backFileSize = req.file.size;
+        }
+        doc.metadata[`${side}FileName`] = safeOriginalFileName(req.file.originalname);
+        doc.storageProvider = 'GRIDFS';
+        if (number) {
+            doc.documentNumberEncrypted = encryptText(number);
+            doc.documentNumberLast4 = number.slice(-4);
+            doc.documentNumberHash = undefined;
+        }
+        if (expiryDate !== undefined) doc.expiryDate = expiryDate || undefined;
+        if (issueDate !== undefined) doc.issueDate = issueDate || undefined;
+        if (issuingAuthority !== undefined) doc.issuingAuthority = issuingAuthority;
+        if (vehicleCategories !== undefined) {
+            doc.metadata.vehicleCategories = String(vehicleCategories).split(',').map(value => value.trim()).filter(Boolean).slice(0, 20);
+        }
+        doc.verificationStatus = 'UPLOADED';
+        doc.reviewReasonCode = undefined;
+        doc.reviewComment = undefined;
+        doc.reviewedBy = undefined;
+        doc.reviewedAt = undefined;
+        doc.uploadedAt = new Date();
+        doc.markModified('metadata');
+        await doc.save();
+        createdFileId = undefined;
+
+        await AuditLog.create({
+            actor: workerId,
+            action: 'WORKER_DOCUMENT_SIDE_UPLOAD',
+            resourceType: 'VerificationDocument',
+            resourceId: doc._id.toString(),
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+            requestId: req.requestId
+        });
+        return res.status(200).json({
+            success: true,
+            message: 'Document side uploaded. It remains pending admin review.',
+            document: toSafeVerificationDocumentDTO(doc),
+        });
+    } catch (error) {
+        if (createdFileId) {
+            const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'verificationDocuments' });
+            await bucket.delete(createdFileId).catch(cleanupError => {
+                console.warn('[WORKER_KYC_FILE_CLEANUP_FAILED]', cleanupError?.message);
+            });
+        }
+        next(error);
     }
 };
 
@@ -560,7 +772,7 @@ export const submitVerification = async (req, res, next) => {
             return res.status(404).json({ success: false, message: 'Profile details not found.' });
         }
 
-        if (profile.verificationStatus === 'PENDING_APPROVAL') {
+        if (['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile.verificationStatus)) {
             const existing=await VerificationSubmission.findById(profile.latestSubmissionId);
             return res.status(200).json({success:true,idempotent:true,message:'Verification has already been submitted.',data:{submissionId:existing?._id,status:'PENDING_APPROVAL'}});
         }
@@ -587,6 +799,14 @@ export const submitVerification = async (req, res, next) => {
                 statusCode: 400,
                 errorCode: 'DOCUMENT_REQUIRED',
                 message: `Required document verification for '${missingDoc}' is missing.`
+            });
+        }
+        const documentNeedsUpdate = docs.find(d => ['CHANGES_REQUIRED', 'REJECTED'].includes(d.verificationStatus));
+        if (documentNeedsUpdate) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'DOCUMENT_REQUIRES_UPDATE',
+                message: `Replace the rejected '${documentNeedsUpdate.documentType}' document before resubmitting.`
             });
         }
 
@@ -708,7 +928,7 @@ export const getDocumentAccess = async (req, res, next) => {
         }
 
         // Authorization checks: Owner OR Admin with review permission
-        const isOwner = doc.workerId.toString() === req.user.userId;
+        const isOwner = doc.workerId.toString() === req.user.userId && ['WORKER', 'COMPANY'].includes(req.user.role);
         const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(req.user.role);
 
         if (!isOwner && !isAdmin) {
@@ -719,15 +939,11 @@ export const getDocumentAccess = async (req, res, next) => {
             });
         }
 
-        if (!doc.frontFileId || path.basename(doc.frontFileId) !== doc.frontFileId) {
+        const side = req.query.side === 'back' ? 'back' : 'front';
+        const fileId = side === 'back' ? doc.backFileId : doc.frontFileId;
+        if (!fileId || path.basename(fileId) !== fileId) {
             return res.status(404).json({ success: false, message: 'Document file reference is invalid.' });
         }
-        const filePath = path.join(STORAGE_DIR, doc.frontFileId);
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).json({ success: false, message: 'Document file not found on disk.' });
-        }
-
-        // Log document view audit for Admins
         if (isAdmin) {
             await new AuditLog({
                 actor: req.user.userId,
@@ -739,11 +955,28 @@ export const getDocumentAccess = async (req, res, next) => {
                 requestId: req.requestId
             }).save();
         }
+        if (doc.storageProvider === 'GRIDFS') {
+            const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'verificationDocuments' });
+            const files = await bucket.find({ filename: fileId }).toArray();
+            if (!files.length) {
+                return res.status(404).json({ success: false, message: 'Document file not found.' });
+            }
+            const contentType = side === 'back' ? doc.backFileMimeType : doc.fileMimeType;
+            res.setHeader('Content-Type', contentType || files[0].contentType || 'application/octet-stream');
+            res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Content-Disposition', `inline; filename="document${path.extname(fileId)}"`);
+            return bucket.openDownloadStream(files[0]._id).pipe(res);
+        }
+        const filePath = path.join(STORAGE_DIR, fileId);
+        if (!fs.existsSync(filePath)) {
+            return res.status(404).json({ success: false, message: 'Document file not found on disk.' });
+        }
 
-        res.setHeader('Content-Type', doc.fileMimeType);
+        res.setHeader('Content-Type', side === 'back' ? doc.backFileMimeType || doc.fileMimeType : doc.fileMimeType);
         res.setHeader('Cache-Control', 'private, no-store, max-age=0');
         res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Content-Disposition', `inline; filename="document${path.extname(doc.frontFileId)}"`);
+        res.setHeader('Content-Disposition', `inline; filename="document${path.extname(fileId)}"`);
         fs.createReadStream(filePath).pipe(res);
     } catch (error) {
         next(error);
@@ -790,7 +1023,7 @@ export const uploadProfilePhoto = async (req, res, next) => {
         }
 
         let profile = await WorkerProfile.findOne({ userId: workerId });
-        if (profile?.verificationStatus === 'PENDING_APPROVAL') {
+        if (profile && ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile.verificationStatus)) {
             return res.status(400).json({
                 statusCode: 400,
                 errorCode: 'VERIFICATION_ALREADY_SUBMITTED',

@@ -7,6 +7,7 @@ import {
     saveProfileDraft,
     saveProfessionalDetailsDraft,
     uploadDocument,
+    uploadDocumentSide,
     softDeleteDocument,
     submitVerification,
     resubmitVerification,
@@ -31,7 +32,7 @@ import {
 
 // Setup memory storage for custom buffer validation
 const storage = multer.memoryStorage();
-const upload = multer({ storage, limits: { fileSize: 5 * 1024 * 1024 }, preservePath: true });
+const upload = multer({ storage, limits: { fileSize: 10 * 1024 * 1024 }, preservePath: true });
 const router = Router();
 const requireWorkerRole = (req, res, next) => {
     if (req.user?.role !== 'WORKER' && req.user?.role !== 'COMPANY') {
@@ -46,6 +47,7 @@ router.put('/worker/verification/profile', authMiddleware, requireWorkerRole, sa
 router.put('/worker/verification/professional-details', authMiddleware, requireWorkerRole, saveProfessionalDetailsDraft);
 router.post('/worker/verification/documents', authMiddleware, requireWorkerRole, upload.single('file'), uploadDocument);
 router.put('/worker/verification/documents/:documentId', authMiddleware, requireWorkerRole, upload.single('file'), uploadDocument);
+router.post('/worker/verification/documents/:documentId/sides/:side', authMiddleware, requireWorkerRole, upload.single('file'), uploadDocumentSide);
 router.delete('/worker/verification/documents/:documentId', authMiddleware, requireWorkerRole, softDeleteDocument);
 router.post('/worker/verification/profile-photo', authMiddleware, requireWorkerRole, upload.single('file'), uploadProfilePhoto);
 router.delete('/worker/verification/profile-photo', authMiddleware, requireWorkerRole, deleteProfilePhoto);

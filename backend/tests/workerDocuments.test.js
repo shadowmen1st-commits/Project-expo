@@ -3,14 +3,21 @@ process.env.PAYMENT_PROVIDER_MODE = 'mock';
 process.env.PAYOUT_PROVIDER_MODE = 'mock';
 
 import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
 import { readFile } from 'node:fs/promises';
 import request from 'supertest';
 import { startReplicaSetTestEnvironment, stopTestEnvironment, createTestApp } from './helpers/testEnvironment.js';
 import User from '../src/models/User.js';
 import WorkerProfile from '../src/models/WorkerProfile.js';
 import VerificationDocument from '../src/models/VerificationDocument.js';
+import VerificationSubmission from '../src/models/VerificationSubmission.js';
 import ServiceCategory from '../src/models/ServiceCategory.js';
 import { hashPassword } from '../src/utils/authUtils.js';
+import {
+    clearUploadedSideSelection,
+    getKycDocumentSideActions,
+    mergeUploadedDocument,
+} from '../../hyperlocal-mobile/src/utils/kycDocumentSideActions.mjs';
 
 let passed = 0, failed = 0;
 const failures = [];
@@ -95,6 +102,7 @@ async function main() {
         const pdfBuffer = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
         const realJpegBuffer = await readFile(new URL('../../hyperlocal-mobile/assets/images/hero-professional.jpg', import.meta.url));
 
+        let aadhaarDocumentId;
         // 1. Valid PNG upload
         await test('upload valid png document succeeds', async () => {
             const res = await bobAgent.post('/api/v1/worker/verification/documents')
@@ -105,6 +113,107 @@ async function main() {
             assert.equal(res.body.success, true);
             assert.equal(res.body.document.documentType, 'AADHAAR');
             assert.equal(res.body.document.documentNumberLast4, '3333');
+            aadhaarDocumentId = res.body.document.id;
+
+            const profileRes = await bobAgent.get('/api/v1/worker/verification');
+            const saved = profileRes.body.data.uploadedDocuments.find(item => item.id === aadhaarDocumentId);
+            assert.equal(saved.hasFront, true);
+            assert.equal(saved.hasBack, false);
+            assert.equal(saved.frontFileName, 'aadhaar.png');
+            const backPickerAfterFrontUpload = getKycDocumentSideActions({
+                side: 'back',
+                selected: true,
+                hasSide: false,
+                hasDocument: true,
+                locked: false,
+                sideBusy: false,
+                uploading: false
+            });
+            assert.equal(backPickerAfterFrontUpload.pickerVisible, true);
+            assert.equal(backPickerAfterFrontUpload.pickerLabel, 'Choose another Back photo');
+            assert.equal(backPickerAfterFrontUpload.pickerDisabled, false);
+            assert.equal(backPickerAfterFrontUpload.uploadDisabled, false);
+        });
+
+        await test('Aadhaar front and back uploads preserve the Back replacement action', async () => {
+            const res = await bobAgent.post(`/api/v1/worker/verification/documents/${aadhaarDocumentId}/sides/back`)
+                .attach('file', pngBuffer, 'aadhaar-back.png');
+            assert.equal(res.status, 200);
+            const doc = await VerificationDocument.findById(aadhaarDocumentId);
+            assert.equal(doc.backFileMimeType, 'image/png');
+            assert.equal(doc.storageProvider, 'GRIDFS');
+            assert.equal(doc.metadata.backFileName, 'aadhaar-back.png');
+            const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'verificationDocuments' });
+            assert.equal((await bucket.find({ filename: doc.backFileId }).toArray()).length, 1);
+            const profileRes = await bobAgent.get('/api/v1/worker/verification');
+            const saved = profileRes.body.data.uploadedDocuments.find(item => item.id === aadhaarDocumentId);
+            assert.equal(saved.hasFront, true);
+            assert.equal(saved.hasBack, true);
+            assert.equal(saved.frontFileName, 'aadhaar.png');
+            assert.equal(saved.backFileName, 'aadhaar-back.png');
+            const backPickerAfterBackUpload = getKycDocumentSideActions({
+                side: 'back',
+                selected: false,
+                hasSide: saved.hasBack,
+                hasDocument: true,
+                locked: false,
+                sideBusy: false,
+                uploading: false
+            });
+            assert.equal(backPickerAfterBackUpload.pickerVisible, true);
+            assert.equal(backPickerAfterBackUpload.pickerLabel, 'Replace Back Photo');
+            assert.equal(backPickerAfterBackUpload.pickerDisabled, false);
+        });
+
+        await test('replacing one side updates its saved preview metadata without losing the other side', async () => {
+            const res = await bobAgent.post(`/api/v1/worker/verification/documents/${aadhaarDocumentId}/sides/front`)
+                .attach('file', pngBuffer, 'aadhaar-front-replacement.png');
+            assert.equal(res.status, 200);
+            const profileRes = await bobAgent.get('/api/v1/worker/verification');
+            const saved = profileRes.body.data.uploadedDocuments.find(item => item.id === aadhaarDocumentId);
+            assert.equal(saved.frontFileName, 'aadhaar-front-replacement.png');
+            assert.equal(saved.backFileName, 'aadhaar-back.png');
+            assert.equal(saved.hasFront, true);
+            assert.equal(saved.hasBack, true);
+            const preview = await bobAgent.get(`/api/v1/worker/verification/documents/${aadhaarDocumentId}/access?side=front`);
+            assert.equal(preview.status, 200);
+            assert.equal(preview.headers['content-type'], 'image/png');
+        });
+
+        await test('document sides are previewable only by the owning worker', async () => {
+            const ownerPreview = await bobAgent.get(`/api/v1/worker/verification/documents/${aadhaarDocumentId}/access?side=back`);
+            assert.equal(ownerPreview.status, 200);
+            assert.equal(ownerPreview.headers['cache-control'], 'private, no-store, max-age=0');
+            assert.equal(ownerPreview.headers['content-type'], 'image/png');
+            const otherWorkerPreview = await charlieAgent.get(`/api/v1/worker/verification/documents/${aadhaarDocumentId}/access?side=back`);
+            assert.equal(otherWorkerPreview.status, 403);
+        });
+
+        await test('KYC document preview survives a fresh application instance', async () => {
+            const restartedApp = await createTestApp();
+            const restartedAgent = request.agent(restartedApp);
+            await restartedAgent.post('/api/auth/login').send({ email: workerUser.email, password: 'BobPass123' });
+            const preview = await restartedAgent.get(`/api/v1/worker/verification/documents/${aadhaarDocumentId}/access?side=back`);
+            assert.equal(preview.status, 200);
+            assert.equal(preview.headers['content-type'], 'image/png');
+        });
+
+        let policeDocumentId;
+        await test('police certificate reference and issue date are accepted without a raw-number response', async () => {
+            const res = await bobAgent.post('/api/v1/worker/verification/documents')
+                .field('documentType', 'POLICE_VERIFICATION')
+                .field('documentNumber', 'PV-REF-2026-001')
+                .field('issueDate', '2026-01-15')
+                .attach('file', pngBuffer, 'police.png');
+            assert.equal(res.status, 201);
+            assert.equal(res.body.document.documentNumberLast4, '-001');
+            assert.equal(JSON.stringify(res.body).includes('PV-REF-2026-001'), false);
+            policeDocumentId = res.body.document.id;
+            const profileRes = await bobAgent.get('/api/v1/worker/verification');
+            const saved = profileRes.body.data.uploadedDocuments.find(item => item.id === policeDocumentId);
+            assert.equal(saved.frontFileName, 'police.png');
+            assert.equal(saved.hasFront, true);
+            assert.equal(saved.hasBack, false);
         });
 
         // 2. Valid PDF upload
@@ -125,6 +234,27 @@ async function main() {
                 .field('documentNumber', 'ABCDE1234F')
                 .attach('file', pngBuffer, 'pan.png');
             assert.equal(res.status, 201);
+            const profileRes = await bobAgent.get('/api/v1/worker/verification');
+            const saved = profileRes.body.data.uploadedDocuments.find(item => item.documentType === 'PAN');
+            assert.equal(saved.frontFileName, 'pan.png');
+            assert.equal(saved.hasFront, true);
+            assert.equal(saved.hasBack, false);
+        });
+
+        await test('optional address proof can be uploaded without an identifier', async () => {
+            const res = await charlieAgent.post('/api/v1/worker/verification/documents')
+                .field('documentType', 'ADDRESS_PROOF')
+                .attach('file', pdfBuffer, 'address.pdf');
+            assert.equal(res.status, 201);
+            assert.equal(res.body.document.documentNumberLast4, undefined);
+        });
+
+        await test('optional skill certificate can be uploaded without an identifier', async () => {
+            const res = await bobAgent.post('/api/v1/worker/verification/documents')
+                .field('documentType', 'EXPERIENCE_CERTIFICATE')
+                .attach('file', pdfBuffer, 'skills.pdf');
+            assert.equal(res.status, 201);
+            assert.equal(res.body.document.documentNumberLast4, undefined);
         });
 
         // 3. Oversized file rejected
@@ -278,6 +408,18 @@ async function main() {
             drivingDocumentId = res.body.document.id;
         });
 
+        await test('driving licence front and back file keys persist independently', async () => {
+            const backUpload = await charlieAgent.post(`/api/v1/worker/verification/documents/${drivingDocumentId}/sides/back`)
+                .attach('file', pngBuffer, 'licence-back.png');
+            assert.equal(backUpload.status, 200);
+            const profileRes = await charlieAgent.get('/api/v1/worker/verification');
+            const saved = profileRes.body.data.uploadedDocuments.find(item => item.documentType === 'DRIVING_LICENSE');
+            assert.equal(saved.frontFileName, 'license.png');
+            assert.equal(saved.backFileName, 'licence-back.png');
+            assert.equal(saved.hasFront, true);
+            assert.equal(saved.hasBack, true);
+        });
+
         await test('duplicate POST returns safe DOCUMENT_ALREADY_EXISTS response', async () => {
             const res = await charlieAgent.post('/api/v1/worker/verification/documents')
                 .field('documentType', 'DRIVING_LICENSE').field('documentNumber', 'DL-654321')
@@ -408,6 +550,28 @@ async function main() {
             assert.equal(res.status, 200);
             assert.equal(res.body.success, true);
             submissionId = res.body.data.submissionId;
+
+            const refreshed = await bobAgent.get('/api/v1/worker/verification');
+            assert.equal(refreshed.status, 200);
+            const submittedAadhaar = refreshed.body.data.uploadedDocuments.find(item => item.documentType === 'AADHAAR');
+            assert.equal(submittedAadhaar.frontFileName, 'aadhaar-front-replacement.png');
+            assert.equal(submittedAadhaar.backFileName, 'aadhaar-back.png');
+            assert.equal(submittedAadhaar.verificationStatus, 'PENDING_REVIEW');
+            assert.equal(refreshed.body.data.profile.verificationStatus, 'PENDING_APPROVAL');
+            const submission = await VerificationSubmission.findById(submissionId);
+            assert.ok(submission.documentIds.some(id => id.toString() === aadhaarDocumentId));
+        });
+
+        await test('repeat KYC submission returns the existing submission without creating a duplicate', async () => {
+            const before = await VerificationSubmission.countDocuments({ workerId: workerUser._id });
+            const res = await bobAgent.post('/api/v1/worker/verification/submit').send({
+                declarationAccepted: true,
+                consentAccepted: true
+            });
+            assert.equal(res.status, 200);
+            assert.equal(res.body.idempotent, true);
+            assert.equal(res.body.data.submissionId, submissionId);
+            assert.equal(await VerificationSubmission.countDocuments({ workerId: workerUser._id }), before);
         });
 
         // 18. Cannot edit documents while review is pending
@@ -490,6 +654,96 @@ async function main() {
             const res = await request(app).get(fileUrl);
             assert.equal(res.status, 200);
             assert.equal(res.headers['content-type'], 'image/png');
+        });
+
+        // 24. Regression: select Front + Back -> upload Front -> Front UPLOADED -> Back enabled -> upload Back -> both persist
+        await test('select Front + Back -> upload Front enables Back -> upload Back -> both sides persist after reload', async () => {
+            const danaUser = await User.create({
+                name: 'Worker Dana',
+                email: 'dana@test.local',
+                phone: '9998881119',
+                passwordHash: await hashPassword('DanaPass123'),
+                role: 'WORKER',
+                status: 'ACTIVE'
+            });
+            await WorkerProfile.create({
+                userId: danaUser._id,
+                fullName: 'Worker Dana Legal',
+                primaryServiceCategoryId: cat._id,
+                verificationStatus: 'INCOMPLETE_PROFILE'
+            });
+            const danaAgent = request.agent(app);
+            await danaAgent.post('/api/auth/login').send({ email: danaUser.email, password: 'DanaPass123' });
+
+            const frontAsset = { uri: 'file:///front.png', name: 'aadhaar-front.png' };
+            const backAsset = { uri: 'file:///back.png', name: 'aadhaar-back.png' };
+            let selected = {
+                'AADHAAR-front': frontAsset,
+                'AADHAAR-back': backAsset,
+            };
+            let docs = [];
+
+            const initialBackActions = getKycDocumentSideActions({
+                side: 'back',
+                selected: Boolean(selected['AADHAAR-back']),
+                hasSide: false,
+                hasDocument: false,
+                hasFront: false,
+                locked: false,
+                sideBusy: false,
+                uploading: false,
+            });
+            assert.equal(initialBackActions.uploadVisible, true);
+            assert.equal(initialBackActions.uploadDisabled, true);
+
+            const frontRes = await danaAgent.post('/api/v1/worker/verification/documents')
+                .field('documentType', 'AADHAAR')
+                .field('documentNumber', '444455556666')
+                .attach('file', pngBuffer, 'aadhaar-front.png');
+            assert.equal(frontRes.status, 201);
+            assert.equal(frontRes.body.success, true);
+            assert.equal(frontRes.body.document.hasFront, true);
+            assert.equal(frontRes.body.document.hasBack, false);
+
+            docs = mergeUploadedDocument(docs, frontRes.body.document);
+            selected = clearUploadedSideSelection(selected, 'AADHAAR', 'front', frontAsset);
+            assert.equal('AADHAAR-front' in selected, false);
+            assert.equal(selected['AADHAAR-back'], backAsset);
+
+            const savedAfterFront = docs.find(item => item.documentType === 'AADHAAR');
+            assert.equal(savedAfterFront.hasFront, true);
+            const backActionsAfterFront = getKycDocumentSideActions({
+                side: 'back',
+                selected: Boolean(selected['AADHAAR-back']),
+                hasSide: Boolean(savedAfterFront.hasBack),
+                hasDocument: Boolean(savedAfterFront.hasFront),
+                hasFront: Boolean(savedAfterFront.hasFront),
+                locked: false,
+                sideBusy: false,
+                uploading: false,
+            });
+            assert.equal(backActionsAfterFront.uploadVisible, true);
+            assert.equal(backActionsAfterFront.uploadDisabled, false);
+
+            const backRes = await danaAgent.post(`/api/v1/worker/verification/documents/${savedAfterFront.id}/sides/back`)
+                .attach('file', pngBuffer, 'aadhaar-back.png');
+            assert.equal(backRes.status, 200);
+            assert.equal(backRes.body.success, true);
+            assert.equal(backRes.body.document.hasFront, true);
+            assert.equal(backRes.body.document.hasBack, true);
+
+            docs = mergeUploadedDocument(docs, backRes.body.document);
+            selected = clearUploadedSideSelection(selected, 'AADHAAR', 'back', backAsset);
+            assert.equal('AADHAAR-back' in selected, false);
+
+            const reloadRes = await danaAgent.get('/api/v1/worker/verification');
+            assert.equal(reloadRes.status, 200);
+            const persisted = reloadRes.body.data.uploadedDocuments.find(item => item.documentType === 'AADHAAR');
+            assert.ok(persisted);
+            assert.equal(persisted.hasFront, true);
+            assert.equal(persisted.hasBack, true);
+            assert.equal(persisted.frontFileName, 'aadhaar-front.png');
+            assert.equal(persisted.backFileName, 'aadhaar-back.png');
         });
 
         console.log(`WORKER_DOCUMENTS_TESTS_EXECUTED=${passed + failed} PASSED=${passed} FAILED=${failed}`);

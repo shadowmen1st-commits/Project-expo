@@ -14,13 +14,15 @@ const verificationDocumentSchema = new Schema({
         ],
         required: true,
     },
-    documentNumberEncrypted: { type: String, required: true },
-    documentNumberLast4: { type: String, required: true },
+    documentNumberEncrypted: { type: String },
+    documentNumberLast4: { type: String },
     documentNumberHash: { type: String }, // For duplicate checks
     frontFile: { type: String, required: true }, // Keep legacy path/url
     frontFileId: { type: String }, // Private storage key
     backFile: { type: String }, // Keep legacy path/url
     backFileId: { type: String }, // Private storage key
+    backFileMimeType: { type: String },
+    backFileSize: { type: Number },
     fileMimeType: { type: String, required: true },
     fileSize: { type: Number, required: true },
     storageProvider: { type: String, default: 'LOCAL' },

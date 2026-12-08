@@ -107,7 +107,9 @@ export const createApp = () => {
             'Origin',
             'X-Requested-With',
             'Idempotency-Key',
-            'X-Request-Id'
+            'X-Request-Id',
+            'Cache-Control',
+            'Pragma'
         ],
         optionsSuccessStatus: 200
     }));

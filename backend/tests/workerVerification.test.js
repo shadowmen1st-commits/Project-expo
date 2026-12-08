@@ -89,6 +89,7 @@ async function main() {
         await test('worker verification requires PAN by default', async () => {
             const res = await workerAgent.get('/api/v1/worker/verification');
             assert.ok(res.body.data.requiredDocumentTypes.includes('PAN'));
+            assert.equal(res.body.data.requiredDocumentTypes.includes('ADDRESS_PROOF'), false);
         });
 
         await test('new worker has empty submission history', async () => {
@@ -114,6 +115,34 @@ async function main() {
             assert.equal(res.body.success, true);
         });
 
+        await test('worker can save an incomplete profile draft with blank name and date of birth', async () => {
+            const res = await workerAgent.put('/api/v1/worker/verification/profile').send({
+                fullName: '',
+                dateOfBirth: '',
+                phone: '9998887776',
+                address: '123 Tech Park',
+                city: 'Bengaluru',
+                state: 'Karnataka',
+                postalCode: '560001',
+                country: 'India'
+            });
+            assert.equal(res.status, 200);
+            assert.equal(res.body.data.fullName, '');
+            assert.equal(res.body.data.dateOfBirth, undefined);
+
+            const restored = await workerAgent.put('/api/v1/worker/verification/profile').send({
+                fullName: 'Test Worker Legal Name',
+                dateOfBirth: '1995-05-15',
+                phone: '9998887776',
+                address: '123 Tech Park',
+                city: 'Bengaluru',
+                state: 'Karnataka',
+                postalCode: '560001',
+                country: 'India'
+            });
+            assert.equal(restored.status, 200);
+        });
+
         // Save professional details draft
         await test('worker professional details update successfully', async () => {
             const res = await workerAgent.put('/api/v1/worker/verification/professional-details').send({
@@ -125,11 +154,25 @@ async function main() {
                 dailyRate: 150000, // ₹1500
                 serviceRadiusKm: 15,
                 bio: 'Experienced professional cleaner.',
-                yearsOfExperience: 5
+                yearsOfExperience: 5,
+                availability: Array.from({ length: 7 }, (_, day) => ({
+                    day, start: '08:00', end: '17:00', isWorking: day < 6
+                }))
             });
             if (res.status !== 200) console.error('Save professional draft failure:', res.status, res.body);
             assert.equal(res.status, 200);
             assert.equal(res.body.success, true);
+            assert.equal(res.body.data.availability[0].start, '08:00');
+        });
+
+        await test('invalid working hours are rejected', async () => {
+            const res = await workerAgent.put('/api/v1/worker/verification/professional-details').send({
+                availability: Array.from({ length: 7 }, (_, day) => ({
+                    day, start: '18:00', end: '08:00', isWorking: true
+                }))
+            });
+            assert.equal(res.status, 400);
+            assert.equal(res.body.errorCode, 'INVALID_AVAILABILITY');
         });
 
         // Create buffers with correct magic bytes

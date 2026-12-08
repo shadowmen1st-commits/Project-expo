@@ -74,6 +74,10 @@ api.interceptors.request.use(
       delete config.headers.Authorization;
     }
 
+    if (Platform.OS === 'web' && typeof FormData !== 'undefined' && config.data instanceof FormData && config.headers) {
+      delete config.headers['Content-Type'];
+    }
+
     if (config.url && (config.baseURL?.endsWith('/v1') || API_BASE_URL.endsWith('/v1')) && config.url.startsWith('/v1/')) {
       config.url = config.url.replace(/^\/v1\//, '/');
     }
@@ -248,26 +252,38 @@ api.interceptors.response.use(
       error.userMessage = userFriendlyMsg;
     } else {
       const status = error.response.status;
-      const serverMsg = error.response.data?.message;
+      const serverMsg = typeof error.response.data === 'object' ? error.response.data?.message : undefined;
+      const reqPath = originalRequest?.url || '';
+      const reqMethod = (originalRequest?.method || 'GET').toUpperCase();
+
+      console.error('[API_HTTP_ERROR]', {
+        status,
+        method: reqMethod,
+        url: `${originalRequest?.baseURL || API_BASE_URL}${reqPath}`,
+        errorCode: typeof error.response.data === 'object' ? error.response.data?.errorCode : undefined,
+        message: serverMsg || error.message,
+      });
 
       if (status === 401) {
-        error.userMessage = serverMsg || 'Session expired or invalid credentials. Please sign in again.';
+        error.userMessage = serverMsg || 'Session expired or invalid credentials (401). Please sign in again.';
       } else if (status === 403) {
-        error.userMessage = serverMsg || 'Access denied. You do not have permission for this action.';
+        error.userMessage = serverMsg || 'Access denied (403). You do not have permission for this action.';
       } else if (status === 404) {
-        error.userMessage = serverMsg || 'Requested resource was not found.';
+        error.userMessage = serverMsg
+          ? `${serverMsg} (HTTP 404)`
+          : `Endpoint or resource not found (HTTP 404: ${reqMethod} ${reqPath}).`;
       } else if (status === 408) {
-        error.userMessage = serverMsg || 'Request timed out. Please try again.';
+        error.userMessage = serverMsg || 'Request timed out (408). Please try again.';
       } else if (status === 429) {
-        error.userMessage = serverMsg || 'Too many requests. Please wait a moment and try again.';
+        error.userMessage = serverMsg || 'Too many requests (429). Please wait a moment and try again.';
       } else if (status === 502) {
         error.userMessage = 'SHADOWMEN gateway error (502). Server is starting up or reloading.';
       } else if (status === 503) {
         error.userMessage = serverMsg || 'SHADOWMEN service is temporarily unavailable (503).';
       } else if (status >= 500) {
-        error.userMessage = serverMsg || 'SHADOWMEN server encountered an error. Please try again.';
+        error.userMessage = serverMsg || `SHADOWMEN server encountered an error (HTTP ${status}). Please try again.`;
       } else {
-        error.userMessage = serverMsg || error.message || 'Request failed. Please try again.';
+        error.userMessage = serverMsg || error.message || `Request failed (HTTP ${status}). Please try again.`;
       }
     }
 

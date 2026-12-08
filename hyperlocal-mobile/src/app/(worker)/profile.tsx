@@ -1,415 +1,1569 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Alert,
   ActivityIndicator,
-  Platform
+  Alert,
+  Image,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { useAuth } from '../../context/AuthContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
-import Header from '../../components/Header';
-import ProfileAvatar from '../../components/ProfileAvatar';
-import Button from '../../components/Button';
-import Input from '../../components/Input';
-import Badge from '../../components/Badge';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import api from '../../config/api';
+import * as DocumentPicker from 'expo-document-picker';
+import Header from '../../components/Header';
+import ProfileAvatar from '../../components/ProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import api, { API_BASE_URL } from '../../config/api';
+import { storage } from '../../utils/storage';
+import {
+  clearUploadedSideSelection,
+  getKycDocumentSideActions,
+  mergeUploadedDocument,
+} from '../../utils/kycDocumentSideActions.mjs';
 
-const MAX_PROFILE_PHOTO_SIZE = 5 * 1024 * 1024;
-const IMAGE_EXTENSIONS: Record<string, string> = {
-  'image/jpeg': '.jpg',
-  'image/jpg': '.jpg',
-  'image/png': '.png',
-  'image/webp': '.webp'
+type AvailabilitySlot = { day: number; start: string; end: string; isWorking: boolean };
+type WorkerDocument = {
+  id: string;
+  documentType: string;
+  documentNumberLast4?: string;
+  verificationStatus: string;
+  reviewComment?: string;
+  reviewReasonCode?: string;
+  expiryDate?: string;
+  issueDate?: string;
+  hasFront?: boolean;
+  hasBack?: boolean;
+  fileMimeType?: string;
+  backFileMimeType?: string;
+  frontFileName?: string;
+  backFileName?: string;
+  uploadedAt?: string;
+  vehicleCategories?: string[];
+  version?: number;
 };
-const EXTENSION_MIME_TYPES: Record<string, string> = {
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.png': 'image/png',
-  '.webp': 'image/webp'
+type WorkerProfile = {
+  fullName?: string;
+  dateOfBirth?: string;
+  phone?: string;
+  alternatePhone?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  profilePhotoId?: string;
+  bio?: string;
+  yearsOfExperience?: number;
+  primaryServiceCategoryId?: string;
+  serviceCategoryIds?: string[];
+  skills?: string[];
+  languages?: string[];
+  hourlyRate?: number;
+  dailyRate?: number;
+  serviceRadiusKm?: number;
+  availability?: AvailabilitySlot[];
+  averageRating?: number | null;
+  ratingCount?: number;
+  verificationStatus?: string;
+  verificationBadge?: boolean;
+  onboardingProgressPercent?: number;
+  rejectionReason?: string;
 };
+type ProfileDraft = {
+  fullName: string;
+  phone: string;
+  dateOfBirth: string;
+  address: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  categoryId: string;
+  skills: string;
+  yearsOfExperience: string;
+  hourlyRate: string;
+  bio: string;
+  languages: string;
+  serviceRadiusKm: string;
+  availability: AvailabilitySlot[];
+};
+type ServiceCategory = { id: string; name: string };
+type PayoutAccount = {
+  id: string;
+  accountType: string;
+  displayName: string;
+  accountNumberLast4?: string;
+  ifscMasked?: string;
+  vpaMasked?: string;
+  verificationStatus: string;
+  isDefault: boolean;
+};
+type UploadAsset = { uri: string; name: string; mimeType?: string; size?: number; file?: Blob };
+type UploadTarget = { kind: 'photo' } | { kind: 'document'; documentType: string; side: 'front' | 'back' };
+type Preview = { uri: string; mimeType: string; token?: string; temporary: boolean };
+type LoadedVerification = { profile: WorkerProfile | null; documents: WorkerDocument[] };
+
+const getDocumentFileError = (asset: UploadAsset) => {
+  if (asset.size !== undefined && asset.size > 10 * 1024 * 1024) return 'Choose a document smaller than 10 MB.';
+  const extension = asset.name.toLowerCase().match(/\.(jpg|jpeg|png|webp|pdf)$/)?.[1];
+  if (!extension) return 'Choose a JPG, PNG, WebP, or PDF file.';
+  const allowedMimeTypes: Record<string, string[]> = {
+    jpg: ['image/jpeg'],
+    jpeg: ['image/jpeg'],
+    png: ['image/png'],
+    webp: ['image/webp'],
+    pdf: ['application/pdf'],
+  };
+  const mimeType = asset.mimeType?.toLowerCase();
+  if (mimeType && mimeType !== 'application/octet-stream' && !allowedMimeTypes[extension].includes(mimeType)) {
+    return 'The selected file type does not match its filename. Choose a JPG, PNG, WebP, or PDF file.';
+  }
+  return null;
+};
+
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const DEFAULT_AVAILABILITY: AvailabilitySlot[] = DAYS.map((_, day) => ({
+  day,
+  start: '09:00',
+  end: '18:00',
+  isWorking: day < 6,
+}));
+
+const DOCUMENT_CARDS = [
+  { type: 'AADHAAR', title: 'Aadhaar Card', icon: 'card-outline' as const, sides: ['front', 'back'] as const, number: true, required: true },
+  { type: 'PAN', title: 'PAN Card', icon: 'document-text-outline' as const, sides: ['front'] as const, number: true, required: true },
+  { type: 'DRIVING_LICENSE', title: 'Driving Licence', icon: 'car-outline' as const, sides: ['front', 'back'] as const, number: true, required: false },
+  { type: 'POLICE_VERIFICATION', title: 'Police Verification', icon: 'shield-checkmark-outline' as const, sides: ['front'] as const, number: true, required: false },
+  { type: 'ADDRESS_PROOF', title: 'Address Proof', icon: 'home-outline' as const, sides: ['front'] as const, number: false, required: false },
+  { type: 'EXPERIENCE_CERTIFICATE', title: 'Skill Certificate', icon: 'ribbon-outline' as const, sides: ['front'] as const, number: false, required: false },
+];
+
+const statusLabel = (status?: string) => {
+  const labels: Record<string, string> = {
+    APPROVED: 'VERIFIED',
+    PENDING_APPROVAL: 'IN REVIEW',
+    UNDER_REVIEW: 'IN REVIEW',
+    PENDING_REVIEW: 'IN REVIEW',
+    CHANGES_REQUIRED: 'ACTION REQUIRED',
+    REJECTED: 'REJECTED',
+    UPLOADED: 'UPLOADED',
+    EXPIRED: 'EXPIRED',
+    NOT_SUBMITTED: 'NOT SUBMITTED',
+  };
+  return labels[status || ''] || status?.replace(/_/g, ' ') || 'NOT SUBMITTED';
+};
+
+const statusColor = (status?: string) => {
+  if (status === 'APPROVED') return { bg: '#E8F7EF', text: '#087443' };
+  if (['PENDING_APPROVAL', 'UNDER_REVIEW', 'PENDING_REVIEW', 'UPLOADED'].includes(status || '')) return { bg: '#FFF5E8', text: '#A85A00' };
+  if (['CHANGES_REQUIRED', 'REJECTED', 'EXPIRED'].includes(status || '')) return { bg: '#FFF0EF', text: '#B42318' };
+  return { bg: '#F1F4F7', text: '#5D6878' };
+};
+
+const makeDraft = (profile: WorkerProfile | null, user: { name?: string; phone?: string } | null): ProfileDraft => ({
+  fullName: profile?.fullName || user?.name || '',
+  phone: profile?.phone || user?.phone || '',
+  dateOfBirth: profile?.dateOfBirth ? profile.dateOfBirth.slice(0, 10) : '',
+  address: profile?.address || '',
+  city: profile?.city || '',
+  state: profile?.state || '',
+  postalCode: profile?.postalCode || '',
+  categoryId: profile?.primaryServiceCategoryId || '',
+  skills: (profile?.skills || []).join(', '),
+  yearsOfExperience: String(profile?.yearsOfExperience ?? ''),
+  hourlyRate: profile?.hourlyRate ? String(Math.round(profile.hourlyRate / 100)) : '',
+  bio: profile?.bio || '',
+  languages: (profile?.languages || []).join(', '),
+  serviceRadiusKm: String(profile?.serviceRadiusKm ?? 10),
+  availability: profile?.availability?.length === 7 ? profile.availability : DEFAULT_AVAILABILITY,
+});
 
 const getApiErrorMessage = (error: unknown, fallback: string) => {
-  const apiError = error as {
-    response?: { data?: { message?: string; errorCode?: string } };
-    userMessage?: string;
-    message?: string;
-  };
+  const apiError = error as { response?: { data?: { message?: string; errorCode?: string } }; userMessage?: string; message?: string };
+  const message = apiError.response?.data?.message || apiError.userMessage || apiError.message || fallback;
   const errorCode = apiError.response?.data?.errorCode;
-
-  if (errorCode === 'FILE_TOO_LARGE') {
-    return 'Choose a profile photo smaller than 5 MB.';
-  }
-  if (
-    errorCode === 'FILE_EXTENSION_NOT_ALLOWED' ||
-    errorCode === 'FILE_MIME_NOT_ALLOWED' ||
-    errorCode === 'FILE_SIGNATURE_MISMATCH'
-  ) {
-    return 'Choose a valid JPG, PNG, or WebP image.';
-  }
-
-  return apiError.response?.data?.message || apiError.userMessage || apiError.message || fallback;
+  return errorCode && !message.includes(errorCode) ? `${message} (${errorCode})` : message;
 };
+
+const splitList = (value: string) => value.split(',').map(item => item.trim()).filter(Boolean);
 
 export default function WorkerProfileScreen() {
   const { user, updateUser, logout } = useAuth();
-
-  const [name, setName] = useState(user?.name || '');
-  const [phone, setPhone] = useState(user?.phone || '');
-  const [profile, setProfile] = useState<any>(null);
-  const [bio, setBio] = useState('');
-  const [hourlyRate, setHourlyRate] = useState('');
-  const [experience, setExperience] = useState('');
-
+  const [profile, setProfile] = useState<WorkerProfile | null>(null);
+  const [draft, setDraft] = useState<ProfileDraft>(() => makeDraft(null, user));
+  const [documents, setDocuments] = useState<WorkerDocument[]>([]);
+  const [categories, setCategories] = useState<ServiceCategory[]>([]);
+  const [payoutAccounts, setPayoutAccounts] = useState<PayoutAccount[]>([]);
+  const [categoryLoadError, setCategoryLoadError] = useState('');
+  const [payoutLoadError, setPayoutLoadError] = useState('');
+  const [requiredDocumentTypes, setRequiredDocumentTypes] = useState<string[]>(['AADHAAR', 'PAN']);
+  const [documentInputs, setDocumentInputs] = useState<Record<string, { number: string; issueDate: string; expiryDate: string; vehicleCategories: string }>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [profileError, setProfileError] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const submissionInFlight = useRef(false);
+  const [declarationAccepted, setDeclarationAccepted] = useState(false);
+  const [consentAccepted, setConsentAccepted] = useState(false);
+  const [uploadTarget, setUploadTarget] = useState<UploadTarget | null>(null);
+  const [uploading, setUploading] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [selectedDocuments, setSelectedDocuments] = useState<Record<string, UploadAsset>>({});
+  const [uploadErrors, setUploadErrors] = useState<Record<string, string>>({});
+  const [removingDocumentId, setRemovingDocumentId] = useState<string | null>(null);
+  const [documentToRemove, setDocumentToRemove] = useState<WorkerDocument | null>(null);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [preview, setPreview] = useState<Preview | null>(null);
 
-  useEffect(() => {
-    if (user) {
-      if (user.name) setName(user.name);
-      if (user.phone) setPhone(user.phone);
+  const loadProfile = useCallback(async (options: { silent?: boolean } = {}): Promise<LoadedVerification | null> => {
+    if (!options.silent) {
+      setLoading(true);
     }
-  }, [user?.name, user?.phone]);
-
-  const fetchProfile = useCallback(async () => {
-    setLoading(true);
-    setProfileError('');
+    setErrorMessage('');
     try {
-      const res = await api.get('/v1/worker/verification');
-      const p = res.data?.data?.profile || res.data?.profile || res.data?.data || res.data;
-      if (p) {
-        setProfile(p);
-        setBio(p.bio || '');
-        setHourlyRate(String(p.hourlyRate || 250));
-        setExperience(String(p.yearsOfExperience || 2));
-      }
-    } catch (error) {
-      console.error('Failed fetching worker profile:', error);
-      setProfileError(getApiErrorMessage(error, 'Could not load your saved professional details.'));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+      const [verificationResult, categoryResult, payoutResult] = await Promise.allSettled([
+        api.get('/worker/verification', {
+          params: { _t: Date.now() },
+        }),
+        api.get('/categories'),
+        api.get('/worker/payout-accounts'),
+      ]);
 
-  useFocusEffect(
-    useCallback(() => {
-      void fetchProfile();
-    }, [fetchProfile])
-  );
-
-  const handlePickPhoto = async () => {
-    try {
-      if (Platform.OS !== 'web') {
-        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-        if (!permission.granted) {
-          Alert.alert(
-            'Photo Access Required',
-            permission.canAskAgain
-              ? 'Allow photo library access to choose a profile photo.'
-              : 'Enable photo library access for SHADOWMEN in your device settings.'
-          );
-          return;
-        }
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [1, 1],
-        quality: 0.8,
-        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible
+      if (verificationResult.status === 'rejected') throw verificationResult.reason;
+      const verification = verificationResult.value.data as {
+        data?: {
+          profile?: WorkerProfile;
+          uploadedDocuments?: WorkerDocument[];
+          requiredDocumentTypes?: string[];
+        };
+      };
+      const nextProfile = verification.data?.profile || null;
+      const nextDocuments = verification.data?.uploadedDocuments || [];
+      setProfile(nextProfile);
+      setDraft(makeDraft(nextProfile, user));
+      setDocuments(nextDocuments);
+      setRequiredDocumentTypes(verification.data?.requiredDocumentTypes || ['AADHAAR', 'PAN']);
+      setDocumentInputs((current) => {
+        const next = { ...current };
+        (verification.data?.uploadedDocuments || []).forEach((doc) => {
+          const existing = next[doc.documentType] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
+          next[doc.documentType] = {
+            ...existing,
+            issueDate: doc.issueDate ? doc.issueDate.slice(0, 10) : existing.issueDate,
+            expiryDate: doc.expiryDate ? doc.expiryDate.slice(0, 10) : existing.expiryDate,
+            vehicleCategories: doc.vehicleCategories?.join(', ') || existing.vehicleCategories,
+          };
+        });
+        return next;
       });
 
-      if (!result.canceled && result.assets.length > 0) {
-        await uploadWorkerPhoto(result.assets[0]);
-      }
-    } catch (error) {
-      Alert.alert('Photo Selection Error', getApiErrorMessage(error, 'Unable to open the photo library.'));
-    }
-  };
-
-  const uploadWorkerPhoto = async (asset: ImagePicker.ImagePickerAsset) => {
-    const sourceFilename = asset.fileName || asset.uri.split(/[\\/]/).pop() || 'profile-photo';
-    const sourceExtension = sourceFilename.match(/\.[^.]+$/)?.[0].toLowerCase() || '';
-    const mimeType = (asset.mimeType || asset.file?.type || EXTENSION_MIME_TYPES[sourceExtension] || '').toLowerCase();
-    const fileExtension = IMAGE_EXTENSIONS[mimeType];
-
-    if (!fileExtension) {
-      Alert.alert('Unsupported Photo', 'Choose a JPG, PNG, or WebP image.');
-      return;
-    }
-
-    const fileSize = asset.fileSize ?? asset.file?.size;
-    if (fileSize !== undefined && fileSize > MAX_PROFILE_PHOTO_SIZE) {
-      Alert.alert('Photo Too Large', 'Choose a profile photo smaller than 5 MB.');
-      return;
-    }
-
-    const safeBaseName = sourceFilename
-      .replace(/\.[^.]+$/, '')
-      .replace(/[^a-zA-Z0-9_-]/g, '_') || 'profile-photo';
-    const filename = `${safeBaseName}${fileExtension}`;
-
-    if (Platform.OS === 'web' && !asset.file) {
-      Alert.alert('Upload Error', 'The selected image could not be read. Please choose it again.');
-      return;
-    }
-
-    setUploading(true);
-    try {
-      const formData = new FormData();
-      if (Platform.OS === 'web' && asset.file) {
-        formData.append('file', asset.file, filename);
+      if (categoryResult.status === 'fulfilled') {
+        const payload = categoryResult.value.data as { data?: Array<Record<string, unknown>>; categories?: Array<Record<string, unknown>> };
+        const list = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.categories) ? payload.categories : [];
+        setCategories(list.map((item) => ({
+          id: String(item._id || item.id || ''),
+          name: String(item.name || ''),
+        })).filter(item => item.id && item.name));
+        setCategoryLoadError('');
       } else {
-        // React Native FormData uses a URI-backed file descriptor.
-        // @ts-expect-error React Native extends the FormData file-part shape.
-        formData.append('file', { uri: asset.uri, name: filename, type: mimeType });
+        setCategories([]);
+        setCategoryLoadError(getApiErrorMessage(categoryResult.reason, 'Worker categories could not be loaded.'));
       }
-
-      const res = await api.post('/v1/worker/verification/profile-photo', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
-
-      const newPhotoUrl = res.data?.photoUrl || res.data?.profileImage || res.data?.data?.photoUrl;
-      if (!newPhotoUrl) {
-        throw new Error('The server did not return the uploaded photo URL.');
+      if (payoutResult.status === 'fulfilled') {
+        const payoutData = payoutResult.value.data as { data?: PayoutAccount[] };
+        setPayoutAccounts(payoutData.data || []);
+        setPayoutLoadError('');
+      } else {
+        setPayoutAccounts([]);
+        setPayoutLoadError(getApiErrorMessage(payoutResult.reason, 'Payout details could not be loaded.'));
       }
-      updateUser({ profileImage: newPhotoUrl });
-      setProfile((currentProfile: any) => currentProfile
-        ? { ...currentProfile, profilePhotoId: newPhotoUrl }
-        : currentProfile);
-      Alert.alert('Success', 'Worker profile photo updated successfully!');
+      return { profile: nextProfile, documents: nextDocuments };
     } catch (error) {
-      Alert.alert('Upload Error', getApiErrorMessage(error, 'Failed to upload photo. Please try again.'));
+      setErrorMessage(getApiErrorMessage(error, 'Could not load your saved worker profile.'));
+      return null;
     } finally {
-      setUploading(false);
+      if (!options.silent) {
+        setLoading(false);
+      }
     }
+  }, [user]);
+
+  useFocusEffect(useCallback(() => {
+    void loadProfile();
+  }, [loadProfile]));
+
+  const lockedForReview = ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile?.verificationStatus || '');
+  const documentMap = useMemo(() => new Map(documents.map(doc => [doc.documentType, doc])), [documents]);
+  const categoryName = categories.find(category => category.id === draft.categoryId)?.name || 'Choose a worker category';
+  const completion = Math.min(100, Math.max(0, profile?.onboardingProgressPercent || 0));
+  const profileStatus = profile?.verificationStatus || user?.verificationStatus || 'NOT_SUBMITTED';
+
+  const updateDraft = <K extends keyof Omit<ProfileDraft, 'availability'>>(key: K, value: ProfileDraft[K]) => {
+    setDraft(current => ({ ...current, [key]: value }));
   };
 
-  const handleSaveDetails = async () => {
+  const updateDocumentInput = (type: string, key: 'number' | 'issueDate' | 'expiryDate' | 'vehicleCategories', value: string) => {
+    setDocumentInputs(current => {
+      const currentInput = current[type] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
+      return { ...current, [type]: { ...currentInput, [key]: value } };
+    });
+  };
+
+  const validateDraft = (requireComplete = false) => {
+    if (requireComplete && draft.fullName.trim().length < 2) return 'Enter your full name.';
+    if (!requireComplete && draft.fullName.trim() && draft.fullName.trim().length < 2) return 'Enter a valid full name.';
+    const phone = draft.phone.replace(/\D/g, '');
+    if (draft.phone.trim() && (phone.length < 10 || phone.length > 13)) return 'Enter a valid phone number.';
+    if (requireComplete && !draft.phone.trim()) return 'Enter your phone number.';
+    const birthDate = draft.dateOfBirth ? new Date(draft.dateOfBirth) : null;
+    if (draft.dateOfBirth && (Number.isNaN(birthDate?.getTime()) || !/^\d{4}-\d{2}-\d{2}$/.test(draft.dateOfBirth))) return 'Enter your date of birth as YYYY-MM-DD.';
+    if (birthDate) {
+      const age = new Date().getFullYear() - birthDate.getFullYear();
+      if (age < 18 || age > 100) return 'Workers must be at least 18 years old.';
+    } else if (requireComplete) return 'Enter your date of birth.';
+    if (requireComplete && (!draft.address.trim() || !draft.city.trim() || !draft.state.trim())) return 'Complete your address, city, and state.';
+    if (draft.postalCode.trim() && !/^\d{6}$/.test(draft.postalCode.trim())) return 'Enter a valid 6-digit PIN code.';
+    if (requireComplete && !draft.postalCode.trim()) return 'Enter your 6-digit PIN code.';
+    if (requireComplete && !profile?.profilePhotoId) return 'Add a professional profile photo before submitting your verification.';
+    if (requireComplete && !draft.categoryId) return 'Choose your worker category.';
+    if (requireComplete && draft.bio.trim().length < 10) return 'Add a professional bio with at least 10 characters.';
+    if (draft.hourlyRate.trim() && (!Number.isFinite(Number(draft.hourlyRate)) || Number(draft.hourlyRate) <= 0)) return 'Enter a valid hourly rate.';
+    if (requireComplete && !draft.hourlyRate.trim()) return 'Enter your hourly rate.';
+    if (draft.yearsOfExperience.trim() && (!Number.isFinite(Number(draft.yearsOfExperience)) || Number(draft.yearsOfExperience) < 0)) return 'Enter valid years of experience.';
+    if (requireComplete && !draft.yearsOfExperience.trim()) return 'Enter your years of experience.';
+    if (!Number.isFinite(Number(draft.serviceRadiusKm)) || Number(draft.serviceRadiusKm) < 1 || Number(draft.serviceRadiusKm) > 200) return 'Service area must be between 1 and 200 km.';
+    return '';
+  };
+
+  const saveProfile = async (showSuccess = true) => {
+    const validationError = validateDraft();
+    if (validationError) {
+      Alert.alert('Check your profile', validationError);
+      return false;
+    }
     setSaving(true);
     try {
-      if (name.trim()) {
-        const uRes = await api.put('/auth/profile', { name: name.trim(), phone: phone.trim() });
-        const updatedUser = uRes.data?.user || uRes.data;
-        if (updatedUser) updateUser(updatedUser);
-      }
-
-      await api.put('/v1/worker/verification/professional-details', {
-        bio,
-        hourlyRate: Number(hourlyRate) || 250,
-        yearsOfExperience: Number(experience) || 1
+      await api.put('/worker/verification/profile', {
+        fullName: draft.fullName.trim(),
+        dateOfBirth: draft.dateOfBirth,
+        phone: draft.phone.trim(),
+        address: draft.address.trim(),
+        city: draft.city.trim(),
+        state: draft.state.trim(),
+        postalCode: draft.postalCode.trim(),
+        profilePhotoId: profile?.profilePhotoId,
       });
-      Alert.alert('Success', 'Worker profile details updated successfully.');
+      const authProfile: { name: string; phone?: string } = { name: draft.fullName.trim() };
+      if (draft.phone.trim()) authProfile.phone = draft.phone.trim();
+      await api.put('/auth/profile', authProfile);
+      await api.put('/worker/verification/professional-details', {
+        primaryServiceCategoryId: draft.categoryId || undefined,
+        serviceCategoryIds: draft.categoryId ? [draft.categoryId] : undefined,
+        skills: splitList(draft.skills),
+        languages: splitList(draft.languages),
+        hourlyRate: draft.hourlyRate.trim() ? Math.round(Number(draft.hourlyRate) * 100) : undefined,
+        dailyRate: draft.hourlyRate.trim() ? Math.round(Number(draft.hourlyRate) * 8 * 100) : undefined,
+        yearsOfExperience: draft.yearsOfExperience.trim() ? Number(draft.yearsOfExperience) : undefined,
+        bio: draft.bio.trim(),
+        serviceRadiusKm: Number(draft.serviceRadiusKm),
+        availability: draft.availability,
+      });
+      updateUser({
+        ...(draft.fullName.trim() ? { name: draft.fullName.trim() } : {}),
+        ...(draft.phone.trim() ? { phone: draft.phone.trim() } : {}),
+      });
+      await loadProfile();
+      setEditing(false);
+      if (showSuccess) Alert.alert('Saved', 'Your worker profile has been updated.');
+      return true;
     } catch (error) {
-      Alert.alert('Error', getApiErrorMessage(error, 'Failed to update details.'));
+      setErrorMessage(getApiErrorMessage(error, 'Your profile could not be saved.'));
+      Alert.alert('Save failed', getApiErrorMessage(error, 'Your profile could not be saved.'));
+      await loadProfile();
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const setAvailability = (day: number, patch: Partial<AvailabilitySlot>) => {
+    setDraft(current => ({
+      ...current,
+      availability: current.availability.map(slot => slot.day === day ? { ...slot, ...patch } : slot),
+    }));
+  };
+
+  const chooseUpload = (target: UploadTarget) => setUploadTarget(target);
+
+  const chooseDocumentSide = (documentType: string, side: 'front' | 'back') => {
+    chooseUpload({ kind: 'document', documentType, side });
+  };
+
+  const uploadSelectedDocumentSide = (documentType: string, side: 'front' | 'back') => {
+    const key = `${documentType}-${side}`;
+    const asset = selectedDocuments[key];
+    if (asset) void uploadDocument(asset, { kind: 'document', documentType, side });
+  };
+
+  const discardSelectedDocumentSide = (documentType: string, side: 'front' | 'back') => {
+    const key = `${documentType}-${side}`;
+    setSelectedDocuments(current => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    setUploadErrors(current => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const uploadPhoto = async (asset: UploadAsset) => {
+    const extension = asset.name.toLowerCase().match(/\.(jpg|jpeg|png|webp)$/)?.[1];
+    if (!extension || (asset.size !== undefined && asset.size > 5 * 1024 * 1024)) {
+      Alert.alert('Photo not supported', 'Choose a JPG, PNG, or WebP image smaller than 5 MB.');
+      return;
+    }
+    if (Platform.OS === 'web' && !asset.file) {
+      Alert.alert('Upload failed', 'The selected image could not be read. Choose it again.');
+      return;
+    }
+    setUploading('photo');
+    setUploadProgress(0);
+    try {
+      const formData = new FormData();
+      if (Platform.OS === 'web' && asset.file) {
+        formData.append('file', asset.file, asset.name);
+      } else {
+        // React Native FormData accepts URI-backed file parts.
+        // @ts-expect-error React Native extends the FormData file-part shape.
+        formData.append('file', { uri: asset.uri, name: asset.name, type: asset.mimeType || `image/${extension}` });
+      }
+      const response = await api.post('/worker/verification/profile-photo', formData, {
+        headers: Platform.OS === 'web' ? undefined : { 'Content-Type': 'multipart/form-data' },
+        onUploadProgress: event => setUploadProgress(event.total ? Math.round((event.loaded / event.total) * 100) : 0),
+      });
+      const photoUrl = response.data?.photoUrl;
+      if (typeof photoUrl !== 'string' || !photoUrl) throw new Error('The server did not return the saved photo.');
+      updateUser({ profileImage: photoUrl });
+      await loadProfile();
+    } catch (error) {
+      Alert.alert('Photo upload failed', getApiErrorMessage(error, 'Try uploading your photo again.'));
+    } finally {
+      setUploading(null);
+    }
+  };
+
+  const uploadDocument = async (asset: UploadAsset, target: UploadTarget & { kind: 'document' }) => {
+    const progressKey = `${target.documentType}-${target.side}`;
+    const document = documentMap.get(target.documentType);
+    if (target.side === 'back' && (!document || !document.hasFront)) {
+      const msg = 'Add and upload the front of this document before uploading its reverse side.';
+      setUploadErrors(current => ({ ...current, [progressKey]: msg }));
+      Alert.alert('Upload the front first', msg);
+      return;
+    }
+    const fileError = getDocumentFileError(asset);
+    if (fileError) {
+      setUploadErrors(current => ({ ...current, [progressKey]: fileError }));
+      Alert.alert('File not supported', fileError);
+      return;
+    }
+    if (Platform.OS === 'web' && !asset.file) {
+      const message = 'The selected file could not be read. Choose it again.';
+      setUploadErrors(current => ({ ...current, [progressKey]: message }));
+      Alert.alert('Upload failed', message);
+      return;
+    }
+    const extension = asset.name.toLowerCase().match(/\.(jpg|jpeg|png|webp|pdf)$/)?.[1] || 'jpg';
+    const input = documentInputs[target.documentType] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
+    if (['AADHAAR', 'PAN', 'DRIVING_LICENSE', 'POLICE_VERIFICATION'].includes(target.documentType) && !input.number.trim() && !document?.documentNumberLast4) {
+      const msg = `Enter the ${target.documentType === 'POLICE_VERIFICATION' ? 'police reference number' : 'number shown on your document'}.`;
+      setUploadErrors(current => ({ ...current, [progressKey]: msg }));
+      Alert.alert('Document number required', msg);
+      return;
+    }
+    if (target.documentType === 'AADHAAR' && input.number.trim() && !/^\d{12}$/.test(input.number.trim())) {
+      const msg = 'Enter the 12-digit Aadhaar number.';
+      setUploadErrors(current => ({ ...current, [progressKey]: msg }));
+      Alert.alert('Invalid Aadhaar number', msg);
+      return;
+    }
+    if (target.documentType === 'PAN' && input.number.trim() && !/^[A-Z]{5}\d{4}[A-Z]$/.test(input.number.trim().toUpperCase())) {
+      const msg = 'Enter a valid PAN number, for example ABCDE1234F.';
+      setUploadErrors(current => ({ ...current, [progressKey]: msg }));
+      Alert.alert('Invalid PAN number', msg);
+      return;
+    }
+    if (target.documentType === 'POLICE_VERIFICATION' && (!input.issueDate || Number.isNaN(Date.parse(input.issueDate)))) {
+      const msg = 'Enter a valid issue date shown on the police verification certificate.';
+      setUploadErrors(current => ({ ...current, [progressKey]: msg }));
+      Alert.alert('Issue date required', msg);
+      return;
+    }
+    if (input.expiryDate && Number.isNaN(Date.parse(input.expiryDate))) {
+      const msg = 'Enter the expiry date as YYYY-MM-DD.';
+      setUploadErrors(current => ({ ...current, [progressKey]: msg }));
+      Alert.alert('Invalid expiry date', msg);
+      return;
+    }
+    setUploading(progressKey);
+    setUploadProgress(0);
+    setUploadErrors(current => {
+      const next = { ...current };
+      delete next[progressKey];
+      return next;
+    });
+    try {
+      const formData = new FormData();
+      if (Platform.OS === 'web' && asset.file) {
+        formData.append('file', asset.file, asset.name);
+      } else {
+        // React Native FormData accepts URI-backed file parts.
+        // @ts-expect-error React Native extends the FormData file-part shape.
+        formData.append('file', { uri: asset.uri, name: asset.name, type: asset.mimeType || (extension === 'pdf' ? 'application/pdf' : `image/${extension}`) });
+      }
+      formData.append('documentType', target.documentType);
+      if (input.number.trim()) formData.append('documentNumber', input.number.trim());
+      if (input.issueDate) formData.append('issueDate', input.issueDate);
+      if (input.expiryDate) formData.append('expiryDate', input.expiryDate);
+      if (input.vehicleCategories) formData.append('vehicleCategories', input.vehicleCategories);
+
+      const endpoint = document
+        ? `/worker/verification/documents/${document.id}/sides/${target.side}`
+        : '/worker/verification/documents';
+      const requestHeaders: Record<string, string | undefined> = {
+        'Idempotency-Key': `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      };
+      if (Platform.OS !== 'web') {
+        requestHeaders['Content-Type'] = 'multipart/form-data';
+      } else {
+        requestHeaders['Content-Type'] = undefined;
+      }
+      const requestConfig = {
+        headers: requestHeaders as Record<string, string>,
+        onUploadProgress: (event: { loaded: number; total?: number }) =>
+          setUploadProgress(event.total ? Math.round((event.loaded / event.total) * 100) : 0),
+      };
+      let response;
+      try {
+        response = await api.post(endpoint, formData, requestConfig);
+      } catch (postError: any) {
+        if (document && target.side === 'front' && postError?.response?.status === 404) {
+          response = await api.put(`/worker/verification/documents/${document.id}`, formData, requestConfig);
+        } else {
+          throw postError;
+        }
+      }
+      const serverDoc = response.data?.document as WorkerDocument | undefined;
+      const savedId = serverDoc?.id ? String(serverDoc.id) : '';
+      if (response.data?.success !== true || !savedId) {
+        throw new Error('The server did not confirm that this document was saved.');
+      }
+      const sideConfirmedInResponse = target.side === 'front'
+        ? serverDoc?.hasFront !== false
+        : serverDoc?.hasBack !== false;
+      if (!sideConfirmedInResponse) {
+        throw new Error('The server did not confirm that this document side was saved.');
+      }
+
+      setDocuments(current => mergeUploadedDocument(current, serverDoc!) as WorkerDocument[]);
+      setSelectedDocuments(current => clearUploadedSideSelection(current, target.documentType, target.side, asset));
+
+      const refreshed = await loadProfile({ silent: true });
+      const savedDocument = refreshed?.documents.find(item => String(item.id) === savedId);
+      if (!savedDocument || (target.side === 'front' ? !savedDocument.hasFront : !savedDocument.hasBack)) {
+        throw new Error('The upload was accepted, but the saved document could not be confirmed in your refreshed profile. Refresh your profile before retrying.');
+      }
+      Alert.alert('Document uploaded', 'Your document is saved and waiting for admin review. Uploading never approves it automatically.');
+    } catch (error) {
+      const message = getApiErrorMessage(error, 'Try uploading this document again.');
+      setUploadErrors(current => ({ ...current, [progressKey]: message }));
+      Alert.alert('Document upload failed', message);
+    } finally {
+      setUploading(null);
+    }
+  };
+
+  const removeDocument = async (document: WorkerDocument) => {
+    setRemovingDocumentId(document.id);
+    try {
+      const response = await api.delete(`/worker/verification/documents/${document.id}`);
+      if (response.data?.success !== true) throw new Error('The server did not confirm document removal.');
+      const refreshed = await loadProfile();
+      if (!refreshed || refreshed.documents.some(item => item.id === document.id)) {
+        throw new Error('The server accepted removal, but the refreshed profile still lists this document. Refresh your profile before continuing.');
+      }
+      setDocumentToRemove(null);
+      Alert.alert('Document removed', 'The document was removed from your current KYC profile.');
+    } catch (error) {
+      const message = getApiErrorMessage(error, 'This document could not be removed.');
+      setErrorMessage(message);
+      Alert.alert('Remove failed', message);
+    } finally {
+      setRemovingDocumentId(null);
+    }
+  };
+
+  const openPicker = async (source: 'camera' | 'gallery' | 'files') => {
+    const target = uploadTarget;
+    setUploadTarget(null);
+    if (!target) return;
+    try {
+      let asset: UploadAsset | undefined;
+      if (source === 'files') {
+        const result = await DocumentPicker.getDocumentAsync({
+          type: target.kind === 'photo' ? ['image/jpeg', 'image/png', 'image/webp'] : ['image/*', 'application/pdf'],
+          copyToCacheDirectory: true,
+          multiple: false,
+        });
+        if (!result.canceled && result.assets[0]) {
+          const file = result.assets[0];
+          asset = { uri: file.uri, name: file.name, mimeType: file.mimeType || undefined, size: file.size || undefined, file: file.file };
+        }
+      } else {
+        if (source === 'camera') {
+          const permission = await ImagePicker.requestCameraPermissionsAsync();
+          if (!permission.granted) {
+            Alert.alert('Camera permission required', 'Allow camera access to capture a document image.');
+            return;
+          }
+        } else {
+          const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (!permission.granted) {
+            Alert.alert('Photo access required', 'Allow gallery access to choose a document image.');
+            return;
+          }
+        }
+        const result = source === 'camera'
+          ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.85 })
+          : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.85 });
+        if (!result.canceled && result.assets[0]) {
+          const image = result.assets[0];
+          asset = {
+            uri: image.uri,
+            name: image.fileName || image.uri.split(/[\\/]/).pop() || 'worker-document.jpg',
+            mimeType: image.mimeType || undefined,
+            size: image.fileSize || undefined,
+            file: image.file || undefined,
+          };
+        }
+      }
+      if (!asset) return;
+      if (target.kind === 'photo') await uploadPhoto(asset);
+      else {
+        const key = `${target.documentType}-${target.side}`;
+        if (Platform.OS === 'web' && !asset.file) {
+          const message = 'The selected file could not be read. Choose it again.';
+          setUploadErrors(current => ({ ...current, [key]: message }));
+          Alert.alert('Upload failed', message);
+          return;
+        }
+        const fileError = getDocumentFileError(asset);
+        if (fileError) {
+          setUploadErrors(current => ({ ...current, [key]: fileError }));
+          Alert.alert('File not supported', fileError);
+          return;
+        }
+        setSelectedDocuments(current => ({ ...current, [key]: asset }));
+        setUploadErrors(current => {
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      }
+    } catch (error) {
+      Alert.alert('Selection failed', getApiErrorMessage(error, 'Unable to open the selected picker.'));
+    }
+  };
+
+  const openPreview = async (document: WorkerDocument, side: 'front' | 'back') => {
+    const path = `/worker/verification/documents/${document.id}/access`;
+    const fileType = side === 'back' ? 'back' : 'front';
+    try {
+      if (Platform.OS === 'web') {
+        const response = await api.get(path, { params: { side: fileType }, responseType: 'blob' });
+        setPreview({
+          uri: URL.createObjectURL(response.data as Blob),
+          mimeType: response.data.type || 'application/octet-stream',
+          temporary: true,
+        });
+      } else {
+        await api.get(path, { params: { side: fileType }, responseType: 'arraybuffer' });
+        const token = await storage.getItem('accessToken');
+        if (!token) throw new Error('Your secure session expired. Sign in again to preview this document.');
+        setPreview({
+          uri: `${API_BASE_URL}${path}?side=${fileType}`,
+          mimeType: side === 'back' ? document.backFileMimeType || 'image/*' : document.fileMimeType || 'image/*',
+          token: token || undefined,
+          temporary: false,
+        });
+      }
+    } catch (error) {
+      Alert.alert('Preview unavailable', getApiErrorMessage(error, 'This document could not be opened.'));
+    }
+  };
+
+  const closePreview = () => {
+    if (preview?.temporary) URL.revokeObjectURL(preview.uri);
+    setPreview(null);
+  };
+
+  const submitVerification = async () => {
+    if (submissionInFlight.current) return;
+    if (!declarationAccepted || !consentAccepted) {
+      Alert.alert('Consent required', 'Confirm the declaration and identity-verification consent before submitting.');
+      return;
+    }
+    if (Object.keys(selectedDocuments).length) {
+      Alert.alert('Upload selected files first', 'Selected local files are not part of your saved KYC record. Upload or discard each selected file before submitting.');
+      return;
+    }
+    const validationError = validateDraft(true);
+    if (validationError) {
+      Alert.alert('Complete your profile first', validationError);
+      return;
+    }
+    const missing = requiredDocumentTypes.filter(type => !documentMap.get(type)?.hasFront);
+    if (missing.length) {
+      Alert.alert('Documents required', `Upload: ${missing.join(', ').replace(/_/g, ' ')}.`);
+      return;
+    }
+    submissionInFlight.current = true;
+    setSubmitting(true);
+    try {
+      if (editing) {
+        const saved = await saveProfile(false);
+        if (!saved) return;
+      } else {
+        const saved = await saveProfile(false);
+        if (!saved) return;
+      }
+      const endpoint = ['CHANGES_REQUIRED', 'REJECTED'].includes(profileStatus)
+        ? '/worker/verification/resubmit'
+        : '/worker/verification/submit';
+      const response = await api.post(endpoint, { declarationAccepted, consentAccepted });
+      if (response.data?.success !== true) throw new Error('The server did not confirm KYC submission.');
+      const refreshed = await loadProfile();
+      setDeclarationAccepted(false);
+      setConsentAccepted(false);
+      const currentStatus = refreshed?.profile?.verificationStatus || response.data?.data?.status || 'SUBMITTED';
+      if (refreshed && !['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(currentStatus)) {
+        Alert.alert('Submission status needs attention', `The server accepted the submission, but the refreshed status is ${statusLabel(currentStatus)}.`);
+        return;
+      }
+      Alert.alert(
+        'Submitted for review',
+        refreshed
+          ? 'Your saved KYC documents are now pending admin review. They will not be approved automatically.'
+          : `The server accepted your submission (${statusLabel(currentStatus)}), but your profile could not be refreshed. Use Retry to confirm the saved documents.`
+      );
+    } catch (error) {
+      const refreshed = await loadProfile();
+      if (['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(refreshed?.profile?.verificationStatus || '')) {
+        setDeclarationAccepted(false);
+        setConsentAccepted(false);
+        Alert.alert('Submitted for review', 'The server has your KYC submission. Your profile was refreshed to confirm its status.');
+      } else {
+        Alert.alert('Submission failed', getApiErrorMessage(error, 'Your profile could not be submitted for review.'));
+      }
+    } finally {
+      submissionInFlight.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const field = (
+    label: string,
+    key: keyof Omit<ProfileDraft, 'availability'>,
+    options: { placeholder?: string; keyboardType?: 'default' | 'numeric' | 'phone-pad'; multiline?: boolean } = {},
+  ) => (
+    <View style={styles.field} key={key}>
+      <Text style={styles.fieldLabel}>{label}</Text>
+      <TextInput
+        value={draft[key] as string}
+        onChangeText={value => updateDraft(key, value)}
+        editable={editing && !lockedForReview}
+        placeholder={options.placeholder}
+        placeholderTextColor="#9AA5B4"
+        keyboardType={options.keyboardType || 'default'}
+        multiline={options.multiline}
+        style={[styles.input, options.multiline && styles.multiline, !editing && styles.readOnlyInput]}
+      />
+    </View>
+  );
+
   if (loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <Header title="Worker Profile" />
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#EA580C" />
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color="#C85A18" />
+          <Text style={styles.loadingText}>Loading your secure profile…</Text>
         </View>
       </SafeAreaView>
     );
   }
 
-  const verificationStatus = profile?.verificationStatus || user?.verificationStatus || 'NOT_SUBMITTED';
-
   return (
     <SafeAreaView style={styles.safeArea}>
       <Header title="Worker Profile" />
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Profile Card Header */}
-        <View style={styles.profileCard}>
-          <View style={styles.avatarWrapper}>
-            <ProfileAvatar user={user} size="2xl" showBadge />
-            <TouchableOpacity style={styles.cameraBadge} onPress={handlePickPhoto} disabled={uploading}>
-              {uploading ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Ionicons name="camera" size={16} color="#FFFFFF" />
-              )}
-            </TouchableOpacity>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <View style={styles.heroCard}>
+          <View style={styles.heroTop}>
+            <View style={styles.avatarArea}>
+              <ProfileAvatar user={{ ...user, profileImage: profile?.profilePhotoId || user?.profileImage }} size="2xl" showBadge />
+              <TouchableOpacity style={styles.photoButton} onPress={() => chooseUpload({ kind: 'photo' })} disabled={uploading === 'photo' || lockedForReview}>
+                {uploading === 'photo' ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="camera-outline" size={18} color="#fff" />}
+              </TouchableOpacity>
+            </View>
+            <View style={styles.heroIdentity}>
+              <View style={styles.brandLine}><View style={styles.brandMark} /><Text style={styles.brand}>SHADOWMEN <Text style={styles.brandLight}>PRO</Text></Text></View>
+              <Text style={styles.heroName}>{profile?.fullName || user?.name || 'Worker profile'}</Text>
+              <Text style={styles.heroCategory}>{categoryName === 'Choose a worker category' ? 'Professional service provider' : categoryName}</Text>
+              <View style={styles.ratingRow}>
+                <Ionicons name="star" size={14} color="#E99A23" />
+                <Text style={styles.ratingText}>{profile?.averageRating ? profile.averageRating.toFixed(1) : 'New'}{profile?.ratingCount ? ` · ${profile.ratingCount} reviews` : ''}</Text>
+                {profile?.verificationBadge && <View style={styles.verifiedTag}><Ionicons name="checkmark-circle" size={14} color="#138454" /><Text style={styles.verifiedText}>Verified</Text></View>}
+              </View>
+            </View>
           </View>
-          <Text style={styles.userName}>{user?.name || 'Worker Pro'}</Text>
-          <Text style={styles.userEmail}>{user?.email}</Text>
-          <View style={{ marginTop: 8 }}>
-            <Badge status={verificationStatus} />
+          <View style={styles.completionRow}>
+            <View style={styles.completionTitleRow}><Text style={styles.completionTitle}>Profile completion</Text><Text style={styles.completionValue}>{completion}%</Text></View>
+            <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${completion}%` }]} /></View>
           </View>
+          <View style={styles.heroFooter}>
+            <View style={[styles.statusPill, { backgroundColor: statusColor(profileStatus).bg }]}>
+              <Text style={[styles.statusPillText, { color: statusColor(profileStatus).text }]}>{statusLabel(profileStatus)}</Text>
+            </View>
+            {editing ? (
+              <View style={styles.editActions}>
+                <TouchableOpacity style={styles.cancelButton} onPress={() => { setDraft(makeDraft(profile, user)); setEditing(false); }} disabled={saving}>
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.primaryButton} onPress={() => void saveProfile()} disabled={saving || lockedForReview}>
+                  {saving ? <ActivityIndicator color="#fff" size="small" /> :                   <Text style={styles.primaryButtonText}>Save draft</Text>}
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity style={styles.editButton} onPress={() => setEditing(true)} disabled={lockedForReview}>
+                <Ionicons name="create-outline" size={16} color="#A84A16" />
+                <Text style={styles.editButtonText}>Edit profile</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          {uploading === 'photo' && (
+            <View style={styles.photoProgress}><View style={[styles.progressFill, { width: `${uploadProgress}%` }]} /><Text style={styles.progressCaption}>Photo upload {uploadProgress}%</Text></View>
+          )}
         </View>
 
-        {profileError ? (
-          <View style={styles.profileError}>
-            <Text style={styles.profileErrorText}>{profileError}</Text>
-            <TouchableOpacity onPress={() => void fetchProfile()} accessibilityRole="button">
-              <Text style={styles.profileRetry}>Retry</Text>
-            </TouchableOpacity>
+        {errorMessage ? (
+          <View style={styles.errorBanner}>
+            <Ionicons name="alert-circle-outline" size={18} color="#B42318" />
+            <Text style={styles.errorText}>{errorMessage}</Text>
+            <TouchableOpacity onPress={() => void loadProfile()}><Text style={styles.retryText}>Retry</Text></TouchableOpacity>
           </View>
         ) : null}
+        {lockedForReview && (
+          <View style={styles.infoBanner}>
+            <Ionicons name="lock-closed-outline" size={18} color="#8A4B08" />
+            <Text style={styles.infoText}>Your profile is locked while SHADOWMEN reviews your submission. You can update documents when changes are requested.</Text>
+          </View>
+        )}
+        {profile?.rejectionReason && ['CHANGES_REQUIRED', 'REJECTED'].includes(profileStatus) && (
+          <View style={styles.errorBanner}>
+            <Ionicons name="information-circle-outline" size={18} color="#B42318" />
+            <Text style={styles.errorText}>Review feedback: {profile.rejectionReason}</Text>
+          </View>
+        )}
 
-        {/* Edit Personal Details */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Personal Information</Text>
+        <Section title="Personal information" subtitle="Your account details are protected and only shared as required for service." icon="person-outline">
+          {field('Full name', 'fullName', { placeholder: 'As shown on your identity document' })}
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>Email address</Text>
+            <TextInput value={user?.email || ''} editable={false} style={[styles.input, styles.readOnlyInput]} />
+            <Text style={styles.helperText}>Verified email addresses are managed in account settings.</Text>
+          </View>
+          {field('Phone number', 'phone', { keyboardType: 'phone-pad', placeholder: '+91' })}
+          {field('Date of birth', 'dateOfBirth', { placeholder: 'YYYY-MM-DD' })}
+          {field('Street address', 'address', { placeholder: 'House / street / locality' })}
+          <View style={styles.twoColumns}>
+            {field('City', 'city', { placeholder: 'City' })}
+            {field('State', 'state', { placeholder: 'State' })}
+          </View>
+          {field('PIN code', 'postalCode', { keyboardType: 'numeric', placeholder: '6-digit PIN code' })}
+        </Section>
 
-          <Input
-            label="Full Name *"
-            value={name}
-            onChangeText={setName}
-            icon={<Ionicons name="person-outline" size={20} color="#64748B" />}
-          />
+        <Section title="Professional details" subtitle="Help customers understand the services and experience you offer." icon="briefcase-outline">
+          <Text style={styles.fieldLabel}>Worker category</Text>
+          {editing ? (
+            <View style={styles.categoryGrid}>
+              {categories.map(category => (
+                <TouchableOpacity key={category.id} style={[styles.categoryChip, draft.categoryId === category.id && styles.categoryChipSelected]} onPress={() => updateDraft('categoryId', category.id)}>
+                  <Text style={[styles.categoryChipText, draft.categoryId === category.id && styles.categoryChipTextSelected]}>{category.name}</Text>
+                </TouchableOpacity>
+              ))}
+              {!categories.length && <Text style={styles.helperText}>{categoryLoadError || 'No worker categories are available right now.'}</Text>}
+            </View>
+          ) : <Text style={styles.readOnlyValue}>{categoryName}</Text>}
+          {field('Skills (comma separated)', 'skills', { placeholder: 'Repairs, installation, maintenance' })}
+          {field('Years of experience', 'yearsOfExperience', { keyboardType: 'numeric', placeholder: 'e.g. 5' })}
+          {field('Hourly rate (₹)', 'hourlyRate', { keyboardType: 'numeric', placeholder: 'e.g. 350' })}
+          {field('Professional bio', 'bio', { placeholder: 'Describe your experience and the work you do', multiline: true })}
+          {field('Languages', 'languages', { placeholder: 'Hindi, English' })}
+          {field('Service area radius (km)', 'serviceRadiusKm', { keyboardType: 'numeric', placeholder: '10' })}
+        </Section>
 
-          <Input
-            label="Phone Number"
-            value={phone}
-            onChangeText={setPhone}
-            keyboardType="phone-pad"
-            icon={<Ionicons name="call-outline" size={20} color="#64748B" />}
-          />
-        </View>
+        <Section title="Availability & working hours" subtitle="Set the days and hours you are usually available." icon="time-outline">
+          {draft.availability.map(slot => (
+            <View key={slot.day} style={styles.availabilityRow}>
+              <TouchableOpacity
+                style={styles.dayToggle}
+                onPress={() => editing && !lockedForReview && setAvailability(slot.day, { isWorking: !slot.isWorking })}
+                disabled={!editing || lockedForReview}
+              >
+                <View style={[styles.checkbox, slot.isWorking && styles.checkboxOn]}>{slot.isWorking && <Ionicons name="checkmark" size={13} color="#fff" />}</View>
+                <Text style={styles.dayName}>{DAYS[slot.day]}</Text>
+              </TouchableOpacity>
+              {slot.isWorking ? (
+                <View style={styles.hoursInputs}>
+                  <TextInput value={slot.start} editable={editing && !lockedForReview} onChangeText={start => setAvailability(slot.day, { start })} style={styles.timeInput} placeholder="09:00" />
+                  <Text style={styles.toText}>to</Text>
+                  <TextInput value={slot.end} editable={editing && !lockedForReview} onChangeText={end => setAvailability(slot.day, { end })} style={styles.timeInput} placeholder="18:00" />
+                </View>
+              ) : <Text style={styles.dayOff}>Day off</Text>}
+            </View>
+          ))}
+          <Text style={styles.helperText}>Use 24-hour time (HH:MM). Changes are saved with your profile.</Text>
+        </Section>
 
-        {/* Edit Professional Details */}
-        <View style={styles.sectionCard}>
-          <Text style={styles.sectionTitle}>Professional Details</Text>
+        <Section title="KYC documents" subtitle="Your uploads are encrypted in private storage and reviewed by SHADOWMEN admins." icon="shield-checkmark-outline">
+          <View style={styles.privacyBanner}>
+            <Ionicons name="lock-closed" size={17} color="#256B50" />
+            <Text style={styles.privacyText}>Identity documents are private. Only you and authorized verification admins can view them.</Text>
+          </View>
+          {DOCUMENT_CARDS.map(card => {
+            const doc = documentMap.get(card.type);
+            const isRequired = requiredDocumentTypes.includes(card.type) || card.required;
+            const cardInput = documentInputs[card.type] || { number: '', issueDate: '', expiryDate: '', vehicleCategories: '' };
+            const expiry = doc?.expiryDate ? new Date(doc.expiryDate) : null;
+            const daysToExpiry = expiry ? Math.ceil((expiry.getTime() - Date.now()) / 86400000) : null;
+            const expiryWarning = daysToExpiry !== null && daysToExpiry <= 30;
+            return (
+              <View key={card.type} style={styles.documentCard}>
+                <View style={styles.documentHeading}>
+                  <View style={styles.documentIcon}><Ionicons name={card.icon} size={19} color="#A84A16" /></View>
+                  <View style={styles.documentTitleArea}>
+                    <Text style={styles.documentTitle}>{card.title}</Text>
+                    <Text style={styles.documentRequired}>{card.type === 'DRIVING_LICENSE' ? 'Required for driving services only' : isRequired ? 'Required for verification' : 'Optional'}</Text>
+                  </View>
+                  <View style={[styles.statusPill, { backgroundColor: statusColor(doc?.verificationStatus).bg }]}>
+                    <Text style={[styles.statusPillText, { color: statusColor(doc?.verificationStatus).text }]}>{statusLabel(doc?.verificationStatus)}</Text>
+                  </View>
+                </View>
+                {card.number && (
+                  <View style={styles.field}>
+                    <Text style={styles.fieldLabel}>{card.type === 'AADHAAR' ? 'Aadhaar number' : card.type === 'PAN' ? 'PAN number' : card.type === 'DRIVING_LICENSE' ? 'Licence number' : 'Police reference number'}</Text>
+                    <TextInput
+                      value={cardInput.number}
+                      editable={!lockedForReview}
+                      onChangeText={value => updateDocumentInput(card.type, 'number', value)}
+                      placeholder={doc?.documentNumberLast4 ? `Saved •••• ${doc.documentNumberLast4} (leave blank to keep)` : 'Enter document number'}
+                      placeholderTextColor="#9AA5B4"
+                      autoCapitalize={card.type === 'PAN' ? 'characters' : 'none'}
+                      style={styles.input}
+                      secureTextEntry
+                    />
+                    {doc?.documentNumberLast4 && <Text style={styles.helperText}>Only the last four digits are shown. Full numbers are never returned by the API.</Text>}
+                  </View>
+                )}
+                {card.type === 'DRIVING_LICENSE' && (
+                  <View style={styles.twoColumns}>
+                    <View style={styles.field}>
+                      <Text style={styles.fieldLabel}>Vehicle categories</Text>
+                      <TextInput value={cardInput.vehicleCategories} editable={!lockedForReview} onChangeText={value => updateDocumentInput(card.type, 'vehicleCategories', value)} placeholder="LMV, MCWG" style={styles.input} />
+                    </View>
+                  </View>
+                )}
+                <View style={styles.field}>
+                  <Text style={styles.fieldLabel}>Expiry date (optional)</Text>
+                  <TextInput value={cardInput.expiryDate} editable={!lockedForReview} onChangeText={value => updateDocumentInput(card.type, 'expiryDate', value)} placeholder="YYYY-MM-DD" style={styles.input} />
+                </View>
+                {card.type === 'POLICE_VERIFICATION' && (
+                  <View style={styles.field}>
+                    <Text style={styles.fieldLabel}>Issue date</Text>
+                    <TextInput value={cardInput.issueDate} editable={!lockedForReview} onChangeText={value => updateDocumentInput(card.type, 'issueDate', value)} placeholder="YYYY-MM-DD" style={styles.input} />
+                  </View>
+                )}
+                {expiryWarning && (
+                  <View style={styles.expiryWarning}>
+                    <Ionicons name="warning-outline" size={16} color="#A85A00" />
+                    <Text style={styles.expiryText}>{daysToExpiry !== null && daysToExpiry < 0 ? 'This document has expired. Replace it.' : `Expires within ${daysToExpiry} days. Please renew it.`}</Text>
+                  </View>
+                )}
+                {doc?.reviewComment && ['CHANGES_REQUIRED', 'REJECTED'].includes(doc.verificationStatus) && (
+                  <View style={styles.rejectionBox}>
+                    <Text style={styles.rejectionTitle}>Admin feedback{doc.reviewReasonCode ? ` · ${doc.reviewReasonCode.replace(/_/g, ' ')}` : ''}</Text>
+                    <Text style={styles.rejectionText}>{doc.reviewComment}</Text>
+                    <Text style={styles.helperText}>Upload a replacement to resubmit this document for review.</Text>
+                  </View>
+                )}
+                <View style={styles.documentSides}>
+                  {card.sides.map(side => {
+                    const progressKey = `${card.type}-${side}`;
+                    const sideLabel = side === 'front' ? 'Front' : 'Back';
+                    const busy = uploading === progressKey;
+                    const hasSide = side === 'front' ? Boolean(doc?.hasFront) : Boolean(doc?.hasBack);
+                    const selectedAsset = selectedDocuments[progressKey];
+                    const sideError = uploadErrors[progressKey];
+                    const fileName = side === 'front' ? doc?.frontFileName : doc?.backFileName;
+                    const mimeType = side === 'front' ? doc?.fileMimeType : doc?.backFileMimeType;
+                    const sideActions = getKycDocumentSideActions({
+                      side,
+                      selected: Boolean(selectedAsset),
+                      hasSide,
+                      hasDocument: Boolean(doc && doc.hasFront),
+                      hasFront: Boolean(doc?.hasFront),
+                      locked: lockedForReview,
+                      sideBusy: busy,
+                      uploading: Boolean(uploading),
+                    });
+                    const sideStatus = busy ? 'UPLOADING' : sideError ? 'FAILED' : selectedAsset ? 'SELECTED' : hasSide
+                      ? (doc?.verificationStatus === 'PENDING_REVIEW'
+                        ? 'SUBMITTED'
+                        : ['APPROVED', 'REJECTED', 'CHANGES_REQUIRED'].includes(doc?.verificationStatus || '')
+                          ? statusLabel(doc?.verificationStatus)
+                          : 'UPLOADED')
+                      : 'NOT SELECTED';
+                    const backNeedsFront = side === 'back' && !doc?.hasFront;
+                    return (
+                      <View key={side} style={styles.documentSide}>
+                        <View style={styles.documentSideHeading}>
+                          <Text style={styles.documentSideTitle}>{side === 'front' ? 'Front side' : 'Back side'}</Text>
+                          <Text style={[
+                            styles.documentSideStatus,
+                            sideError && styles.documentSideFailed,
+                            busy && styles.documentSideUploading,
+                            selectedAsset && !sideError && styles.documentSideSelected,
+                            !hasSide && !busy && !sideError && !selectedAsset && styles.documentSideMissing,
+                          ]}>{sideStatus}</Text>
+                        </View>
+                        {selectedAsset ? (
+                          <View style={styles.documentFileRow}>
+                            <LocalDocumentPreview asset={selectedAsset} />
+                            <View style={styles.documentFileDetails}>
+                              <Text style={styles.documentFileName} numberOfLines={2}>{selectedAsset.name}</Text>
+                              <Text style={styles.helperText}>{sideError ? 'Upload failed; this local selection is kept for retry.' : 'Selected locally; upload to save it to your KYC record.'}</Text>
+                              {hasSide && <Text style={styles.helperText}>Your existing saved version remains unchanged until replacement succeeds.</Text>}
+                            </View>
+                          </View>
+                        ) : hasSide && doc ? (
+                          <View style={styles.documentFileRow}>
+                            <TouchableOpacity
+                              style={styles.documentThumbnailButton}
+                              onPress={() => void openPreview(doc, side)}
+                              accessibilityLabel={`Preview ${card.title} ${side}`}
+                            >
+                              <DocumentThumbnail
+                                documentId={doc.id}
+                                side={side}
+                                mimeType={mimeType || 'application/octet-stream'}
+                                uploadedAt={doc.uploadedAt}
+                              />
+                            </TouchableOpacity>
+                            <View style={styles.documentFileDetails}>
+                              <Text style={styles.documentFileName} numberOfLines={2}>{fileName || `${card.title} ${side}`}</Text>
+                              <Text style={styles.helperText}>
+                                {sideStatus === 'SUBMITTED'
+                                  ? 'Submitted for admin review'
+                                  : doc.uploadedAt
+                                    ? `Uploaded ${new Date(doc.uploadedAt).toLocaleString()}`
+                                    : 'Saved securely to your KYC record'}
+                              </Text>
+                              <TouchableOpacity onPress={() => void openPreview(doc, side)} style={styles.viewDocumentButton}>
+                                <Text style={styles.viewDocumentText}>View document</Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        ) : (
+                          <View style={styles.documentMissing}>
+                            <Ionicons name="cloud-upload-outline" size={21} color="#9AA5B4" />
+                            <Text style={styles.documentMissingText}>No file uploaded for this side.</Text>
+                          </View>
+                        )}
+                        {busy && (
+                          <View style={styles.documentUploadProgress}>
+                            <View style={[styles.progressFill, { width: `${uploadProgress}%` }]} />
+                            <Text style={styles.helperText}>Uploading {uploadProgress}%</Text>
+                          </View>
+                        )}
+                        {sideError && <Text style={styles.uploadErrorText}>{sideError}</Text>}
+                        {sideActions.uploadVisible && (
+                          <>
+                            <TouchableOpacity
+                              style={[styles.uploadButton, sideActions.uploadDisabled && styles.disabledButton]}
+                              onPress={() => uploadSelectedDocumentSide(card.type, side)}
+                              disabled={sideActions.uploadDisabled}
+                            >
+                              {busy ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="cloud-upload-outline" size={16} color="#fff" />}
+                              <Text style={styles.uploadButtonText}>
+                                {busy ? `Uploading ${uploadProgress}%` : `Upload selected ${sideLabel}`}
+                              </Text>
+                            </TouchableOpacity>
+                            {backNeedsFront && (
+                              <Text style={styles.helperText}>Upload the front side first; this selected back image will remain here until then.</Text>
+                            )}
+                            <TouchableOpacity
+                              style={styles.discardSelectionButton}
+                              onPress={() => discardSelectedDocumentSide(card.type, side)}
+                              disabled={busy}
+                            >
+                              <Text style={styles.discardSelectionText}>Discard selected file</Text>
+                            </TouchableOpacity>
+                          </>
+                        )}
+                        {sideActions.pickerVisible && (
+                          <TouchableOpacity
+                            style={[styles.uploadButton, sideActions.pickerDisabled && styles.disabledButton]}
+                            onPress={() => chooseDocumentSide(card.type, side)}
+                            disabled={sideActions.pickerDisabled}
+                          >
+                            <Ionicons name="images-outline" size={16} color="#fff" />
+                            <Text style={styles.uploadButtonText}>{sideActions.pickerLabel}</Text>
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+                {doc && !lockedForReview && ['DRAFT', 'INCOMPLETE_PROFILE', 'CHANGES_REQUIRED'].includes(profileStatus) && (
+                  <TouchableOpacity
+                    style={[styles.removeDocumentButton, removingDocumentId === doc.id && styles.disabledButton]}
+                    onPress={() => setDocumentToRemove(doc)}
+                    disabled={Boolean(removingDocumentId)}
+                  >
+                    {removingDocumentId === doc.id ? <ActivityIndicator size="small" color="#B42318" /> : <Ionicons name="trash-outline" size={15} color="#B42318" />}
+                    <Text style={styles.removeDocumentText}>{removingDocumentId === doc.id ? 'Removing document…' : 'Remove document from draft'}</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            );
+          })}
+          <TouchableOpacity style={styles.consentRow} onPress={() => setDeclarationAccepted(value => !value)} disabled={lockedForReview}>
+            <View style={[styles.checkbox, declarationAccepted && styles.checkboxOn]}>{declarationAccepted && <Ionicons name="checkmark" size={13} color="#fff" />}</View>
+            <Text style={styles.consentText}>I confirm that the information and documents I submitted are accurate.</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.consentRow} onPress={() => setConsentAccepted(value => !value)} disabled={lockedForReview}>
+            <View style={[styles.checkbox, consentAccepted && styles.checkboxOn]}>{consentAccepted && <Ionicons name="checkmark" size={13} color="#fff" />}</View>
+            <Text style={styles.consentText}>I consent to SHADOWMEN verifying these documents for worker onboarding.</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.submitButton, submitting && styles.disabledButton]} onPress={() => void submitVerification()} disabled={submitting || lockedForReview}>
+            {submitting ? <ActivityIndicator color="#fff" /> : <Ionicons name="send-outline" size={18} color="#fff" />}
+            <Text style={styles.submitButtonText}>{profileStatus === 'CHANGES_REQUIRED' || profileStatus === 'REJECTED' ? 'Resubmit for verification' : 'Submit for verification'}</Text>
+          </TouchableOpacity>
+          <Text style={styles.submitNote}>Your documents remain pending until an authorized admin makes a review decision.</Text>
+        </Section>
 
-          <Input
-            label="Hourly Rate (₹/hr) *"
-            value={hourlyRate}
-            onChangeText={setHourlyRate}
-            keyboardType="numeric"
-            icon={<Ionicons name="cash-outline" size={20} color="#64748B" />}
-          />
+        <Section title="Payout details" subtitle="Bank information is masked and managed through the secure payout service." icon="wallet-outline">
+          {payoutLoadError ? (
+            <View style={styles.errorBanner}>
+              <Ionicons name="alert-circle-outline" size={18} color="#B42318" />
+              <Text style={styles.errorText}>{payoutLoadError}</Text>
+              <TouchableOpacity onPress={() => void loadProfile()}><Text style={styles.retryText}>Retry</Text></TouchableOpacity>
+            </View>
+          ) : payoutAccounts.length ? payoutAccounts.map(account => (
+            <View style={styles.payoutRow} key={account.id}>
+              <View style={styles.payoutIcon}><Ionicons name={account.accountType === 'VPA' ? 'phone-portrait-outline' : 'business-outline'} size={19} color="#A84A16" /></View>
+              <View style={styles.payoutText}>
+                <Text style={styles.payoutName}>{account.displayName || 'Payout account'}{account.isDefault ? ' · Default' : ''}</Text>
+                <Text style={styles.payoutMasked}>{account.accountType === 'VPA' ? account.vpaMasked || 'UPI account' : `Account ending ${account.accountNumberLast4 || '••••'}${account.ifscMasked ? ` · ${account.ifscMasked}` : ''}`}</Text>
+              </View>
+              <Text style={[styles.payoutStatus, { color: statusColor(account.verificationStatus).text }]}>{statusLabel(account.verificationStatus)}</Text>
+            </View>
+          )) : (
+            <View style={styles.emptyPayout}>
+              <Ionicons name="shield-outline" size={20} color="#768295" />
+              <Text style={styles.helperText}>No payout account is on file. Add one from the secure payouts section after your worker profile is approved.</Text>
+            </View>
+          )}
+        </Section>
 
-          <Input
-            label="Years of Experience *"
-            value={experience}
-            onChangeText={setExperience}
-            keyboardType="numeric"
-            icon={<Ionicons name="briefcase-outline" size={20} color="#64748B" />}
-          />
-
-          <Input
-            label="Professional Bio"
-            placeholder="Describe your skills and experience..."
-            value={bio}
-            onChangeText={setBio}
-            multiline
-            numberOfLines={3}
-            style={{ height: 80, textAlignVertical: 'top' }}
-          />
-
-          <Button
-            title="Save Professional Details"
-            onPress={handleSaveDetails}
-            loading={saving}
-            style={{ marginTop: 12 }}
-          />
-        </View>
-
-        <Button
-          title="Sign Out"
-          variant="danger"
-          onPress={async () => {
-            await logout();
-          }}
-        />
+        <TouchableOpacity style={styles.logoutButton} onPress={() => void logout()}>
+          <Ionicons name="log-out-outline" size={18} color="#B42318" />
+          <Text style={styles.logoutText}>Sign out</Text>
+        </TouchableOpacity>
       </ScrollView>
+
+      <Modal visible={Boolean(uploadTarget)} transparent animationType="fade" onRequestClose={() => setUploadTarget(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.pickerModal}>
+            <Text style={styles.modalTitle}>{uploadTarget?.kind === 'photo' ? 'Update profile photo' : 'Add document image or file'}</Text>
+            {Platform.OS !== 'web' && (
+              <TouchableOpacity style={styles.pickerOption} onPress={() => void openPicker('camera')}>
+                <Ionicons name="camera-outline" size={21} color="#A84A16" /><Text style={styles.pickerOptionText}>Take a photo</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity style={styles.pickerOption} onPress={() => void openPicker('gallery')}>
+              <Ionicons name="images-outline" size={21} color="#A84A16" /><Text style={styles.pickerOptionText}>Choose from gallery</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.pickerOption} onPress={() => void openPicker('files')}>
+              <Ionicons name="folder-open-outline" size={21} color="#A84A16" /><Text style={styles.pickerOptionText}>Browse files (images or PDF)</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.modalCancel} onPress={() => setUploadTarget(null)}><Text style={styles.cancelText}>Cancel</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={Boolean(preview)} transparent animationType="fade" onRequestClose={closePreview}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.previewModal}>
+            <View style={styles.previewHeader}>
+              <Text style={styles.modalTitle}>Private document preview</Text>
+              <TouchableOpacity onPress={closePreview}><Ionicons name="close" size={24} color="#3E4856" /></TouchableOpacity>
+            </View>
+            {preview?.mimeType.startsWith('image/') || preview?.mimeType === 'image/*' ? (
+              <Image
+                source={{ uri: preview.uri, cache: 'reload', ...(preview.token ? { headers: { Authorization: `Bearer ${preview.token}` } } : {}) }}
+                style={styles.previewImage}
+                resizeMode="contain"
+              />
+            ) : (
+              <View style={styles.pdfPreview}>
+                <Ionicons name="document-text-outline" size={48} color="#A84A16" />
+                <Text style={styles.pdfTitle}>PDF document</Text>
+                <Text style={styles.helperText}>This file is fetched through your authenticated, private document endpoint.</Text>
+              </View>
+            )}
+            <Text style={styles.previewPrivacy}>This preview is not publicly accessible and is not cached by the server.</Text>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={Boolean(documentToRemove)} transparent animationType="fade" onRequestClose={() => setDocumentToRemove(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.confirmModal}>
+            <Text style={styles.modalTitle}>Remove this document?</Text>
+            <Text style={styles.confirmText}>It will be removed from your current KYC profile. The secure file remains in document history.</Text>
+            <View style={styles.confirmActions}>
+              <TouchableOpacity style={styles.cancelButton} onPress={() => setDocumentToRemove(null)} disabled={Boolean(removingDocumentId)}>
+                <Text style={styles.cancelText}>Keep document</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.removeConfirmButton, Boolean(removingDocumentId) && styles.disabledButton]}
+                onPress={() => documentToRemove && void removeDocument(documentToRemove)}
+                disabled={Boolean(removingDocumentId)}
+              >
+                {removingDocumentId ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="trash-outline" size={15} color="#fff" />}
+                <Text style={styles.removeConfirmText}>{removingDocumentId ? 'Removing…' : 'Remove'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#FFFDF9'
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center'
-  },
-  scrollContent: {
-    padding: 16,
-    paddingBottom: 110
-  },
-  profileCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 24,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 16
-  },
-  avatarWrapper: {
-    position: 'relative'
-  },
-  cameraBadge: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    backgroundColor: '#EA580C',
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: '#FFFFFF',
-    justifyContent: 'center',
-    alignItems: 'center'
-  },
-  userName: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#0F172A',
-    marginTop: 12
-  },
-  userEmail: {
-    fontSize: 13,
-    color: '#64748B',
-    marginTop: 2
-  },
-  sectionCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 16
-  },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginBottom: 12
-  },
-  profileError: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
-    borderRadius: 12,
-    borderWidth: 1,
-    padding: 12,
-    marginBottom: 16
-  },
-  profileErrorText: {
-    color: '#991B1B',
-    fontSize: 14
-  },
-  profileRetry: {
-    color: '#C2410C',
-    fontWeight: '700',
-    marginTop: 8
+function LocalDocumentPreview({ asset }: { asset: UploadAsset }) {
+  const [uri, setUri] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const isPdf = asset.name.toLowerCase().endsWith('.pdf') || asset.mimeType === 'application/pdf';
+
+  useEffect(() => {
+    let temporaryUri: string | null = null;
+    setFailed(false);
+    if (Platform.OS === 'web' && asset.file) {
+      temporaryUri = URL.createObjectURL(asset.file);
+      setUri(temporaryUri);
+    } else {
+      setUri(asset.uri);
+    }
+    return () => {
+      if (temporaryUri) URL.revokeObjectURL(temporaryUri);
+    };
+  }, [asset.file, asset.uri]);
+
+  if (isPdf) {
+    return (
+      <View style={styles.thumbnailFallback}>
+        <Ionicons name="document-text-outline" size={25} color="#A84A16" />
+        <Text style={styles.thumbnailLabel}>PDF · SELECTED</Text>
+      </View>
+    );
   }
+  if (failed) {
+    return (
+      <View style={styles.thumbnailFallback}>
+        <Ionicons name="image-outline" size={22} color="#7B8492" />
+        <Text style={styles.thumbnailLabel}>Preview unavailable</Text>
+      </View>
+    );
+  }
+  return uri
+    ? <Image source={{ uri }} style={styles.documentThumbnail} resizeMode="cover" onError={() => setFailed(true)} />
+    : <View style={styles.thumbnailFallback}><ActivityIndicator size="small" color="#A84A16" /></View>;
+}
+
+function DocumentThumbnail({ documentId, side, mimeType, uploadedAt }: {
+  documentId: string;
+  side: 'front' | 'back';
+  mimeType: string;
+  uploadedAt?: string;
+}) {
+  const [uri, setUri] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryAttempted, setRetryAttempted] = useState(false);
+  const accessPath = `/worker/verification/documents/${documentId}/access`;
+  const isImage = mimeType.startsWith('image/') || mimeType === 'image/*';
+
+  useEffect(() => {
+    let active = true;
+    let temporaryUri: string | null = null;
+    setUri(null);
+    setToken(null);
+    setFailed(false);
+    setRetryAttempted(false);
+    if (!isImage) return () => undefined;
+
+    if (Platform.OS === 'web') {
+      api.get(accessPath, { params: { side }, responseType: 'blob' })
+        .then(response => {
+          if (!active) return;
+          temporaryUri = URL.createObjectURL(response.data as Blob);
+          setUri(temporaryUri);
+        })
+        .catch(() => {
+          if (active) setFailed(true);
+        });
+    } else {
+      void storage.getItem('accessToken').then(currentToken => {
+        if (!active) return;
+        if (!currentToken) {
+          setFailed(true);
+          return;
+        }
+        setToken(currentToken);
+        setUri(`${API_BASE_URL}${accessPath}?side=${side}`);
+      }).catch(() => {
+        if (active) setFailed(true);
+      });
+    }
+
+    return () => {
+      active = false;
+      if (temporaryUri) URL.revokeObjectURL(temporaryUri);
+    };
+  }, [accessPath, isImage, side, uploadedAt]);
+
+  const handleImageError = () => {
+    if (Platform.OS === 'web' || retryAttempted || retrying) {
+      setFailed(true);
+      return;
+    }
+    setRetryAttempted(true);
+    setRetrying(true);
+    void api.get(accessPath, { params: { side }, responseType: 'arraybuffer' })
+      .then(async () => {
+        const freshToken = await storage.getItem('accessToken');
+        if (!freshToken) throw new Error('Secure session unavailable.');
+        setToken(freshToken);
+        setFailed(false);
+      })
+      .catch(() => setFailed(true))
+      .finally(() => setRetrying(false));
+  };
+
+  if (!isImage) {
+    return (
+      <View style={styles.thumbnailFallback}>
+        <Ionicons name="document-text-outline" size={25} color="#A84A16" />
+        <Text style={styles.thumbnailLabel}>{mimeType === 'application/pdf' ? 'PDF' : 'FILE'}</Text>
+      </View>
+    );
+  }
+  if (failed) {
+    return (
+      <View style={styles.thumbnailFallback}>
+        <Ionicons name="eye-off-outline" size={22} color="#7B8492" />
+        <Text style={styles.thumbnailLabel}>Unavailable</Text>
+      </View>
+    );
+  }
+  if (!uri || retrying) {
+    return <View style={styles.thumbnailFallback}><ActivityIndicator size="small" color="#A84A16" /></View>;
+  }
+  return (
+    <Image
+      source={{ uri, cache: 'reload', ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) }}
+      style={styles.documentThumbnail}
+      resizeMode="cover"
+      onError={handleImageError}
+    />
+  );
+}
+
+function Section({ title, subtitle, icon, children }: { title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap; children: React.ReactNode }) {
+  return (
+    <View style={styles.sectionCard}>
+      <View style={styles.sectionHeading}>
+        <View style={styles.sectionIcon}><Ionicons name={icon} size={18} color="#A84A16" /></View>
+        <View style={styles.sectionTitleArea}><Text style={styles.sectionTitle}>{title}</Text><Text style={styles.sectionSubtitle}>{subtitle}</Text></View>
+      </View>
+      {children}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: '#F5F6F8' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 },
+  loadingText: { color: '#667085', fontSize: 14 },
+  content: { padding: 16, paddingBottom: 120, gap: 14, width: '100%', maxWidth: 760, alignSelf: 'center' },
+  heroCard: { backgroundColor: '#fff', borderRadius: 22, padding: 20, borderWidth: 1, borderColor: '#E5E8ED', shadowColor: '#172033', shadowOpacity: 0.05, shadowRadius: 14, elevation: 2 },
+  heroTop: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  avatarArea: { position: 'relative' },
+  photoButton: { position: 'absolute', right: -2, bottom: 0, width: 34, height: 34, borderRadius: 17, backgroundColor: '#B95018', borderWidth: 2, borderColor: '#fff', justifyContent: 'center', alignItems: 'center' },
+  heroIdentity: { flex: 1 },
+  brandLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  brandMark: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#C85A18' },
+  brand: { color: '#272B33', fontWeight: '900', letterSpacing: 1.1, fontSize: 11 },
+  brandLight: { color: '#A84A16', fontWeight: '700' },
+  heroName: { color: '#172033', fontWeight: '800', fontSize: 21, marginTop: 6 },
+  heroCategory: { color: '#667085', fontSize: 13, marginTop: 2 },
+  ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8, flexWrap: 'wrap' },
+  ratingText: { color: '#596476', fontSize: 12, fontWeight: '600' },
+  verifiedTag: { flexDirection: 'row', alignItems: 'center', gap: 3, marginLeft: 7 },
+  verifiedText: { color: '#138454', fontSize: 11, fontWeight: '700' },
+  completionRow: { marginTop: 21 },
+  completionTitleRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  completionTitle: { color: '#4E596A', fontSize: 12, fontWeight: '600' },
+  completionValue: { color: '#A84A16', fontSize: 12, fontWeight: '800' },
+  progressTrack: { height: 7, borderRadius: 5, backgroundColor: '#F1E5DE', overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: '#C85A18', borderRadius: 5 },
+  heroFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 17, gap: 10 },
+  statusPill: { borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6, alignSelf: 'flex-start' },
+  statusPillText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.35 },
+  editButton: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 9, paddingHorizontal: 12, borderWidth: 1, borderColor: '#E8C4B1', borderRadius: 10 },
+  editButtonText: { color: '#A84A16', fontSize: 12, fontWeight: '700' },
+  editActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  primaryButton: { backgroundColor: '#B95018', borderRadius: 10, paddingVertical: 10, paddingHorizontal: 14, minWidth: 100, alignItems: 'center' },
+  primaryButtonText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  cancelButton: { paddingVertical: 9, paddingHorizontal: 10 },
+  cancelText: { color: '#5C6675', fontSize: 13, fontWeight: '700' },
+  photoProgress: { marginTop: 15, height: 7, borderRadius: 4, backgroundColor: '#F1E5DE' },
+  progressCaption: { color: '#667085', fontSize: 10, marginTop: 5 },
+  errorBanner: { backgroundColor: '#FFF0EF', borderRadius: 12, borderWidth: 1, borderColor: '#F8C7C3', padding: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  errorText: { color: '#8E261F', fontSize: 12, flex: 1 },
+  retryText: { color: '#A84A16', fontSize: 12, fontWeight: '800' },
+  infoBanner: { backgroundColor: '#FFF8EA', borderWidth: 1, borderColor: '#F4DCAA', borderRadius: 12, padding: 12, flexDirection: 'row', gap: 9, alignItems: 'flex-start' },
+  infoText: { color: '#80500E', fontSize: 12, lineHeight: 18, flex: 1 },
+  sectionCard: { backgroundColor: '#fff', borderRadius: 18, padding: 17, borderWidth: 1, borderColor: '#E5E8ED' },
+  sectionHeading: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 16 },
+  sectionIcon: { width: 34, height: 34, borderRadius: 11, backgroundColor: '#FFF2E9', justifyContent: 'center', alignItems: 'center' },
+  sectionTitleArea: { flex: 1 },
+  sectionTitle: { fontSize: 16, color: '#172033', fontWeight: '800' },
+  sectionSubtitle: { fontSize: 11, color: '#7B8492', lineHeight: 16, marginTop: 3 },
+  field: { marginBottom: 13, flex: 1, minWidth: 0 },
+  fieldLabel: { fontSize: 11, color: '#596476', fontWeight: '700', marginBottom: 6 },
+  input: { borderRadius: 10, borderWidth: 1, borderColor: '#DDE2E8', backgroundColor: '#fff', minHeight: 43, paddingHorizontal: 11, paddingVertical: 10, color: '#253044', fontSize: 13 },
+  readOnlyInput: { backgroundColor: '#F7F8FA', color: '#697586' },
+  multiline: { minHeight: 84, textAlignVertical: 'top' },
+  helperText: { color: '#828C9A', fontSize: 10, lineHeight: 15, marginTop: 5 },
+  twoColumns: { flexDirection: 'row', gap: 10 },
+  readOnlyValue: { color: '#253044', fontSize: 14, fontWeight: '600', marginBottom: 15 },
+  categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: 12, marginTop: 1 },
+  categoryChip: { borderWidth: 1, borderColor: '#DDE2E8', borderRadius: 18, paddingVertical: 7, paddingHorizontal: 11, backgroundColor: '#fff' },
+  categoryChipSelected: { borderColor: '#BD541B', backgroundColor: '#FFF2E9' },
+  categoryChipText: { color: '#667085', fontSize: 11, fontWeight: '600' },
+  categoryChipTextSelected: { color: '#A84A16', fontWeight: '800' },
+  availabilityRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: '#F0F1F3' },
+  dayToggle: { flexDirection: 'row', alignItems: 'center', gap: 9, minWidth: 112 },
+  checkbox: { width: 18, height: 18, borderRadius: 5, borderWidth: 1, borderColor: '#C7CDD5', alignItems: 'center', justifyContent: 'center' },
+  checkboxOn: { backgroundColor: '#B95018', borderColor: '#B95018' },
+  dayName: { color: '#465164', fontSize: 12, fontWeight: '600' },
+  hoursInputs: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  timeInput: { minWidth: 59, textAlign: 'center', borderWidth: 1, borderColor: '#E0E4E9', borderRadius: 8, color: '#354154', paddingVertical: 7, paddingHorizontal: 5, fontSize: 11 },
+  toText: { color: '#98A1AD', fontSize: 10 },
+  dayOff: { color: '#9AA2AD', fontSize: 11, paddingRight: 20 },
+  privacyBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: '#EEF8F3', borderRadius: 10, padding: 11, marginBottom: 13 },
+  privacyText: { flex: 1, color: '#256B50', fontSize: 11, lineHeight: 16 },
+  documentCard: { borderWidth: 1, borderColor: '#E6E9ED', borderRadius: 14, padding: 13, marginBottom: 11, backgroundColor: '#FEFEFE' },
+  documentHeading: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 12 },
+  documentIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#FFF2E9', alignItems: 'center', justifyContent: 'center' },
+  documentTitleArea: { flex: 1 },
+  documentTitle: { color: '#283244', fontWeight: '800', fontSize: 13 },
+  documentRequired: { color: '#8992A0', fontSize: 10, marginTop: 3 },
+  documentSides: { gap: 9, marginBottom: 8 },
+  documentSide: { borderWidth: 1, borderColor: '#E6E9ED', borderRadius: 11, padding: 11, backgroundColor: '#fff' },
+  documentSideHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 9 },
+  documentSideTitle: { color: '#344054', fontSize: 12, fontWeight: '800' },
+  documentSideStatus: { color: '#087443', fontSize: 9, fontWeight: '800', letterSpacing: 0.4 },
+  documentSideFailed: { color: '#B42318' },
+  documentSideUploading: { color: '#A85A00' },
+  documentSideSelected: { color: '#175CD3' },
+  documentSideMissing: { color: '#7B8492' },
+  documentFileRow: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 9 },
+  documentThumbnailButton: { borderRadius: 9, overflow: 'hidden' },
+  documentThumbnail: { width: 68, height: 68, backgroundColor: '#F3F4F6' },
+  thumbnailFallback: { width: 68, height: 68, backgroundColor: '#F7F8FA', justifyContent: 'center', alignItems: 'center', gap: 4 },
+  thumbnailLabel: { color: '#667085', fontSize: 9, fontWeight: '800' },
+  documentFileDetails: { flex: 1, minWidth: 0 },
+  documentFileName: { color: '#344054', fontSize: 12, fontWeight: '700' },
+  viewDocumentButton: { alignSelf: 'flex-start', marginTop: 6 },
+  viewDocumentText: { color: '#A84A16', fontSize: 11, fontWeight: '800' },
+  documentMissing: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 9 },
+  documentMissingText: { color: '#7B8492', fontSize: 11 },
+  documentUploadProgress: { height: 6, borderRadius: 5, backgroundColor: '#F1E5DE', overflow: 'hidden', marginBottom: 8 },
+  uploadErrorText: { color: '#B42318', fontSize: 11, lineHeight: 16, marginBottom: 8 },
+  discardSelectionButton: { alignSelf: 'flex-start', paddingVertical: 5, marginBottom: 5 },
+  discardSelectionText: { color: '#667085', fontSize: 10, fontWeight: '700' },
+  removeDocumentButton: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 8, paddingHorizontal: 4 },
+  removeDocumentText: { color: '#B42318', fontSize: 11, fontWeight: '700' },
+  uploadButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#B95018', borderRadius: 9, paddingVertical: 9, paddingHorizontal: 11, minHeight: 36 },
+  uploadButtonText: { color: '#fff', fontSize: 11, fontWeight: '700' },
+  disabledButton: { opacity: 0.5 },
+  expiryWarning: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#FFF5E8', borderRadius: 8, padding: 9, marginBottom: 10 },
+  expiryText: { color: '#9A5300', fontSize: 11, flex: 1 },
+  rejectionBox: { backgroundColor: '#FFF0EF', borderRadius: 8, padding: 10, marginBottom: 10 },
+  rejectionTitle: { color: '#A52B23', fontSize: 11, fontWeight: '800' },
+  rejectionText: { color: '#7E2D27', fontSize: 12, lineHeight: 17, marginTop: 4 },
+  submitButton: { minHeight: 48, borderRadius: 11, backgroundColor: '#B95018', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 3, paddingHorizontal: 12 },
+  submitButtonText: { color: '#fff', fontSize: 13, fontWeight: '800', textAlign: 'center', flexShrink: 1 },
+  consentRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, paddingVertical: 8 },
+  consentText: { color: '#4E596A', fontSize: 11, lineHeight: 16, flex: 1 },
+  submitNote: { color: '#7D8794', fontSize: 10, lineHeight: 15, textAlign: 'center', marginTop: 8 },
+  payoutRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F0F1F3' },
+  payoutIcon: { width: 35, height: 35, borderRadius: 10, backgroundColor: '#FFF2E9', alignItems: 'center', justifyContent: 'center' },
+  payoutText: { flex: 1 },
+  payoutName: { color: '#283244', fontWeight: '700', fontSize: 12 },
+  payoutMasked: { color: '#7E8795', fontSize: 10, marginTop: 3 },
+  payoutStatus: { fontSize: 9, fontWeight: '800' },
+  emptyPayout: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 7 },
+  logoutButton: { height: 46, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#F1D4D1', borderRadius: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  logoutText: { color: '#B42318', fontSize: 13, fontWeight: '700' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(20, 27, 38, 0.48)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  pickerModal: { width: '100%', maxWidth: 420, backgroundColor: '#fff', borderRadius: 18, padding: 20 },
+  modalTitle: { color: '#172033', fontSize: 16, fontWeight: '800', marginBottom: 13 },
+  pickerOption: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: '#F0F1F3' },
+  pickerOptionText: { color: '#344054', fontSize: 13, fontWeight: '600' },
+  modalCancel: { alignItems: 'center', paddingTop: 15 },
+  previewModal: { width: '100%', maxWidth: 500, minHeight: 250, maxHeight: '85%', backgroundColor: '#fff', borderRadius: 18, padding: 17 },
+  confirmModal: { width: '100%', maxWidth: 420, backgroundColor: '#fff', borderRadius: 18, padding: 18 },
+  confirmText: { color: '#667085', fontSize: 13, lineHeight: 19, marginTop: 8 },
+  confirmActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginTop: 18 },
+  removeConfirmButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#B42318', borderRadius: 9, paddingVertical: 10, paddingHorizontal: 13 },
+  removeConfirmText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  previewHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  previewImage: { width: '100%', height: 410, marginTop: 8, backgroundColor: '#F7F8FA', borderRadius: 10 },
+  pdfPreview: { flex: 1, minHeight: 220, alignItems: 'center', justifyContent: 'center', gap: 9 },
+  pdfTitle: { color: '#344054', fontSize: 14, fontWeight: '700' },
+  previewPrivacy: { textAlign: 'center', color: '#7D8794', fontSize: 10, lineHeight: 15, marginTop: 10 },
 });
