@@ -35,7 +35,7 @@ export const AuthProvider=({children})=>{
     window.addEventListener('auth:expired', expired);
     return () => window.removeEventListener('auth:expired', expired);
   }, [restoreSession]);
-  const login=async(identifier,password,requiredRole)=>{setLoading(true);try{const trimmedIdentifier=identifier.trim();const credentials=trimmedIdentifier.includes('@')?{email:trimmedIdentifier.toLowerCase()}:{phone:trimmedIdentifier};const response=await api.post('/auth/login',{...credentials,password,...(requiredRole?{requiredRole}:{})});if(response.data.accessToken)localStorage.setItem('accessToken',response.data.accessToken);setUser(response.data.user);return response.data.user;}finally{setLoading(false);}};
+  const login=async(identifier,password,requiredRole,allowedRoles)=>{setLoading(true);try{const trimmedIdentifier=identifier.trim();const credentials=trimmedIdentifier.includes('@')?{email:trimmedIdentifier.toLowerCase()}:{phone:trimmedIdentifier};const response=await api.post('/auth/login',{...credentials,password,...(requiredRole?{requiredRole}:{})});const loggedInUser=response.data.user;if(Array.isArray(allowedRoles)&&!allowedRoles.includes(loggedInUser?.role)){api.post('/auth/logout').catch(()=>{});const roleError=new Error('This sign-in page is only for customer and admin accounts.');roleError.response={status:403,data:{message:'This sign-in page is only for customer and admin accounts. Please use Worker Login or Account Sign In.'}};throw roleError;}if(response.data.accessToken)localStorage.setItem('accessToken',response.data.accessToken);setUser(loggedInUser);return loggedInUser;}finally{setLoading(false);}};
   const registerUser=async data=>{
     const finalUrl = `${api.defaults.baseURL || ''}/auth/register`;
     console.log("REGISTER REQUEST START:", { url: finalUrl, payload: { ...data, password: '***' } });
@@ -51,7 +51,7 @@ export const AuthProvider=({children})=>{
   const logout = async () => {
     const loginPath = user?.role === 'WORKER'
       ? '/worker/login'
-      : ['ADMIN', 'SUPER_ADMIN', 'COMPANY'].includes(user?.role)
+      : user?.role === 'COMPANY'
         ? '/account/login'
         : '/login';
     try {

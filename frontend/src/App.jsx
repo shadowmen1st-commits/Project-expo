@@ -134,7 +134,7 @@ function AppRoutes() {
       <Route path="/pricing" element={<PricingPage />}/>
       <Route path="/privacy-policy" element={<PrivacyPolicyPage />}/>
       <Route path="/delete-account" element={<DeleteAccountPage />}/>
-      <Route path="/login" element={<Login requiredRole="CUSTOMER" />}/>
+      <Route path="/login" element={<Login allowedRoles={['CUSTOMER', 'ADMIN', 'SUPER_ADMIN']} />}/>
       <Route path="/worker/login" element={<Login requiredRole="WORKER" />}/>
       <Route path="/account/login" element={<Login />}/>
       <Route path="/register" element={<Register />}/>
@@ -171,15 +171,15 @@ function AppRoutes() {
       <Route path="/company/verification" element={<CompanyRouteGuard isVerificationPage={true}><CompanyVerification /></CompanyRouteGuard>}/>
       <Route path="/company/suspended" element={<CompanySuspended />} />
 
-      <Route path="/admin" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}>
+      <Route path="/admin" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']} loginPath="/login">
             <AdminDashboard />
           </ProtectedRoute>}/>
-      <Route path="/bookings" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}>
+      <Route path="/bookings" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']} loginPath="/login">
             <AdminDashboard initialSection="bookings" />
           </ProtectedRoute>}/>
-      <Route path="/admin/tracking/:id" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}><LiveTrackingPage /></ProtectedRoute>}/>
-      <Route path="/admin/worker-verifications" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}><AdminWorkerVerificationsPage /></ProtectedRoute>}/>
-      <Route path="/admin/companies/:id/verification" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']}><AdminCompanyVerification /></ProtectedRoute>}/>
+      <Route path="/admin/tracking/:id" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']} loginPath="/login"><LiveTrackingPage /></ProtectedRoute>}/>
+      <Route path="/admin/worker-verifications" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']} loginPath="/login"><AdminWorkerVerificationsPage /></ProtectedRoute>}/>
+      <Route path="/admin/companies/:id/verification" element={<ProtectedRoute allowedRoles={['ADMIN', 'SUPER_ADMIN']} loginPath="/login"><AdminCompanyVerification /></ProtectedRoute>}/>
 
       {/* ── Catch-all ── */}
       <Route path="*" element={<Navigate to="/" replace/>}/>

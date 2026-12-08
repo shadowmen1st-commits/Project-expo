@@ -5,9 +5,10 @@ import { Eye, EyeOff, ShieldCheck, Clock, Award } from 'lucide-react';
 import SocialAuthButtons from '../components/SocialAuthButtons';
 import BrandLogo from '../components/BrandLogo';
 
-export const Login = ({ requiredRole }) => {
+export const Login = ({ requiredRole, allowedRoles }) => {
     const workerOnly = requiredRole === 'WORKER';
     const customerOnly = requiredRole === 'CUSTOMER';
+    const customerOrAdmin = Array.isArray(allowedRoles) && allowedRoles.includes('CUSTOMER') && allowedRoles.includes('ADMIN');
     const { login } = useAuth();
     const navigate = useNavigate();
     const [email, setEmail] = useState('');
@@ -25,7 +26,7 @@ export const Login = ({ requiredRole }) => {
         setError('');
         setLoading(true);
         try {
-            const u = await login(email, password, requiredRole);
+            const u = await login(email, password, requiredRole, allowedRoles);
             if (u) {
                 if (workerOnly) {
                     if (u.role !== 'WORKER') {
@@ -42,6 +43,19 @@ export const Login = ({ requiredRole }) => {
                     }
                     const hasPending = sessionStorage.getItem('jobnest_guest_pending_booking') || localStorage.getItem('jobnest_guest_pending_booking');
                     navigate(hasPending ? '/dashboard?redirect=booking' : '/dashboard');
+                    return;
+                }
+                if (customerOrAdmin) {
+                    if (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN') {
+                        navigate('/admin');
+                        return;
+                    }
+                    if (u.role === 'CUSTOMER') {
+                        const hasPending = sessionStorage.getItem('jobnest_guest_pending_booking') || localStorage.getItem('jobnest_guest_pending_booking');
+                        navigate(hasPending ? '/dashboard?redirect=booking' : '/dashboard');
+                        return;
+                    }
+                    setError('This sign-in page is only for customer and admin accounts.');
                     return;
                 }
                 const hasPending = sessionStorage.getItem('jobnest_guest_pending_booking') || localStorage.getItem('jobnest_guest_pending_booking');
@@ -214,7 +228,7 @@ export const Login = ({ requiredRole }) => {
                                 <Link to="/register" className="text-[#F97316] font-semibold hover:underline">
                                     Create Account
                                 </Link>
-                                {customerOnly ? (
+                                {(customerOnly || customerOrAdmin) ? (
                                     <span className="block mt-3">
                                         Worker?{' '}
                                         <Link to="/worker/login" className="text-[#F97316] font-semibold hover:underline">
