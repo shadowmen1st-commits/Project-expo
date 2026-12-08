@@ -79,6 +79,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
 
     const [queueFilter, setQueueFilter] = useState('PENDING_APPROVAL');
     const [activePreviewDoc, setActivePreviewDoc] = useState(null);
+    const [previewSide, setPreviewSide] = useState('front');
     const [documentPreviewUrl, setDocumentPreviewUrl] = useState('');
     const [documentPreviewMime, setDocumentPreviewMime] = useState('');
     const [documentPreviewLoading, setDocumentPreviewLoading] = useState(false);
@@ -97,7 +98,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             if (!activePreviewDoc?._id) return;
             setDocumentPreviewLoading(true);
             try {
-                const response = await api.get(`/v1/worker/verification/documents/${activePreviewDoc._id}/access`, { responseType: 'blob' });
+                const response = await api.get(`/v1/admin/worker-verifications/documents/${activePreviewDoc._id}/access?side=${previewSide}`, { responseType: 'blob' });
                 if (cancelled) return;
                 const mime = response.headers['content-type'] || activePreviewDoc.fileMimeType || response.data.type;
                 objectUrl = URL.createObjectURL(new Blob([response.data], { type: mime }));
@@ -114,7 +115,12 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             cancelled = true;
             if (objectUrl) URL.revokeObjectURL(objectUrl);
         };
-    }, [activePreviewDoc?._id]);
+    }, [activePreviewDoc?._id, activePreviewDoc?.fileMimeType, previewSide]);
+
+    const selectPreviewDocument = (document) => {
+        setActivePreviewDoc(document);
+        setPreviewSide(document.frontFileId ? 'front' : 'back');
+    };
 
     const fetchVerificationQueue = async (status = queueFilter) => {
         try {
@@ -693,7 +699,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                     setSelectedReview(sub);
                                                     setDecryptedNumber('');
                                                     if (sub.documentIds && sub.documentIds.length > 0) {
-                                                        setActivePreviewDoc(sub.documentIds[0]);
+                                                        selectPreviewDocument(sub.documentIds[0]);
                                                     }
                                                 }} 
                                                 className="btn-primary-gradient font-bold text-xs py-2 px-4 rounded-xl cursor-pointer"
@@ -725,7 +731,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                 {(selectedReview.documentIds || []).map((doc) => (
                                                     <div 
                                                         key={doc._id} 
-                                                        onClick={() => setActivePreviewDoc(doc)}
+                                                        onClick={() => selectPreviewDocument(doc)}
                                                         className={`border rounded-2xl p-4 flex flex-col gap-2 transition-all cursor-pointer ${
                                                             activePreviewDoc?._id === doc._id 
                                                                 ? 'border-[#EAB308] bg-[#FEFCE8]' 
@@ -767,6 +773,28 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                             
                                             {activePreviewDoc ? (
                                                 <div className="space-y-3">
+                                                    <div className="flex gap-2">
+                                                        {['front', 'back'].map((side) => {
+                                                            const sideAvailable = side === 'front'
+                                                                ? Boolean(activePreviewDoc.frontFileId)
+                                                                : Boolean(activePreviewDoc.backFileId);
+                                                            return (
+                                                                <button
+                                                                    key={side}
+                                                                    type="button"
+                                                                    disabled={!sideAvailable}
+                                                                    onClick={() => setPreviewSide(side)}
+                                                                    className={`px-3 py-1.5 rounded-lg border text-xs font-bold capitalize ${
+                                                                        previewSide === side
+                                                                            ? 'border-[#EAB308] bg-[#FEFCE8] text-[#1C1917]'
+                                                                            : 'border-[#E7E0D8] bg-white text-[#57534E]'
+                                                                    } disabled:opacity-40 disabled:cursor-not-allowed`}
+                                                                >
+                                                                    {side}
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
                                                     <div className="border border-[#E7E0D8] bg-[#FAF6F0] rounded-3xl p-5 relative overflow-hidden h-64 flex items-center justify-center">
                                                         <div className="absolute top-3 right-3 flex gap-2 z-10">
                                                             <button onClick={() => setZoomScale(Math.min(zoomScale + 0.2, 2))} className="bg-white p-1.5 rounded-lg border border-[#E7E0D8] text-[#1C1917] cursor-pointer shadow-sm"><ZoomIn className="w-3.5 h-3.5"/></button>

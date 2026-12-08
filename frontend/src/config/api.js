@@ -1,6 +1,9 @@
 import axios from 'axios';
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL || 'https://project-expo-md7o.onrender.com/api').replace(/\/$/, '');
+const configuredApiUrl = (import.meta.env.VITE_API_URL || 'https://project-expo-md7o.onrender.com/api').replace(/\/+$/, '');
+const API_BASE_URL = configuredApiUrl.endsWith('/api/v1')
+  ? configuredApiUrl.slice(0, -'/v1'.length)
+  : configuredApiUrl;
 
 const api = axios.create({
   baseURL: API_BASE_URL.endsWith('/api') ? API_BASE_URL : `${API_BASE_URL}/api`,

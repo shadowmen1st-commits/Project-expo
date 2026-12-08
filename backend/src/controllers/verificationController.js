@@ -1064,7 +1064,7 @@ export const resubmitVerification = async (req, res, next) => {
     }
 };
 
-export const getDocumentAccess = async (req, res, next) => {
+const streamVerificationDocument = async (req, res, next, adminOnly) => {
     try {
         const { documentId } = req.params;
         const doc = await VerificationDocument.findById(documentId);
@@ -1072,11 +1072,11 @@ export const getDocumentAccess = async (req, res, next) => {
             return res.status(404).json({ success: false, message: 'Document not found.' });
         }
 
-        // Authorization checks: Owner OR Admin with review permission
+        // Admin access is exposed only through the permission-checked admin route.
         const isOwner = doc.workerId.toString() === req.user.userId && ['WORKER', 'COMPANY'].includes(req.user.role);
         const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(req.user.role);
 
-        if (!isOwner && !isAdmin) {
+        if (adminOnly ? !isAdmin : !isOwner) {
             return res.status(403).json({
                 statusCode: 403,
                 errorCode: 'UNAUTHORIZED',
@@ -1084,9 +1084,12 @@ export const getDocumentAccess = async (req, res, next) => {
             });
         }
 
-        const side = req.query.side === 'back' ? 'back' : 'front';
+        const side = req.query.side || 'front';
+        if (!['front', 'back'].includes(side)) {
+            return res.status(400).json({ statusCode: 400, errorCode: 'DOCUMENT_SIDE_INVALID', message: 'Choose a front or back document side.' });
+        }
         const fileId = side === 'back' ? doc.backFileId : doc.frontFileId;
-        if (!fileId || path.basename(fileId) !== fileId) {
+        if (!fileId || path.basename(fileId) !== fileId || fileId.includes('/') || fileId.includes('\\')) {
             return res.status(404).json({ success: false, message: 'Document file reference is invalid.' });
         }
         if (isAdmin) {
@@ -1111,7 +1114,15 @@ export const getDocumentAccess = async (req, res, next) => {
             res.setHeader('Cache-Control', 'private, no-store, max-age=0');
             res.setHeader('X-Content-Type-Options', 'nosniff');
             res.setHeader('Content-Disposition', `inline; filename="document${path.extname(fileId)}"`);
-            return bucket.openDownloadStream(files[0]._id).pipe(res);
+            const downloadStream = bucket.openDownloadStream(files[0]._id);
+            downloadStream.on('error', error => {
+                if (!res.headersSent) {
+                    res.status(404).json({ success: false, message: 'Document file could not be read.' });
+                } else {
+                    res.destroy(error);
+                }
+            });
+            return downloadStream.pipe(res);
         }
         const filePath = path.join(STORAGE_DIR, fileId);
         if (!fs.existsSync(filePath)) {
@@ -1122,11 +1133,22 @@ export const getDocumentAccess = async (req, res, next) => {
         res.setHeader('Cache-Control', 'private, no-store, max-age=0');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Content-Disposition', `inline; filename="document${path.extname(fileId)}"`);
-        fs.createReadStream(filePath).pipe(res);
+        const downloadStream = fs.createReadStream(filePath);
+        downloadStream.on('error', error => {
+            if (!res.headersSent) {
+                res.status(404).json({ success: false, message: 'Document file could not be read.' });
+            } else {
+                res.destroy(error);
+            }
+        });
+        downloadStream.pipe(res);
     } catch (error) {
         next(error);
     }
 };
+
+export const getDocumentAccess = (req, res, next) => streamVerificationDocument(req, res, next, false);
+export const getAdminDocumentAccess = (req, res, next) => streamVerificationDocument(req, res, next, true);
 
 export const uploadProfilePhoto = async (req, res, next) => {
     try {

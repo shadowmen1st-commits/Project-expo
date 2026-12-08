@@ -3,6 +3,7 @@ process.env.PAYMENT_PROVIDER_MODE = 'mock';
 process.env.PAYOUT_PROVIDER_MODE = 'mock';
 
 import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
 import request from 'supertest';
 import { startReplicaSetTestEnvironment, stopTestEnvironment, createTestApp } from './helpers/testEnvironment.js';
 import User from '../src/models/User.js';
@@ -103,6 +104,7 @@ async function main() {
         await profile.save();
 
         const pngBuffer = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+        const pdfBuffer = Buffer.from('%PDF-1.4\n% test document');
 
         // Upload documents (Aadhaar & Driver License)
         const uploadAadhaarRes = await workerAgent.post('/api/v1/worker/verification/documents')
@@ -133,6 +135,16 @@ async function main() {
         assert.equal(uploadPanRes.status, 201);
         const panDocId = uploadPanRes.body.document.id;
 
+        const uploadAadhaarBackRes = await workerAgent.post(`/api/v1/worker/verification/documents/${aadhaarDocId}/sides/back`)
+            .attach('file', pngBuffer, 'aadhaar-back.png');
+        assert.equal(uploadAadhaarBackRes.status, 200);
+
+        const uploadOtherRes = await workerAgent.post('/api/v1/worker/verification/documents')
+            .field('documentType', 'OTHER')
+            .attach('file', pdfBuffer, 'supporting-document.pdf');
+        assert.equal(uploadOtherRes.status, 201);
+        const otherDocId = uploadOtherRes.body.document.id;
+
         // Submit verification
         const submitRes = await workerAgent.post('/api/v1/worker/verification/submit').send({
             declarationAccepted: true,
@@ -147,6 +159,61 @@ async function main() {
             assert.equal(res.status, 200);
             assert.equal(res.body.success, true);
             assert.ok(res.body.data.length > 0);
+        });
+
+        await test('admin streams uploaded front and back document sides through the permission-checked route', async () => {
+            for (const side of ['front', 'back']) {
+                const res = await adminAgent.get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access?side=${side}`);
+                assert.equal(res.status, 200);
+                assert.equal(res.headers['content-type'], 'image/png');
+                assert.equal(res.headers['cache-control'], 'private, no-store, max-age=0');
+                assert.deepEqual(res.body, pngBuffer);
+            }
+            const document = await VerificationDocument.findById(aadhaarDocId);
+            assert.ok(document.frontFileId);
+            assert.ok(document.backFileId);
+            assert.equal(document.storageProvider, 'GRIDFS');
+        });
+
+        await test('admin can retrieve an uploaded PDF with its saved MIME type', async () => {
+            const res = await adminAgent
+                .get(`/api/v1/admin/worker-verifications/documents/${otherDocId}/access`);
+            assert.equal(res.status, 200);
+            assert.equal(res.headers['content-type'], 'application/pdf');
+            assert.deepEqual(res.body, pdfBuffer);
+        });
+
+        await test('unauthenticated and non-admin callers cannot access admin document streams', async () => {
+            const unauthenticated = await request(app)
+                .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access`);
+            assert.equal(unauthenticated.status, 401);
+
+            const customer = await customerAgent
+                .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access`);
+            assert.equal(customer.status, 403);
+
+            const worker = await workerAgent
+                .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access`);
+            assert.equal(worker.status, 403);
+
+            const adminUsingWorkerRoute = await adminAgent
+                .get(`/api/v1/worker/verification/documents/${aadhaarDocId}/access`);
+            assert.equal(adminUsingWorkerRoute.status, 403);
+        });
+
+        await test('admin document access reports missing document and missing side', async () => {
+            const missingDocument = await adminAgent
+                .get(`/api/v1/admin/worker-verifications/documents/${new mongoose.Types.ObjectId()}/access`);
+            assert.equal(missingDocument.status, 404);
+            assert.equal(missingDocument.body.message, 'Document not found.');
+
+            const missingBackSide = await adminAgent
+                .get(`/api/v1/admin/worker-verifications/documents/${licenseDocId}/access?side=back`);
+            assert.equal(missingBackSide.status, 404);
+
+            const invalidSide = await adminAgent
+                .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access?side=middle`);
+            assert.equal(invalidSide.status, 400);
         });
 
         await test('verification queue status filter is enforced', async () => {
