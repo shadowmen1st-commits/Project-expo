@@ -206,7 +206,8 @@ export default function BookingPaymentScreen() {
     console.log('[PAYMENT] Directly creating Razorpay order for booking:', bId);
 
     try {
-      const randKey = `payment-order-${bId}-${paymentOrderAttemptRef.current}`;
+      const attemptIndex = paymentOrderAttemptRef.current;
+      const randKey = `payment-order-${bId}-${Date.now()}-${attemptIndex}`;
       const orderRes = await api.post(
         '/payments/orders',
         { bookingId: bId },
@@ -220,6 +221,15 @@ export default function BookingPaymentScreen() {
       const orderData = orderRes.data?.data || orderRes.data;
       const internalPaymentOrderId = orderData.internalPaymentOrderId || orderData.orderId;
       const razorpayOrderId = orderData.razorpayOrderId;
+
+      if (
+        orderData.status === 'FAILED' ||
+        typeof razorpayOrderId !== 'string' ||
+        !razorpayOrderId.startsWith('order_')
+      ) {
+        paymentOrderAttemptRef.current += 1;
+        throw new Error('Could not initialize a valid Razorpay order. Please retry checkout.');
+      }
 
       console.log('[PAYMENT] Razorpay order created:', {
         orderId: razorpayOrderId,
@@ -241,7 +251,7 @@ export default function BookingPaymentScreen() {
       if (!Number.isSafeInteger(amountInPaise) || amountInPaise <= 0) {
         throw new Error('The server returned an invalid payment amount.');
       }
-      if (!orderData.publicKeyId) {
+      if (!orderData.publicKeyId || !String(orderData.publicKeyId).startsWith('rzp_')) {
         throw new Error('Online payment is not configured. Please choose cash or contact support.');
       }
 

@@ -1378,6 +1378,89 @@ async function main(){
     assert.equal(stalePaid.body.errorCode, 'BOOKING_PAYMENT_METHOD_LOCKED');
   });
 
+  await test('failed payment order attempt is never returned as 201 checkout-ready, checkout HTML rejects failed orders, and retry with new key creates valid Razorpay order_id', async () => {
+    const startT = new Date(Date.now() + 25 * 86400000);
+    startT.setUTCHours(4, 30, 0, 0);
+    const endT = new Date(startT.getTime() + 3 * 3600000);
+    const bCreate = await request(app)
+      .post('/api/v1/bookings')
+      .set(authHeaderFor(customer))
+      .send({
+        workerId: instantBusyWorker._id.toString(),
+        serviceCategoryId: category._id.toString(),
+        bookingType: 'SCHEDULED',
+        pricingType: 'HOURLY',
+        scheduledStart: startT.toISOString(),
+        scheduledEnd: endT.toISOString(),
+        serviceAddress: '600 Razorpay Retry St',
+      });
+    assert.equal(bCreate.status, 201);
+    const retryBookingId = bCreate.body.booking.id;
+    const expectedAmount = bCreate.body.booking.totalAmount;
+
+    // Simulate transient Razorpay provider failure on first attempt
+    setRazorpayInstance({
+      orders: {
+        create: async () => {
+          throw new Error('Razorpay temporary failure');
+        },
+      },
+    });
+    const failedKey = `rzp-fail-key-${retryBookingId}`;
+    const firstAttempt = await request(app)
+      .post('/api/v1/payments/orders')
+      .set(authHeaderFor(customer))
+      .set('Idempotency-Key', failedKey)
+      .send({ bookingId: retryBookingId });
+    assert.equal(firstAttempt.status, 502);
+
+    // Reusing the failed idempotency key must return 409 PAYMENT_ORDER_ATTEMPT_FAILED (never 201 status: FAILED)
+    const reuseFailedKey = await request(app)
+      .post('/api/v1/payments/orders')
+      .set(authHeaderFor(customer))
+      .set('Idempotency-Key', failedKey)
+      .send({ bookingId: retryBookingId });
+    assert.equal(reuseFailedKey.status, 409);
+    assert.equal(reuseFailedKey.body.errorCode, 'PAYMENT_ORDER_ATTEMPT_FAILED');
+
+    const failedRecord = await PaymentOrder.findOne({ bookingId: retryBookingId, status: 'FAILED' });
+    assert.ok(failedRecord);
+    const checkoutFailedPage = await request(app).get(`/api/v1/payments/checkout/${failedRecord._id}`);
+    assert.equal(checkoutFailedPage.status, 409);
+
+    // Booking must still be PAYMENT_PENDING & PENDING
+    const bookingAfterFail = await Booking.findById(retryBookingId);
+    assert.equal(bookingAfterFail.bookingStatus, 'PAYMENT_PENDING');
+    assert.equal(bookingAfterFail.paymentStatus, 'PENDING');
+
+    // Retry with working provider + new key returns valid Razorpay order_id and checkout page embeds it
+    setRazorpayInstance({
+      orders: {
+        create: async (params) => ({
+          id: 'order_retry_valid_12345',
+          amount: params.amount,
+          currency: params.currency,
+          status: 'created',
+        }),
+      },
+    });
+    const retryRes = await request(app)
+      .post('/api/v1/payments/orders')
+      .set(authHeaderFor(customer))
+      .set('Idempotency-Key', `rzp-retry-key-${retryBookingId}`)
+      .send({ bookingId: retryBookingId });
+    assert.equal(retryRes.status, 201, JSON.stringify(retryRes.body));
+    assert.equal(retryRes.body.data.status, 'PROVIDER_ORDER_CREATED');
+    assert.equal(retryRes.body.data.razorpayOrderId, 'order_retry_valid_12345');
+    assert.equal(retryRes.body.data.amount, expectedAmount);
+    assert.equal(retryRes.body.data.currency, 'INR');
+
+    const checkoutValidPage = await request(app).get(`/api/v1/payments/checkout/${retryRes.body.data.internalPaymentOrderId}`);
+    assert.equal(checkoutValidPage.status, 200);
+    assert.ok(checkoutValidPage.text.includes('order_id: "order_retry_valid_12345"'));
+    assert.equal(checkoutValidPage.text.includes('order_id: "undefined"'), false);
+  });
+
   console.log(`BOOKING_TESTS_EXECUTED=${passed+failed} BOOKING_TESTS_PASSED=${passed} BOOKING_TESTS_FAILED=${failed}`);
   if(failed) throw new Error(failures.join('\n'));
  } finally { resetRazorpayInstance(); await stopTestEnvironment(); }

@@ -125,6 +125,12 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
             err.errorCode = 'PAYMENT_ORDER_INITIALIZING';
             throw err;
         }
+        if (['FAILED', 'EXPIRED', 'CANCELLED'].includes(existing.status) || !existing.providerOrderId) {
+            const err = new Error('Previous payment attempt failed or expired. Please retry checkout.');
+            err.statusCode = 409;
+            err.errorCode = 'PAYMENT_ORDER_ATTEMPT_FAILED';
+            throw err;
+        }
         // Return the existing order's safe data
         return buildSafeOrderResponse(existing, booking);
     }

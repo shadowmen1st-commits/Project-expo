@@ -263,6 +263,9 @@ export const renderCheckoutPage = async (req, res, next) => {
         if (!order) {
             return res.status(404).send('<h1>Payment Order Not Found</h1>');
         }
+        if (order.status !== 'PROVIDER_ORDER_CREATED' || !order.providerOrderId) {
+            return res.status(409).send('<h1>Payment Order Unavailable</h1><p>This payment attempt is no longer active. Please go back and retry checkout.</p>');
+        }
 
         if (!config.RAZORPAY_KEY_ID) {
             return res.status(503).send('<h1>Online payment is temporarily unavailable</h1>');
