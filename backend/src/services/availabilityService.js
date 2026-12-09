@@ -3,6 +3,7 @@ import WorkerProfile from '../models/WorkerProfile.js';
 import Booking from '../models/Booking.js';
 import ServiceCategory from '../models/ServiceCategory.js';
 import User from '../models/User.js';
+import PricingService from './PricingService.js';
 
 const ACTIVE_BOOKING_STATUSES = [
     'REQUESTED',
@@ -36,6 +37,90 @@ const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
 };
 
 const normalizeText = (value) => String(value || '').trim().toLocaleLowerCase();
+
+const WEEKDAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+
+const getZonedParts = (date, timeZone = 'Asia/Kolkata') => {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+        weekday: 'short',
+    });
+    const parts = {};
+    formatter.formatToParts(date).forEach((p) => {
+        if (p.type !== 'literal') parts[p.type] = p.value;
+    });
+    return parts;
+};
+
+const getUtcDateForZoneTime = (year, month, day, hour, minute, second = 0, timeZone = 'Asia/Kolkata') => {
+    const pad = (n) => String(n).padStart(2, '0');
+    const approx = new Date(`${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:${pad(second)}.000Z`);
+    const p = getZonedParts(approx, timeZone);
+    const targetWallMs = Date.UTC(
+        Number(p.year),
+        Number(p.month) - 1,
+        Number(p.day),
+        Number(p.hour) % 24,
+        Number(p.minute),
+        Number(p.second)
+    );
+    const approxMs = approx.getTime();
+    const offsetMs = targetWallMs - approxMs;
+    const desiredWallMs = Date.UTC(
+        Number(year),
+        Number(month) - 1,
+        Number(day),
+        Number(hour),
+        Number(minute),
+        Number(second)
+    );
+    return new Date(desiredWallMs - offsetMs);
+};
+
+const parseHhMmToMinutes = (hhmm) => {
+    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(hhmm || '').trim());
+    if (!match) return null;
+    return Number(match[1]) * 60 + Number(match[2]);
+};
+
+const formatMinutesTo12Hour = (totalMinutes) => {
+    const hours = Math.floor(totalMinutes / 60);
+    const mins = totalMinutes % 60;
+    const meridiem = hours >= 12 ? 'PM' : 'AM';
+    const displayHour = hours % 12 === 0 ? 12 : hours % 12;
+    return `${String(displayHour).padStart(2, '0')}:${String(mins).padStart(2, '0')} ${meridiem}`;
+};
+
+const getDayWorkingRanges = (workerProfile, dayOfWeek) => {
+    const dayEntries = (workerProfile?.availability || []).filter((s) => Number(s.day) === dayOfWeek);
+    const ranges = [];
+    for (const entry of dayEntries) {
+        if (!entry || !entry.isWorking) continue;
+        if (Array.isArray(entry.ranges) && entry.ranges.length > 0) {
+            for (const subRange of entry.ranges) {
+                const startMin = parseHhMmToMinutes(subRange?.start);
+                const endMin = parseHhMmToMinutes(subRange?.end);
+                if (startMin !== null && endMin !== null && endMin > startMin) {
+                    ranges.push({ start: subRange.start, end: subRange.end, startMin, endMin });
+                }
+            }
+            continue;
+        }
+        const startMin = parseHhMmToMinutes(entry.start);
+        const endMin = parseHhMmToMinutes(entry.end);
+        if (startMin !== null && endMin !== null && endMin > startMin) {
+            ranges.push({ start: entry.start, end: entry.end, startMin, endMin });
+        }
+    }
+    return ranges.sort((a, b) => a.startMin - b.startMin);
+};
 
 export class AvailabilityService {
     static resolveSchedule({
@@ -188,77 +273,36 @@ export class AvailabilityService {
             throw error;
         }
 
-        // 5. Working Hours & Days Check (Timezone-Aware)
-        const WEEKDAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+        // 5. Working Hours & Days Check (Timezone-Aware, supports multiple ranges per day)
         const targetTimeZone = workerProfile.timezone || 'Asia/Kolkata';
-
-        const getZonedParts = (date, timeZone) => {
-            const formatter = new Intl.DateTimeFormat('en-US', {
-                timeZone,
-                year: 'numeric',
-                month: '2-digit',
-                day: '2-digit',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hourCycle: 'h23',
-                weekday: 'short',
-            });
-            const parts = {};
-            formatter.formatToParts(date).forEach((p) => {
-                if (p.type !== 'literal') parts[p.type] = p.value;
-            });
-            return parts;
-        };
-
-        const getUtcDateForZoneTime = (year, month, day, hour, minute, second = 0, timeZone = 'Asia/Kolkata') => {
-            const pad = (n) => String(n).padStart(2, '0');
-            const approx = new Date(`${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:${pad(second)}.000Z`);
-            const p = getZonedParts(approx, timeZone);
-            const targetWallMs = Date.UTC(
-                Number(p.year),
-                Number(p.month) - 1,
-                Number(p.day),
-                Number(p.hour) % 24,
-                Number(p.minute),
-                Number(p.second)
-            );
-            const approxMs = approx.getTime();
-            const offsetMs = targetWallMs - approxMs;
-            const desiredWallMs = Date.UTC(
-                Number(year),
-                Number(month) - 1,
-                Number(day),
-                Number(hour),
-                Number(minute),
-                Number(second)
-            );
-            return new Date(desiredWallMs - offsetMs);
-        };
-
         const startParts = getZonedParts(startDate, targetTimeZone);
         const dayOfWeek = WEEKDAYS[startParts.weekday];
-        const daySchedule = (workerProfile.availability || []).find((s) => s.day === dayOfWeek);
+        const dayRanges = getDayWorkingRanges(workerProfile, dayOfWeek);
 
-        if (!daySchedule || !daySchedule.isWorking || !daySchedule.start || !daySchedule.end) {
+        if (dayRanges.length === 0) {
             const error = new Error('Worker does not work on the selected day of the week.');
             error.statusCode = 409;
             error.errorCode = 'WORKER_NOT_WORKING_TODAY';
             throw error;
         }
 
-        const [startHour, startMin] = daySchedule.start.split(':').map(Number);
-        const [endHour, endMin] = daySchedule.end.split(':').map(Number);
-
         const year = Number(startParts.year);
         const month = Number(startParts.month);
         const day = Number(startParts.day);
 
-        const workStartUtc = getUtcDateForZoneTime(year, month, day, startHour, startMin, 0, targetTimeZone);
-        const workEndUtc = getUtcDateForZoneTime(year, month, day, endHour, endMin, 0, targetTimeZone);
+        const fitsAnyRange = dayRanges.some((range) => {
+            const startHour = Math.floor(range.startMin / 60);
+            const startMin = range.startMin % 60;
+            const endHour = Math.floor(range.endMin / 60);
+            const endMin = range.endMin % 60;
+            const workStartUtc = getUtcDateForZoneTime(year, month, day, startHour, startMin, 0, targetTimeZone);
+            const workEndUtc = getUtcDateForZoneTime(year, month, day, endHour, endMin, 0, targetTimeZone);
+            return startDate.getTime() >= workStartUtc.getTime() && endDate.getTime() <= workEndUtc.getTime();
+        });
 
-        if (startDate.getTime() < workStartUtc.getTime() || endDate.getTime() > workEndUtc.getTime()) {
-            const error = new Error(`Outside working hours. Worker operates between ${daySchedule.start} and ${daySchedule.end}.`);
+        if (!fitsAnyRange) {
+            const formattedRanges = dayRanges.map((r) => `${r.start}-${r.end}`).join(', ');
+            const error = new Error(`Outside working hours. Worker operates between ${formattedRanges}.`);
             error.statusCode = 409;
             error.errorCode = 'OUTSIDE_WORKING_HOURS';
             throw error;
@@ -345,6 +389,303 @@ export class AvailabilityService {
             workerProfile,
             durationMinutes,
             bufferMinutes,
+        };
+    }
+
+    static generateThreeHourSlotWindows(dayRanges = [], slotDurationHours = 3) {
+        const slotDurationMinutes = Math.max(1, Number(slotDurationHours) || 3) * 60;
+        const windows = [];
+        const seen = new Set();
+
+        for (const range of dayRanges) {
+            const startMin = Number.isFinite(range?.startMin)
+                ? range.startMin
+                : parseHhMmToMinutes(range?.start);
+            const endMin = Number.isFinite(range?.endMin)
+                ? range.endMin
+                : parseHhMmToMinutes(range?.end);
+            if (startMin === null || endMin === null || endMin - startMin < slotDurationMinutes) {
+                continue;
+            }
+
+            let cursor = startMin;
+            while (cursor + slotDurationMinutes <= endMin) {
+                const slotEndMin = cursor + slotDurationMinutes;
+                const key = `${cursor}-${slotEndMin}`;
+                if (!seen.has(key)) {
+                    seen.add(key);
+                    const startTime = formatMinutesTo12Hour(cursor);
+                    const endTime = formatMinutesTo12Hour(slotEndMin);
+                    windows.push({
+                        startMin: cursor,
+                        endMin: slotEndMin,
+                        startTime,
+                        endTime,
+                        label: `${startTime} – ${endTime}`,
+                    });
+                }
+                cursor = slotEndMin;
+            }
+        }
+
+        return windows.sort((a, b) => a.startMin - b.startMin);
+    }
+
+    static async getDailyBookingSlots({
+        workerId,
+        date,
+        serviceCategoryId,
+        slotDurationHours = 3,
+    }) {
+        const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || '').trim());
+        if (!dateMatch) {
+            const error = new Error('Provide a valid date in YYYY-MM-DD format.');
+            error.statusCode = 400;
+            error.errorCode = 'INVALID_DATE';
+            throw error;
+        }
+
+        const year = Number(dateMatch[1]);
+        const month = Number(dateMatch[2]);
+        const day = Number(dateMatch[3]);
+        const checkUtc = new Date(Date.UTC(year, month - 1, day));
+        if (
+            checkUtc.getUTCFullYear() !== year ||
+            checkUtc.getUTCMonth() !== month - 1 ||
+            checkUtc.getUTCDate() !== day
+        ) {
+            const error = new Error('Provide a valid calendar date.');
+            error.statusCode = 400;
+            error.errorCode = 'INVALID_DATE';
+            throw error;
+        }
+
+        const workerProfile = await WorkerProfile.findOne({
+            $or: [{ userId: workerId }, { _id: workerId }],
+        });
+        if (!workerProfile) {
+            const error = new Error('Worker profile not found.');
+            error.statusCode = 404;
+            error.errorCode = 'WORKER_NOT_FOUND';
+            throw error;
+        }
+
+        const resolvedWorkerUserId = workerProfile.userId || workerProfile._id;
+        const workerUser = await User.findById(resolvedWorkerUserId).select('role status');
+        if (!workerUser || workerUser.status !== 'ACTIVE' || !['WORKER', 'COMPANY'].includes(workerUser.role)) {
+            const error = new Error('Worker account is not active and cannot accept bookings.');
+            error.statusCode = 409;
+            error.errorCode = 'WORKER_NOT_AVAILABLE';
+            throw error;
+        }
+
+        if (workerProfile.verificationStatus !== 'APPROVED' && workerProfile.verificationStatus !== 'ACTIVE') {
+            const error = new Error('Worker is currently not approved for bookings.');
+            error.statusCode = 409;
+            error.errorCode = 'WORKER_NOT_APPROVED';
+            throw error;
+        }
+
+        if (workerProfile.isTemporarilyUnavailable || !workerProfile.isPubliclyVisible) {
+            const error = new Error('Worker is temporarily unavailable.');
+            error.statusCode = 409;
+            error.errorCode = 'WORKER_UNAVAILABLE';
+            throw error;
+        }
+
+        const targetTimeZone = workerProfile.timezone || 'Asia/Kolkata';
+        const noonUtc = getUtcDateForZoneTime(year, month, day, 12, 0, 0, targetTimeZone);
+        const dateParts = getZonedParts(noonUtc, targetTimeZone);
+        const dayOfWeek = WEEKDAYS[dateParts.weekday];
+        const bufferMinutes = Number.isFinite(workerProfile.bufferMinutes)
+            ? workerProfile.bufferMinutes
+            : 30;
+        const bufferMs = bufferMinutes * 60 * 1000;
+
+        const targetDateStr = `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}`;
+        const hasLeave = (workerProfile.leaveDates || []).some((ld) => {
+            const leaveParts = getZonedParts(new Date(ld), targetTimeZone);
+            return `${leaveParts.year}-${leaveParts.month}-${leaveParts.day}` === targetDateStr;
+        });
+
+        if (hasLeave) {
+            return {
+                workerId: String(resolvedWorkerUserId),
+                date: targetDateStr,
+                timezone: targetTimeZone,
+                slotDurationHours,
+                bufferMinutes,
+                unavailableReason: 'WORKER_ON_LEAVE',
+                slots: [],
+            };
+        }
+
+        const dayRanges = getDayWorkingRanges(workerProfile, dayOfWeek);
+        if (dayRanges.length === 0) {
+            return {
+                workerId: String(resolvedWorkerUserId),
+                date: targetDateStr,
+                timezone: targetTimeZone,
+                slotDurationHours,
+                bufferMinutes,
+                unavailableReason: 'WORKER_NOT_WORKING_TODAY',
+                slots: [],
+            };
+        }
+
+        const rawWindows = this.generateThreeHourSlotWindows(dayRanges, slotDurationHours);
+        if (rawWindows.length === 0) {
+            return {
+                workerId: String(resolvedWorkerUserId),
+                date: targetDateStr,
+                timezone: targetTimeZone,
+                slotDurationHours,
+                bufferMinutes,
+                unavailableReason: 'NO_COMPLETE_SLOTS',
+                slots: [],
+            };
+        }
+
+        const now = new Date();
+        const firstStart = getUtcDateForZoneTime(
+            year,
+            month,
+            day,
+            Math.floor(rawWindows[0].startMin / 60),
+            rawWindows[0].startMin % 60,
+            0,
+            targetTimeZone
+        );
+        const lastEnd = getUtcDateForZoneTime(
+            year,
+            month,
+            day,
+            Math.floor(rawWindows[rawWindows.length - 1].endMin / 60),
+            rawWindows[rawWindows.length - 1].endMin % 60,
+            0,
+            targetTimeZone
+        );
+
+        const activeBookings = await Booking.find({
+            $and: [
+                {
+                    $or: [
+                        { workerId: resolvedWorkerUserId },
+                        { workerId: workerProfile._id },
+                    ],
+                },
+                {
+                    bookingStatus: { $in: ACTIVE_BOOKING_STATUSES },
+                },
+                {
+                    $or: [
+                        { expiresAt: { $exists: false } },
+                        { expiresAt: null },
+                        { expiresAt: { $gt: now } },
+                    ],
+                },
+            ],
+            scheduledStart: { $lt: new Date(lastEnd.getTime() + bufferMs) },
+            scheduledEnd: { $gt: new Date(firstStart.getTime() - bufferMs) },
+        }).select('scheduledStart scheduledEnd bookingStatus');
+
+        let sharedPricePreview = null;
+        if (serviceCategoryId) {
+            try {
+                const firstWin = rawWindows[0];
+                const sampleStart = getUtcDateForZoneTime(
+                    year,
+                    month,
+                    day,
+                    Math.floor(firstWin.startMin / 60),
+                    firstWin.startMin % 60,
+                    0,
+                    targetTimeZone
+                );
+                const sampleEnd = getUtcDateForZoneTime(
+                    year,
+                    month,
+                    day,
+                    Math.floor(firstWin.endMin / 60),
+                    firstWin.endMin % 60,
+                    0,
+                    targetTimeZone
+                );
+                sharedPricePreview = await PricingService.calculatePrice({
+                    workerId: resolvedWorkerUserId,
+                    serviceCategoryId,
+                    scheduledStart: sampleStart,
+                    scheduledEnd: sampleEnd,
+                    pricingType: 'HOURLY',
+                });
+            } catch {
+                sharedPricePreview = null;
+            }
+        }
+
+        const slots = rawWindows.map((win) => {
+            const slotStart = getUtcDateForZoneTime(
+                year,
+                month,
+                day,
+                Math.floor(win.startMin / 60),
+                win.startMin % 60,
+                0,
+                targetTimeZone
+            );
+            const slotEnd = getUtcDateForZoneTime(
+                year,
+                month,
+                day,
+                Math.floor(win.endMin / 60),
+                win.endMin % 60,
+                0,
+                targetTimeZone
+            );
+
+            const isPast = slotStart.getTime() < now.getTime() + 60000;
+            const isBlocked = (workerProfile.blockedRanges || []).some((br) => {
+                const bStart = new Date(br.start).getTime();
+                const bEnd = new Date(br.end).getTime();
+                return slotStart.getTime() < bEnd && slotEnd.getTime() > bStart;
+            });
+
+            const bufferedStartMs = slotStart.getTime() - bufferMs;
+            const bufferedEndMs = slotEnd.getTime() + bufferMs;
+            const hasBookingConflict = activeBookings.some((booking) => {
+                const bStart = new Date(booking.scheduledStart).getTime();
+                const bEnd = new Date(booking.scheduledEnd).getTime();
+                return bStart < bufferedEndMs && bEnd > bufferedStartMs;
+            });
+
+            const available = !isPast && !isBlocked && !hasBookingConflict;
+            let reason;
+            if (isPast) reason = 'Time has already passed';
+            else if (isBlocked) reason = 'Worker has blocked this time slot';
+            else if (hasBookingConflict) reason = 'Already booked or within buffer window';
+
+            return {
+                time: win.startTime,
+                endTime: win.endTime,
+                label: win.label,
+                startIso: slotStart.toISOString(),
+                endIso: slotEnd.toISOString(),
+                durationHours: slotDurationHours,
+                available,
+                isPast,
+                reason,
+                pricePreview: available ? sharedPricePreview : undefined,
+            };
+        });
+
+        return {
+            workerId: String(resolvedWorkerUserId),
+            date: targetDateStr,
+            timezone: targetTimeZone,
+            slotDurationHours,
+            bufferMinutes,
+            unavailableReason: null,
+            slots,
         };
     }
 

@@ -824,6 +824,190 @@ async function main(){
     assert.equal(JSON.stringify(res.body).includes('must-not-be-returned'), false);
   });
   await test('booking DTO masks email and phone',async()=>{const res=await request(app).get(`/api/v1/bookings/${bookingId}`).set(authHeaderFor(customer));const text=JSON.stringify(res.body);assert.ok(!text.includes(customer.email)&&!text.includes(customer.phone)&&!text.includes(worker.email));});
+
+  // 3-hour slot generation, multi-range, disabled day, buffer conflicts, and concurrent slot booking
+  const slotWorker = await createApprovedWorker({ category });
+  const futureBase = new Date(Date.now() + 10 * 86400000);
+  const futureDateStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(futureBase);
+  const [fY, fM, fD] = futureDateStr.split('-').map(Number);
+  const weekdayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const targetWeekday = weekdayMap[new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short' }).format(new Date(Date.UTC(fY, fM - 1, fD, 6, 30)))];
+
+  await test('3-hour slot generation from 08:00-20:00 and incomplete range omission', async () => {
+    await WorkerProfile.findOneAndUpdate(
+      { userId: slotWorker._id },
+      {
+        $set: {
+          timezone: 'Asia/Kolkata',
+          bufferMinutes: 30,
+          availability: Array.from({ length: 7 }, (_, d) => ({
+            day: d,
+            start: '08:00',
+            end: '20:00',
+            isWorking: true,
+          })),
+        },
+      }
+    );
+
+    const res = await request(app).get('/api/v1/bookings/availability/slots').query({
+      workerId: slotWorker._id.toString(),
+      date: futureDateStr,
+      serviceCategoryId: category._id.toString(),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.slots.length, 4);
+    assert.deepEqual(
+      res.body.slots.map((s) => s.label),
+      ['08:00 AM – 11:00 AM', '11:00 AM – 02:00 PM', '02:00 PM – 05:00 PM', '05:00 PM – 08:00 PM']
+    );
+
+    // Shorter than 3 hours (08:00 - 10:30) produces 0 slots; 08:00 - 13:00 produces 1 slot
+    await WorkerProfile.findOneAndUpdate(
+      { userId: slotWorker._id },
+      { $set: { 'availability.$[el].start': '08:00', 'availability.$[el].end': '10:30' } },
+      { arrayFilters: [{ 'el.day': targetWeekday }] }
+    );
+    const shortRes = await request(app).get('/api/v1/bookings/availability/slots').query({
+      workerId: slotWorker._id.toString(),
+      date: futureDateStr,
+    });
+    assert.equal(shortRes.status, 200);
+    assert.equal(shortRes.body.slots.length, 0);
+  });
+
+  await test('multiple working-hour ranges in one day generate separate 3-hour slots', async () => {
+    const multiAvail = Array.from({ length: 7 }, (_, d) =>
+      d === targetWeekday
+        ? {
+            day: d,
+            start: '08:00',
+            end: '20:00',
+            isWorking: true,
+            ranges: [
+              { start: '08:00', end: '11:00' },
+              { start: '14:00', end: '20:00' },
+            ],
+          }
+        : { day: d, start: '09:00', end: '18:00', isWorking: true }
+    );
+    await WorkerProfile.collection.updateOne(
+      { userId: slotWorker._id },
+      { $set: { availability: multiAvail } }
+    );
+
+    const res = await request(app).get('/api/v1/bookings/availability/slots').query({
+      workerId: slotWorker._id.toString(),
+      date: futureDateStr,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(
+      res.body.slots.map((s) => s.label),
+      ['08:00 AM – 11:00 AM', '02:00 PM – 05:00 PM', '05:00 PM – 08:00 PM']
+    );
+  });
+
+  await test('disabled working day returns empty slots', async () => {
+    const disabledAvail = Array.from({ length: 7 }, (_, d) => ({
+      day: d,
+      start: '08:00',
+      end: '20:00',
+      isWorking: d !== targetWeekday,
+    }));
+    await WorkerProfile.findOneAndUpdate(
+      { userId: slotWorker._id },
+      { $set: { availability: disabledAvail } }
+    );
+
+    const res = await request(app).get('/api/v1/bookings/availability/slots').query({
+      workerId: slotWorker._id.toString(),
+      date: futureDateStr,
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.slots.length, 0);
+    assert.equal(res.body.unavailableReason, 'WORKER_NOT_WORKING_TODAY');
+  });
+
+  await test('booked slots and buffer conflicts are excluded and concurrent bookings conflict cleanly', async () => {
+    const fullDayAvail = Array.from({ length: 7 }, (_, d) => ({
+      day: d,
+      start: '08:00',
+      end: '20:00',
+      isWorking: true,
+    }));
+    await WorkerProfile.findOneAndUpdate(
+      { userId: slotWorker._id },
+      { $set: { availability: fullDayAvail, bufferMinutes: 30 } }
+    );
+
+    const slotsRes1 = await request(app).get('/api/v1/bookings/availability/slots').query({
+      workerId: slotWorker._id.toString(),
+      date: futureDateStr,
+      serviceCategoryId: category._id.toString(),
+    });
+    assert.equal(slotsRes1.status, 200);
+    const slot0 = slotsRes1.body.slots[0]; // 08:00 AM - 11:00 AM
+    const slot1 = slotsRes1.body.slots[1]; // 11:00 AM - 02:00 PM (overlaps 30-min buffer after slot0!)
+    const slot2 = slotsRes1.body.slots[2]; // 02:00 PM - 05:00 PM (outside 30-min buffer)
+
+    // Book slot0 -> should succeed
+    const bookSlot0 = await request(app)
+      .post('/api/v1/bookings')
+      .set(authHeaderFor(customer))
+      .send({
+        workerId: slotWorker._id.toString(),
+        serviceCategoryId: category._id.toString(),
+        serviceAddress: '123 Slot Test Avenue',
+        scheduledStart: slot0.startIso,
+        scheduledEnd: slot0.endIso,
+        pricingType: 'HOURLY',
+        bookingType: 'SCHEDULED',
+      });
+    assert.equal(bookSlot0.status, 201);
+
+    // Refresh slots: slot0 (booked) AND slot1 (within 30-min buffer after 11:00 AM) must be unavailable; slot2 must remain available
+    const slotsRes2 = await request(app).get('/api/v1/bookings/availability/slots').query({
+      workerId: slotWorker._id.toString(),
+      date: futureDateStr,
+      serviceCategoryId: category._id.toString(),
+    });
+    assert.equal(slotsRes2.status, 200);
+    assert.equal(slotsRes2.body.slots[0].available, false);
+    assert.equal(slotsRes2.body.slots[1].available, false);
+    assert.equal(slotsRes2.body.slots[2].available, true);
+
+    // Concurrent booking attempts by two customers for slot2: 1 succeeds (201), 1 conflicts (409)
+    const concurrentPayloads = [
+      request(app)
+        .post('/api/v1/bookings')
+        .set(authHeaderFor(customer))
+        .send({
+          workerId: slotWorker._id.toString(),
+          serviceCategoryId: category._id.toString(),
+          serviceAddress: '124 Slot Test Avenue',
+          scheduledStart: slot2.startIso,
+          scheduledEnd: slot2.endIso,
+          pricingType: 'HOURLY',
+          bookingType: 'SCHEDULED',
+        }),
+      request(app)
+        .post('/api/v1/bookings')
+        .set(authHeaderFor(otherCustomer))
+        .send({
+          workerId: slotWorker._id.toString(),
+          serviceCategoryId: category._id.toString(),
+          serviceAddress: '125 Slot Test Avenue',
+          scheduledStart: slot2.startIso,
+          scheduledEnd: slot2.endIso,
+          pricingType: 'HOURLY',
+          bookingType: 'SCHEDULED',
+        }),
+    ];
+    const concurrentResults = await Promise.all(concurrentPayloads);
+    const statuses = concurrentResults.map((r) => r.status).sort();
+    assert.deepEqual(statuses, [201, 409]);
+  });
+
   console.log(`BOOKING_TESTS_EXECUTED=${passed+failed} BOOKING_TESTS_PASSED=${passed} BOOKING_TESTS_FAILED=${failed}`);
   if(failed) throw new Error(failures.join('\n'));
  } finally { resetRazorpayInstance(); await stopTestEnvironment(); }

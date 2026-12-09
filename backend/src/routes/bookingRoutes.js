@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
     checkAvailability,
+    getAvailabilitySlots,
     createBooking,
     updateBookingPaymentMethod,
     createCustomWork,
@@ -33,6 +34,7 @@ const router = Router();
 
 // Availability Check (Public / Accessible during booking flow)
 router.post('/availability/check', checkAvailability);
+router.get('/availability/slots', getAvailabilitySlots);
 
 router.use(authMiddleware);
 

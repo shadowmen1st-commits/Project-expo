@@ -97,6 +97,53 @@ export const checkAvailability = async (req, res, next) => {
 };
 
 /**
+ * Get Generated 3-Hour Booking Slots for a Worker & Date
+ * GET /api/v1/bookings/availability/slots?workerId=...&date=YYYY-MM-DD&serviceCategoryId=...
+ */
+export const getAvailabilitySlots = async (req, res, next) => {
+    try {
+        const workerId = String(req.query.workerId || '').trim();
+        const date = String(req.query.date || '').trim();
+        const serviceCategoryId = req.query.serviceCategoryId ? String(req.query.serviceCategoryId).trim() : undefined;
+        const rawHours = req.query.slotDurationHours !== undefined ? Number(req.query.slotDurationHours) : 3;
+        const slotDurationHours = Number.isFinite(rawHours) && rawHours > 0 ? rawHours : 3;
+
+        if (!workerId || !date) {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'INVALID_AVAILABILITY_REQUEST',
+                message: 'workerId and date (YYYY-MM-DD) are required.',
+            });
+            return;
+        }
+
+        const result = await AvailabilityService.getDailyBookingSlots({
+            workerId,
+            date,
+            serviceCategoryId,
+            slotDurationHours,
+        });
+
+        res.status(200).json({
+            success: true,
+            ...result,
+        });
+    } catch (error) {
+        if (error.statusCode) {
+            res.status(error.statusCode).json({
+                success: false,
+                statusCode: error.statusCode,
+                errorCode: error.errorCode || 'AVAILABILITY_ERROR',
+                message: error.message,
+            });
+            return;
+        }
+        next(error);
+    }
+};
+
+/**
  * Create New Secure Booking with Atomic Server PriceQuote Consumption
  * POST /api/v1/bookings
  */

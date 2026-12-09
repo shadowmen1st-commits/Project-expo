@@ -1,11 +1,20 @@
 import { Schema, model } from 'mongoose';
 
+const workingRangeSchema = new Schema(
+    {
+        start: { type: String, required: true },
+        end: { type: String, required: true },
+    },
+    { _id: false }
+);
+
 const availabilitySlotSchema = new Schema(
     {
         day: { type: Number, required: true, min: 0, max: 6 },
         start: { type: String, required: true, default: '09:00' },
         end: { type: String, required: true, default: '18:00' },
         isWorking: { type: Boolean, default: true },
+        ranges: { type: [workingRangeSchema], default: undefined },
     },
     { _id: false }
 );
