@@ -23,6 +23,8 @@ import AvailabilityService from '../services/availabilityService.js';
 import BookingStatusTransitionService from '../services/BookingStatusTransitionService.js';
 import WorkerProfile from '../models/WorkerProfile.js';
 import ServiceCategory from '../models/ServiceCategory.js';
+import ServiceSubcategory from '../models/ServiceSubcategory.js';
+import { getWorkerServiceCategoryIds } from '../utils/workerServiceCategories.js';
 import { toSafeBookingDTO } from '../utils/dto.js';
 
 /**
@@ -309,13 +311,41 @@ export const createBooking = async (req, res, next) => {
 
         // 0. Validate Service Status (Admin Controlled)
         const serviceCat = await ServiceCategory.findById(serviceCategoryId);
-        if (!serviceCat || serviceCat.status !== 'ACTIVE' || serviceCat.isActive === false) {
+        if (!serviceCat || serviceCat.status !== 'ACTIVE' || serviceCat.isActive === false || serviceCat.deletedAt) {
             res.status(400).json({
                 statusCode: 400,
                 errorCode: 'SERVICE_NOT_AVAILABLE',
                 message: 'This service is currently unavailable or inactive.',
             });
             return;
+        }
+        let selectedSubcategory = null;
+        const hasConfiguredSubcategories = await ServiceSubcategory.exists({ categoryId: serviceCat._id });
+        if (!validatedData.subcategoryId && hasConfiguredSubcategories) {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'SUBCATEGORY_REQUIRED',
+                message: 'Select an active subcategory before booking this service.',
+            });
+            return;
+        }
+        if (validatedData.subcategoryId) {
+            selectedSubcategory = await ServiceSubcategory.findOne({
+                _id: validatedData.subcategoryId,
+                categoryId: serviceCat._id,
+                status: 'ACTIVE',
+                isActive: true,
+            });
+            if (!selectedSubcategory) {
+                res.status(400).json({
+                    success: false,
+                    statusCode: 400,
+                    errorCode: 'SUBCATEGORY_NOT_AVAILABLE',
+                    message: 'The selected subcategory is inactive or does not belong to this category.',
+                });
+                return;
+            }
         }
 
         // Address & Pincode Validation
@@ -416,6 +446,16 @@ export const createBooking = async (req, res, next) => {
                 statusCode: 400,
                 errorCode: 'WORKER_NOT_AVAILABLE',
                 message: 'Target worker is not verified or approved to accept bookings.',
+            });
+            return;
+        }
+        const configuredCategoryIds = getWorkerServiceCategoryIds(workerProfile);
+        if (!configuredCategoryIds.some((offeredId) => String(offeredId) === String(serviceCat._id))) {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'WORKER_SERVICE_MISMATCH',
+                message: 'This worker does not offer the selected service category.',
             });
             return;
         }
@@ -529,6 +569,9 @@ export const createBooking = async (req, res, next) => {
             customerId: user.userId,
             workerId,
             serviceCategoryId,
+            subcategoryId: selectedSubcategory?._id,
+            subcategoryName: selectedSubcategory?.name,
+            workDescription: validatedData.workDescription,
             serviceAddress: finalServiceAddress,
             addressSnapshot: finalAddressSnapshot,
             scheduledStart: startDate,

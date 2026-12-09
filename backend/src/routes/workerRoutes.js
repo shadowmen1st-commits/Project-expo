@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { submitOnboarding, updateLocation, searchWorkers, getWorkerProfile, getWorkerAvailableJobs, applyForJob, getWorkerApplications, getWorkerAssignments } from '../controllers/workerController.js';
+import { submitOnboarding, updateLocation, searchWorkers, getWorkerProfile, getWorkerServiceCategories, getWorkerAvailableJobs, applyForJob, getWorkerApplications, getWorkerAssignments } from '../controllers/workerController.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { requirePermission, requireRole } from '../middleware/rbac.js';
 import { createWorkerPayoutAccount, listWorkerPayoutAccounts, getWorkerPayoutAccount, setDefaultWorkerPayoutAccount, validateWorkerPayoutAccount, disableWorkerPayoutAccount, createWorkerPayout, listWorkerPayouts, getWorkerPayout } from '../controllers/payoutController.js';
@@ -14,6 +14,7 @@ const requireWorkerOrCompanyRole = requireRole('WORKER', 'COMPANY');
 // Public routes
 router.get('/search', searchWorkers);
 router.get('/profile/:id', getWorkerProfile);
+router.get('/:workerId/service-categories', getWorkerServiceCategories);
 router.get('/:workerId/reviews', publicList);
 router.get('/:workerId/rating-summary', summary);
 // Authenticated routes

@@ -77,10 +77,9 @@ export const WorkerOnboarding = () => {
 
     const fetchCategories = async () => {
         try {
-            const res = await api.get('/admin/categories/all');
-            if (res.data.success) {
-                setCategories(res.data.categories || []);
-            }
+            const res = await api.get('/categories');
+            const list = Array.isArray(res.data) ? res.data : res.data.categories || res.data.data || [];
+            setCategories(list.filter(category => category.status === 'ACTIVE' && category.isActive !== false));
         } catch (err) {
             console.error('Failed to load categories', err);
         }
@@ -115,8 +114,14 @@ export const WorkerOnboarding = () => {
                 // Pre-fill professional details
                 if (profile.bio) setBio(profile.bio);
                 if (profile.yearsOfExperience) setYearsOfExperience(profile.yearsOfExperience);
-                if (profile.primaryServiceCategoryId) setPrimaryServiceCategoryId(profile.primaryServiceCategoryId);
-                if (profile.serviceCategoryIds) setSelectedCategoryIds(profile.serviceCategoryIds);
+                const profileCategoryIds = (profile.serviceCategoryIds || []).map(category =>
+                    typeof category === 'object' ? String(category._id || category.id || '') : String(category)
+                ).filter(Boolean);
+                if (profile.primaryServiceCategoryId && !profileCategoryIds.includes(String(profile.primaryServiceCategoryId))) {
+                    profileCategoryIds.unshift(String(profile.primaryServiceCategoryId));
+                }
+                setSelectedCategoryIds([...new Set(profileCategoryIds)]);
+                setPrimaryServiceCategoryId(profile.primaryServiceCategoryId || profileCategoryIds[0] || '');
                 if (profile.skills) setSkillsText(profile.skills.join(', '));
                 if (profile.languages) setLanguagesText(profile.languages.join(', '));
                 if (profile.hourlyRate) setHourlyRate(profile.hourlyRate / 100);
@@ -833,25 +838,37 @@ export const WorkerOnboarding = () => {
                                 <h3 className="text-lg font-bold text-[#1C1917] flex items-center gap-2">
                                     <ShieldCheck className="w-5 h-5 text-[#EAB308]"/> Service Category Setup
                                 </h3>
-                                <p className="text-xs text-[#78716C] mt-1">Select your primary category. Requirements will adapt dynamically.</p>
+                                <p className="text-xs text-[#78716C] mt-1">Select every service you offer. Your first selected service is your primary category.</p>
                             </div>
 
                             <div>
-                                <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#57534E] mb-2.5">Primary Category</label>
+                                <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#57534E] mb-2.5">Services Offered</label>
                                 <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                                     {categories.map((cat) => (
                                         <button
                                             key={cat._id}
                                             type="button"
-                                            onClick={() => setPrimaryServiceCategoryId(cat._id)}
+                                            onClick={() => {
+                                                const isSelected = selectedCategoryIds.includes(cat._id);
+                                                const nextIds = isSelected
+                                                    ? selectedCategoryIds.filter(id => id !== cat._id)
+                                                    : [...selectedCategoryIds, cat._id];
+                                                setSelectedCategoryIds(nextIds);
+                                                setPrimaryServiceCategoryId(current =>
+                                                    isSelected
+                                                        ? (current === cat._id ? nextIds[0] || '' : current)
+                                                        : (current || cat._id)
+                                                );
+                                            }}
                                             className={`p-4 border rounded-2xl text-left transition-all flex flex-col justify-between cursor-pointer ${
-                                                primaryServiceCategoryId === cat._id 
+                                                selectedCategoryIds.includes(cat._id)
                                                     ? 'border-[#EAB308] bg-[#FEFCE8] text-[#EAB308]' 
                                                     : 'border-[#E7E0D8] bg-white hover:border-[#DCD4C8]'
                                             }`}
                                         >
                                             <span className="font-bold text-sm">{cat.name}</span>
                                             <span className="text-[10px] text-[#78716C] mt-1 line-clamp-1">{cat.description}</span>
+                                            {primaryServiceCategoryId === cat._id ? <span className="text-[9px] font-bold uppercase mt-2">Primary</span> : null}
                                         </button>
                                     ))}
                                 </div>

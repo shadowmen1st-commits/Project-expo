@@ -34,6 +34,12 @@ import {
     updateEmergencyContact,
     toggleEmergencyContactStatus,
 } from '../controllers/emergencyContactController.js';
+import {
+    createSubcategory,
+    getAdminSubcategories,
+    setSubcategoryStatus,
+    updateSubcategory,
+} from '../controllers/subcategoryController.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -73,6 +79,10 @@ router.patch('/categories/:categoryId/status', requirePermission('categories.man
 router.patch('/categories/:id/status', requirePermission('categories.manage'), setCategoryStatus);
 router.delete('/categories/:categoryId', requirePermission('categories.manage'), deleteCategory);
 router.delete('/categories/:id', requirePermission('categories.manage'), deleteCategory);
+router.get('/subcategories', requirePermission('categories.manage'), getAdminSubcategories);
+router.post('/subcategories', requirePermission('categories.manage'), createSubcategory);
+router.patch('/subcategories/:subcategoryId', requirePermission('categories.manage'), updateSubcategory);
+router.patch('/subcategories/:subcategoryId/status', requirePermission('categories.manage'), setSubcategoryStatus);
 router.post('/commissions', requirePermission('commissions.manage'), createCommissionRule);
 router.get('/commissions', requirePermission('commissions.manage'), getCommissionRules);
 

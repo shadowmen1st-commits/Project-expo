@@ -5,6 +5,7 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  TextInput,
   KeyboardAvoidingView,
   Platform,
   Modal,
@@ -49,6 +50,21 @@ export interface SlotAvailability {
   isPast?: boolean;
   pricePreview?: any;
 }
+
+type BookingCategory = {
+  id?: string;
+  _id?: string;
+  name: string;
+  [key: string]: any;
+};
+
+type BookingSubcategory = {
+  id?: string;
+  _id?: string;
+  categoryId?: string;
+  name: string;
+  description?: string;
+};
 
 type AvailabilityServiceLocation = {
   latitude?: number;
@@ -190,11 +206,11 @@ export function getCurrentISTDateAndTime(): { dateStr: string; timeStr: string; 
 }
 
 export default function CreateBookingScreen() {
-  const { workerId, bookingType, mode, subcategory, categoryName, category } = useLocalSearchParams();
+  const { workerId, bookingType, mode, category, subcategoryId, workDescription: workDescriptionParam } = useLocalSearchParams();
   const router = useRouter();
   const rawCategoryId = Array.isArray(category) ? category[0] : category;
-  const rawSubcategory = Array.isArray(subcategory) ? subcategory[0] : subcategory;
-  const rawCategoryName = Array.isArray(categoryName) ? categoryName[0] : categoryName;
+  const rawSubcategoryId = Array.isArray(subcategoryId) ? subcategoryId[0] : subcategoryId;
+  const rawWorkDescription = Array.isArray(workDescriptionParam) ? workDescriptionParam[0] : workDescriptionParam;
   const { user } = useAuth();
   const {
     city: detectedCity,
@@ -212,9 +228,15 @@ export default function CreateBookingScreen() {
   const canonicalParamId = getCanonicalWorkerId(rawWorkerId);
 
   const [worker, setWorker] = useState<any>(null);
-  const [categories, setCategories] = useState<any[]>([]);
+  const [categories, setCategories] = useState<BookingCategory[]>([]);
+  const [categoryLoading, setCategoryLoading] = useState(true);
+  const [categoryLoadError, setCategoryLoadError] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(rawCategoryId || '');
-  const [selectedCategoryName, setSelectedCategoryName] = useState<string>(rawCategoryName || '');
+  const [subcategories, setSubcategories] = useState<BookingSubcategory[]>([]);
+  const [subcategoriesLoading, setSubcategoriesLoading] = useState(false);
+  const [subcategoriesError, setSubcategoriesError] = useState('');
+  const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string>(rawSubcategoryId || '');
+  const [workDescription, setWorkDescription] = useState(rawWorkDescription || '');
 
   // Default to tomorrow's date in Asia/Kolkata
   const defaultDate = getTomorrowISTDateString();
@@ -306,8 +328,6 @@ export default function CreateBookingScreen() {
   startTimeRef.current = startTime;
   const workerRef = useRef(worker);
   workerRef.current = worker;
-  const categoriesRef = useRef(categories);
-  categoriesRef.current = categories;
   const locationSnapshotRef = useRef({
     selectedLat,
     selectedLng,
@@ -318,6 +338,7 @@ export default function CreateBookingScreen() {
     pincode,
     detectedPostalCode,
   });
+  const subcategoryRequestRef = useRef(0);
   locationSnapshotRef.current = {
     selectedLat,
     selectedLng,
@@ -341,14 +362,20 @@ export default function CreateBookingScreen() {
     return canonicalParamId;
   }, [canonicalParamId]);
 
-  // 1. Load Worker Profile and Service Categories
+  // 1. Load Worker Profile and this worker's active service categories.
   useEffect(() => {
+    let active = true;
     instantAvailabilityRequestRef.current += 1;
     slotAvailabilityRequestRef.current += 1;
     setLoadingWorker(true);
     setWorker(null);
     setSelectedCategoryId(rawCategoryId || '');
-    setSelectedCategoryName(rawCategoryName || '');
+    setCategories([]);
+    setCategoryLoading(true);
+    setCategoryLoadError('');
+    setSubcategories([]);
+    setSelectedSubcategoryId(rawSubcategoryId || '');
+    setWorkDescription(rawWorkDescription || '');
     const nextDay = new Date();
     nextDay.setDate(nextDay.getDate() + 1);
     setDate(nextDay.toISOString().split('T')[0]);
@@ -364,52 +391,60 @@ export default function CreateBookingScreen() {
 
     const initData = async () => {
       if (!canonicalParamId || !isValidObjectId(canonicalParamId)) {
-        setErrorMsg('Invalid worker ID. Please select a verified professional from the home screen.');
-        setLoadingWorker(false);
+        if (active) {
+          setErrorMsg('Invalid worker ID. Please select a verified professional from the home screen.');
+          setLoadingWorker(false);
+          setCategoryLoading(false);
+        }
         return;
       }
 
       try {
-        const [wRes, cRes] = await Promise.allSettled([
+        const [wRes, serviceCategoriesRes] = await Promise.allSettled([
           api.get(`/workers/profile/${canonicalParamId}`).catch(() => api.get(`/workers/${canonicalParamId}`)),
-          api.get('/categories'),
+          api.get(`/workers/${canonicalParamId}/service-categories`),
         ]);
 
+        if (!active) return;
         if (wRes.status === 'fulfilled' && wRes.value.data) {
           const wData = wRes.value.data.data || wRes.value.data.worker || wRes.value.data;
           setWorker(wData);
-          const catId = wData.serviceCategoryIds?.[0] || wData.primaryServiceCategoryId;
-          if (catId) {
-            setSelectedCategoryId((previous) => previous || String(catId));
-          }
-          if (wData.primaryCategoryName || wData.categoryName) {
-            setSelectedCategoryName(wData.primaryCategoryName || wData.categoryName);
-          }
         }
 
-        if (cRes.status === 'fulfilled' && cRes.value.data) {
-          const cats = Array.isArray(cRes.value.data)
-            ? cRes.value.data
-            : cRes.value.data.categories || cRes.value.data.data || [];
+        if (serviceCategoriesRes.status === 'fulfilled' && serviceCategoriesRes.value.data) {
+          const cats: BookingCategory[] = Array.isArray(serviceCategoriesRes.value.data.categories)
+            ? serviceCategoriesRes.value.data.categories
+            : [];
           setCategories(cats);
-          if (cats.length > 0) {
-            setSelectedCategoryId((prev) => prev || String(cats[0]._id || cats[0].id));
-            setSelectedCategoryName((prev) => prev || cats[0].name);
-          }
+          const requestedCategory = cats.find((item) => String(item._id || item.id) === rawCategoryId);
+          setSelectedCategoryId(String(requestedCategory?._id || requestedCategory?.id || cats[0]?._id || cats[0]?.id || ''));
+        } else {
+          setCategories([]);
+          setCategoryLoadError(
+            serviceCategoriesRes.status === 'rejected'
+              ? serviceCategoriesRes.reason?.response?.data?.message || 'Unable to load this professional’s service categories.'
+              : 'Unable to load this professional’s service categories.'
+          );
         }
       } catch (err) {
-        console.error('Error loading worker info:', err);
+        if (active) {
+          console.error('Error loading worker info:', err);
+          setCategoryLoadError('Unable to load this professional’s service categories.');
+        }
       } finally {
-        setLoadingWorker(false);
+        if (active) {
+          setLoadingWorker(false);
+          setCategoryLoading(false);
+        }
       }
     };
 
     initData();
-  }, [canonicalParamId, rawCategoryId, rawCategoryName]);
-
-  useEffect(() => {
-    if (rawCategoryId) setSelectedCategoryId(rawCategoryId);
-  }, [rawCategoryId]);
+    return () => {
+      active = false;
+      subcategoryRequestRef.current += 1;
+    };
+  }, [canonicalParamId, rawCategoryId, rawSubcategoryId, rawWorkDescription]);
 
   useEffect(() => {
     if (bookingMode !== 'INSTANT') return;
@@ -425,6 +460,51 @@ export default function CreateBookingScreen() {
   const selectedServiceCategory = categories.find(
     (item) => String(item._id || item.id) === selectedCategoryId
   );
+  const selectedCategoryName = selectedServiceCategory?.name || '';
+  const selectedCategoryIsOffered = Boolean(selectedServiceCategory);
+
+  useEffect(() => {
+    if (categoryLoading) return;
+    if (!selectedCategoryId || !selectedCategoryIsOffered) {
+      subcategoryRequestRef.current += 1;
+      return;
+    }
+
+    let active = true;
+    const requestId = ++subcategoryRequestRef.current;
+    setSubcategories([]);
+    setSubcategoriesLoading(true);
+    setSubcategoriesError('');
+
+    api.get(`/categories/${selectedCategoryId}/subcategories`)
+      .then((response) => {
+        if (!active || requestId !== subcategoryRequestRef.current) return;
+        const list: BookingSubcategory[] = Array.isArray(response.data?.subcategories)
+          ? response.data.subcategories
+          : [];
+        setSubcategories(list);
+        setSelectedSubcategoryId((current) =>
+          list.some((item) => String(item._id || item.id) === current) ? current : ''
+        );
+      })
+      .catch((error: any) => {
+        if (!active || requestId !== subcategoryRequestRef.current) return;
+        setSubcategoriesError(
+          error?.response?.data?.message || 'Unable to load active subcategories for this service.'
+        );
+      })
+      .finally(() => {
+        if (active && requestId === subcategoryRequestRef.current) {
+          setSubcategoriesLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      subcategoryRequestRef.current += 1;
+    };
+  }, [categoryLoading, selectedCategoryId, selectedCategoryIsOffered]);
+
   const instantEstimatedDuration = selectedServiceCategory
     ? Math.max(
         Number(selectedServiceCategory.minimumBookingDuration) || 1,
@@ -457,7 +537,8 @@ export default function CreateBookingScreen() {
             if (pending.instructions) setInstructions(pending.instructions);
             if (pending.addressType) setAddressType(pending.addressType);
             if (pending.selectedCategoryId) setSelectedCategoryId(pending.selectedCategoryId);
-            if (pending.selectedCategoryName) setSelectedCategoryName(pending.selectedCategoryName);
+            if (pending.selectedSubcategoryId) setSelectedSubcategoryId(pending.selectedSubcategoryId);
+            if (pending.workDescription) setWorkDescription(pending.workDescription);
             if (pending.selectedLat) setSelectedLat(pending.selectedLat);
             if (pending.selectedLng) setSelectedLng(pending.selectedLng);
             if (user) {
@@ -580,24 +661,11 @@ export default function CreateBookingScreen() {
   const checkSlotAvailability = useCallback(
     async (targetDate: string, targetDuration: number) => {
       const effectiveWorkerId = getSelectedWorkerId();
-      if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId) || !targetDate) return;
+      if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId) || !targetDate || !selectedCategoryIsOffered) return;
       const requestId = ++slotAvailabilityRequestRef.current;
 
-      const currentWorker = workerRef.current;
-      const currentCategories = categoriesRef.current;
       const serviceLocation = getAvailabilityServiceLocation(locationSnapshotRef.current);
-      const workerCatIds = Array.isArray(currentWorker?.serviceCategoryIds) && currentWorker.serviceCategoryIds.length > 0
-        ? currentWorker.serviceCategoryIds.map((c: any) => (typeof c === 'object' ? c._id || c.id : c)).filter(Boolean)
-        : [];
-
-      const effectiveCatId =
-        selectedCategoryId && isValidObjectId(selectedCategoryId)
-          ? selectedCategoryId
-          : workerCatIds.length > 0 && isValidObjectId(workerCatIds[0])
-          ? String(workerCatIds[0])
-          : currentCategories.length > 0 && isValidObjectId(currentCategories[0]._id || currentCategories[0].id)
-          ? String(currentCategories[0]._id || currentCategories[0].id)
-          : undefined;
+      const effectiveCatId = isValidObjectId(selectedCategoryId) ? selectedCategoryId : undefined;
 
       setCheckingAvailability(true);
       setAvailabilityWarning('');
@@ -653,6 +721,7 @@ export default function CreateBookingScreen() {
     [
       getSelectedWorkerId,
       selectedCategoryId,
+      selectedCategoryIsOffered,
       selectedLat,
       selectedLng,
       city,
@@ -668,11 +737,9 @@ export default function CreateBookingScreen() {
   const checkInstantAvailability = useCallback(
     async (targetDuration: number) => {
       const effectiveWorkerId = getSelectedWorkerId();
-      if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId)) return;
+      if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId) || !selectedCategoryIsOffered) return;
       const requestId = ++instantAvailabilityRequestRef.current;
 
-      const currentWorker = workerRef.current;
-      const currentCategories = categoriesRef.current;
       const loc = locationSnapshotRef.current;
       const serviceLocation = getAvailabilityServiceLocation(loc);
       if (!serviceLocation.city && !serviceLocation.postalCode && !(
@@ -685,21 +752,7 @@ export default function CreateBookingScreen() {
         return;
       }
 
-      const workerCatIds =
-        Array.isArray(currentWorker?.serviceCategoryIds) && currentWorker.serviceCategoryIds.length > 0
-          ? currentWorker.serviceCategoryIds
-              .map((c: any) => (typeof c === 'object' ? c._id || c.id : c))
-              .filter(Boolean)
-          : [];
-
-      const effectiveCatId =
-        selectedCategoryId && isValidObjectId(selectedCategoryId)
-          ? selectedCategoryId
-          : workerCatIds.length > 0 && isValidObjectId(workerCatIds[0])
-          ? String(workerCatIds[0])
-          : currentCategories.length > 0 && isValidObjectId(currentCategories[0]._id || currentCategories[0].id)
-          ? String(currentCategories[0]._id || currentCategories[0].id)
-          : undefined;
+      const effectiveCatId = isValidObjectId(selectedCategoryId) ? selectedCategoryId : undefined;
 
       setCheckingInstantAvailability(true);
       setInstantAvailabilityMsg('');
@@ -752,6 +805,7 @@ export default function CreateBookingScreen() {
     [
       getSelectedWorkerId,
       selectedCategoryId,
+      selectedCategoryIsOffered,
       selectedLat,
       selectedLng,
       city,
@@ -771,6 +825,7 @@ export default function CreateBookingScreen() {
 
   useEffect(() => {
     if (loadingWorker || !canonicalParamId || !loadedWorkerKey) return;
+    if (!selectedCategoryIsOffered) return;
     if (bookingMode === 'INSTANT') {
       if (!activeInstantDuration) return;
       void checkInstantAvailability(activeInstantDuration);
@@ -790,6 +845,7 @@ export default function CreateBookingScreen() {
     activeScheduledDuration,
     canonicalParamId,
     loadedWorkerKey,
+    selectedCategoryIsOffered,
     checkInstantAvailability,
     checkSlotAvailability,
   ]);
@@ -867,13 +923,13 @@ export default function CreateBookingScreen() {
 
     // 3. Category ID validation
     let effectiveCatId = selectedCategoryId;
-    if (!effectiveCatId || !isValidObjectId(effectiveCatId)) {
-      if (categories.length > 0 && isValidObjectId(categories[0]._id || categories[0].id)) {
-        effectiveCatId = String(categories[0]._id || categories[0].id);
-      } else {
-        setErrorMsg('Select a service category before confirming this booking.');
-        return;
-      }
+    if (!effectiveCatId || !isValidObjectId(effectiveCatId) || !selectedCategoryIsOffered) {
+      setErrorMsg('Select a service category offered by this professional before confirming.');
+      return;
+    }
+    if (!selectedSubcategoryId || !subcategories.some((item) => String(item._id || item.id) === selectedSubcategoryId)) {
+      setErrorMsg('Select an active subcategory before confirming this booking.');
+      return;
     }
 
     // 4. Date & Time validation and parsing
@@ -933,6 +989,8 @@ export default function CreateBookingScreen() {
         workerId: String(effectiveWorkerId),
         selectedCategoryId: String(effectiveCatId),
         selectedCategoryName,
+        selectedSubcategoryId,
+        workDescription: workDescription.trim(),
         bookingMode,
         date: finalDate,
         startTime: finalTime,
@@ -987,6 +1045,8 @@ export default function CreateBookingScreen() {
       const quoteRes = await api.post('/pricing/quote', {
         workerId: String(effectiveWorkerId),
         serviceCategoryId: String(effectiveCatId),
+        subcategoryId: selectedSubcategoryId,
+        workDescription: workDescription.trim() || undefined,
         scheduledStart: startIso,
         scheduledEnd: endIso,
         pricingType: 'HOURLY',
@@ -1050,16 +1110,13 @@ export default function CreateBookingScreen() {
             : {}),
           source: locationSource === 'GPS' ? 'GPS' : 'MANUAL',
         },
-        customerNotes:
-          instructions.trim() ||
-          (rawSubcategory
-            ? `Service: ${rawCategoryName ? `${rawCategoryName} — ` : ''}${rawSubcategory}`
-            : 'SHADOWMEN Mobile Service Request'),
+        customerNotes: instructions.trim() || 'SHADOWMEN Mobile Service Request',
       };
 
       console.log('[BOOKING_CREATE_REQUEST]', {
         workerId: effectiveWorkerId,
         serviceCategoryId: effectiveCatId,
+        subcategoryId: selectedSubcategoryId,
         bookingType: bookingMode,
         scheduledStart: quotedStart,
         scheduledEnd: quotedEnd,
@@ -1305,25 +1362,72 @@ export default function CreateBookingScreen() {
           {/* Service Category Selection */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>1. Select Service Category</Text>
-            {rawSubcategory ? (
-              <View style={styles.subcategoryPill}>
-                <Ionicons name="pricetag-outline" size={13} color={colors.accentDark} />
-                <Text style={styles.subcategoryPillText}>
-                  {rawCategoryName ? `${rawCategoryName} • ` : ''}
-                  {rawSubcategory}
-                </Text>
-              </View>
-            ) : null}
             <CategorySelector
               categoriesList={categories}
+              loading={categoryLoading}
+              emptyMessage={categoryLoadError || 'This worker has not added any services yet.'}
               selectedCategoryId={selectedCategoryId}
-              selectedCategoryName={selectedCategoryName}
+              error={categoryLoadError}
               onSelect={(cat) => {
-                setSelectedCategoryId(String(cat._id || cat.id));
-                setSelectedCategoryName(cat.name);
+                const nextCategoryId = String(cat._id || cat.id);
+                if (nextCategoryId !== selectedCategoryId) {
+                  setSelectedSubcategoryId('');
+                  setWorkDescription('');
+                }
+                setSelectedCategoryId(nextCategoryId);
                 setServerPricePreview(null);
               }}
             />
+            {selectedCategoryIsOffered ? (
+              <View style={styles.subcategorySection}>
+                <Text style={styles.subcategoryLabel}>SUBCATEGORY *</Text>
+                {subcategoriesLoading ? (
+                  <View style={styles.subcategoryLoading}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={styles.subcategoryHint}>Loading active service options...</Text>
+                  </View>
+                ) : subcategoriesError ? (
+                  <Text style={styles.subcategoryError}>{subcategoriesError}</Text>
+                ) : subcategories.length === 0 ? (
+                  <Text style={styles.subcategoryHint}>
+                    No active subcategories are available for this service, so booking is currently unavailable.
+                  </Text>
+                ) : (
+                  <View style={styles.subcategoryOptions}>
+                    {subcategories.map((item) => {
+                      const itemId = String(item._id || item.id || '');
+                      const isSelected = itemId === selectedSubcategoryId;
+                      return (
+                        <TouchableOpacity
+                          key={itemId}
+                          style={[styles.subcategoryOption, isSelected && styles.subcategoryOptionSelected]}
+                          onPress={() => setSelectedSubcategoryId(itemId)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isSelected }}
+                        >
+                          <Text style={[styles.subcategoryOptionText, isSelected && styles.subcategoryOptionTextSelected]}>
+                            {item.name}
+                          </Text>
+                          {isSelected ? <Ionicons name="checkmark-circle" size={18} color={colors.primaryDark} /> : null}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
+                <Text style={styles.subcategoryLabel}>DESCRIBE YOUR WORK (OPTIONAL)</Text>
+                <TextInput
+                  style={styles.workDescriptionInput}
+                  value={workDescription}
+                  onChangeText={setWorkDescription}
+                  placeholder="Add details that will help the professional prepare"
+                  placeholderTextColor={colors.textMuted}
+                  multiline
+                  maxLength={2000}
+                  textAlignVertical="top"
+                  accessibilityLabel="Describe your work"
+                />
+              </View>
+            ) : null}
           </View>
 
           {/* Instant Booking OR Schedule Date & Time */}
@@ -1726,6 +1830,12 @@ export default function CreateBookingScreen() {
           disabled={
             submitting ||
             loadingWorker ||
+            categoryLoading ||
+            categories.length === 0 ||
+            !selectedCategoryIsOffered ||
+            subcategoriesLoading ||
+            subcategories.length === 0 ||
+            !selectedSubcategoryId ||
             !isLoadedWorkerForRoute ||
             !hasServerPrice ||
             (bookingMode === 'SCHEDULED' && checkingAvailability) ||
@@ -2658,22 +2768,72 @@ const styles = StyleSheet.create({
     fontWeight: typography.weights.bold,
     color: colors.accentDark,
   },
-  subcategoryPill: {
+  subcategorySection: {
+    marginTop: spacing.md,
+  },
+  subcategoryLabel: {
+    fontSize: typography.sizes.xs,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+    marginBottom: spacing.xs,
+  },
+  subcategoryLoading: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 6,
-    backgroundColor: colors.accentLight,
-    borderWidth: 1,
-    borderColor: '#FED7AA',
-    borderRadius: radius.full,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+  },
+  subcategoryHint: {
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
     marginBottom: spacing.sm,
   },
-  subcategoryPillText: {
-    fontSize: 11.5,
+  subcategoryError: {
+    fontSize: typography.sizes.xs,
+    color: colors.error,
+    marginBottom: spacing.sm,
+  },
+  subcategoryOptions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  subcategoryOption: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  subcategoryOptionSelected: {
+    borderColor: colors.primaryDark,
+    backgroundColor: colors.primaryLight,
+  },
+  subcategoryOptionText: {
+    fontSize: typography.sizes.xs,
+    color: colors.textPrimary,
+    fontWeight: typography.weights.medium,
+  },
+  subcategoryOptionTextSelected: {
+    color: colors.primaryDark,
     fontWeight: typography.weights.bold,
-    color: colors.accentDark,
+  },
+  workDescriptionInput: {
+    minHeight: 88,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    color: colors.textPrimary,
+    fontSize: typography.sizes.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
   },
 });

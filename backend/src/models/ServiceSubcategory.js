@@ -1,0 +1,22 @@
+import { Schema, model } from 'mongoose';
+
+const serviceSubcategorySchema = new Schema(
+    {
+        categoryId: { type: Schema.Types.ObjectId, ref: 'ServiceCategory', required: true },
+        name: { type: String, required: true, trim: true, maxlength: 120 },
+        normalizedName: { type: String, required: true, trim: true, lowercase: true },
+        slug: { type: String, required: true, trim: true, lowercase: true },
+        description: { type: String, trim: true, maxlength: 1000, default: '' },
+        status: { type: String, enum: ['ACTIVE', 'INACTIVE'], default: 'ACTIVE' },
+        isActive: { type: Boolean, default: true },
+    },
+    { timestamps: true }
+);
+
+serviceSubcategorySchema.index({ categoryId: 1, normalizedName: 1 }, { unique: true });
+serviceSubcategorySchema.index({ categoryId: 1, status: 1, name: 1 });
+
+const ServiceSubcategory = model('ServiceSubcategory', serviceSubcategorySchema);
+
+export { ServiceSubcategory };
+export default ServiceSubcategory;

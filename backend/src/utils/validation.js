@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+const sanitizePlainText = (val) => String(val || '').replace(/<[^>]*>/g, '').trim();
+
 export const registerSchema = z.object({
     name: z.string().trim().min(2, 'Name must be at least 2 characters'),
     email: z.string().trim().email('Invalid email address').transform(value => value.toLowerCase()),
@@ -111,6 +113,8 @@ export const bookingCreateSchema = z.object({
     workerId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid worker ID'),
     serviceCategoryId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid category ID').optional(),
     serviceId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid category ID').optional(),
+    subcategoryId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid subcategory ID').optional(),
+    workDescription: z.string().transform(sanitizePlainText).pipe(z.string().max(2000)).optional(),
     serviceAddress: z.string().min(5, 'Address must be detailed').optional(),
     address: z.string().optional(),
     addressSnapshot: addressSnapshotSchema.optional(),
@@ -143,8 +147,6 @@ export const bookingCancelSchema = z.object({
 export const bookingRejectSchema = z.object({
     reason: z.string().min(3, 'Rejection reason is required'),
 });
-
-const sanitizePlainText = (val) => String(val || '').replace(/<[^>]*>/g, '').trim();
 
 export const customWorkCreateSchema = z.object({
     serviceCategoryId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid category ID'),
@@ -213,6 +215,23 @@ export const categoryCreateSchema = z.object({
 });
 
 export const categoryUpdateSchema = categoryCreateSchema.partial();
+
+const subcategoryFields = {
+    name: z.string().transform(sanitizePlainText).pipe(z.string().min(2, 'Name must be at least 2 characters').max(120)),
+    description: z.string().transform(sanitizePlainText).pipe(z.string().max(1000)).default(''),
+    categoryId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid category ID'),
+};
+
+export const subcategoryCreateSchema = z.object({
+    ...subcategoryFields,
+    status: z.enum(['ACTIVE', 'INACTIVE']).default('ACTIVE'),
+});
+
+export const subcategoryUpdateSchema = z.object({
+    name: subcategoryFields.name.optional(),
+    description: subcategoryFields.description.optional(),
+    categoryId: subcategoryFields.categoryId.optional(),
+});
 
 export const commissionRuleCreateSchema = z.object({
     name: z.string().min(3, 'Rule name is required'),

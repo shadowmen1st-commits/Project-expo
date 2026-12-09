@@ -231,7 +231,7 @@ export default function CustomerBookingsScreen() {
                       <Text style={styles.customCategorySub}>
                         {categoryName}{item.subcategoryName ? ` • ${item.subcategoryName}` : ''}
                       </Text>
-                    ) : null}
+                    ) : item.subcategoryName ? <Text style={styles.customCategorySub}>{item.subcategoryName}</Text> : null}
                   </View>
                   <Badge status={currentStatus} />
                 </View>
@@ -239,6 +239,11 @@ export default function CustomerBookingsScreen() {
                 {isCustomWork && item.customWorkDescription ? (
                   <View style={styles.customDescBox}>
                     <Text style={styles.customDescText}>{item.customWorkDescription}</Text>
+                  </View>
+                ) : null}
+                {!isCustomWork && item.workDescription ? (
+                  <View style={styles.customDescBox}>
+                    <Text style={styles.customDescText}>{item.workDescription}</Text>
                   </View>
                 ) : null}
 

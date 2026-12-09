@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import WorkerProfile from '../models/WorkerProfile.js';
 import VerificationDocument from '../models/VerificationDocument.js';
 import ServiceCategory from '../models/ServiceCategory.js';
+import ServiceSubcategory from '../models/ServiceSubcategory.js';
 import CommissionRule from '../models/CommissionRule.js';
 import Booking from '../models/Booking.js';
 import AuditLog from '../models/AuditLog.js';
@@ -20,6 +21,31 @@ import CompanyPayment from '../models/CompanyPayment.js';
 import CompanyVerificationDocument from '../models/CompanyVerificationDocument.js';
 import RefreshToken from '../models/RefreshToken.js';
 import VerificationSubmission from '../models/VerificationSubmission.js';
+
+const withActiveSubcategories = async (categories) => {
+    if (!categories.length) return [];
+    const subcategories = await ServiceSubcategory.find({
+        categoryId: { $in: categories.map(category => category._id) },
+        status: 'ACTIVE',
+        isActive: true,
+    }).sort({ name: 1 }).select('_id categoryId name description slug');
+    const byCategoryId = new Map();
+    for (const subcategory of subcategories) {
+        const categoryId = String(subcategory.categoryId);
+        const list = byCategoryId.get(categoryId) || [];
+        list.push({
+            _id: subcategory._id,
+            name: subcategory.name,
+            description: subcategory.description,
+            slug: subcategory.slug,
+        });
+        byCategoryId.set(categoryId, list);
+    }
+    return categories.map(category => ({
+        ...category.toObject(),
+        subcategories: byCategoryId.get(String(category._id)) || [],
+    }));
+};
 
 // ── Admin User Management ─────────────────────────────────────────────────────
 
@@ -412,7 +438,7 @@ export const getCategories = async (req, res, next) => {
             }).sort({ sortOrder: 1, name: 1 });
         }
 
-        res.status(200).json({ success: true, categories });
+        res.status(200).json({ success: true, categories: await withActiveSubcategories(categories) });
     }
     catch (error) {
         next(error);
@@ -453,7 +479,7 @@ export const getCategoryById = async (req, res, next) => {
             });
         }
 
-        res.status(200).json({ success: true, category });
+        res.status(200).json({ success: true, category: (await withActiveSubcategories([category]))[0] });
     } catch (error) {
         next(error);
     }

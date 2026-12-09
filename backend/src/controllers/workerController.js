@@ -8,6 +8,7 @@ import WorkerAssignment from '../models/WorkerAssignment.js';
 import Booking from '../models/Booking.js';
 import BookingLocation from '../models/BookingLocation.js';
 import ServiceCategory from '../models/ServiceCategory.js';
+import { getWorkerServiceCategoryIds } from '../utils/workerServiceCategories.js';
 import Notification from '../models/Notification.js';
 import AuditLog from '../models/AuditLog.js';
 import { getIO } from '../socketServer.js';
@@ -41,6 +42,21 @@ export const submitOnboarding = async (req, res, next) => {
             longitude,
             documents,
         } = validatedData;
+        const categoryIds = [...new Set(serviceCategoryIds)];
+        const activeCategoryCount = await ServiceCategory.countDocuments({
+            _id: { $in: categoryIds },
+            status: 'ACTIVE',
+            isActive: { $ne: false },
+            deletedAt: null,
+        });
+        if (activeCategoryCount !== categoryIds.length) {
+            return res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'SERVICE_NOT_ALLOWED',
+                message: 'Select only existing active service categories.',
+            });
+        }
 
         let profile = await WorkerProfile.findOne({ userId: user.userId });
         if (!profile) {
@@ -49,7 +65,10 @@ export const submitOnboarding = async (req, res, next) => {
                 verificationStatus: 'DRAFT',
             });
         }
-        profile.serviceCategoryIds = serviceCategoryIds;
+        profile.serviceCategoryIds = categoryIds;
+        if (!profile.primaryServiceCategoryId || !categoryIds.some(id => String(id) === String(profile.primaryServiceCategoryId))) {
+            profile.primaryServiceCategoryId = categoryIds[0];
+        }
         profile.skills = skills;
         profile.experienceYears = experienceYears;
         profile.bio = bio;
@@ -549,9 +568,50 @@ export const getWorkerProfile = async (req, res, next) => {
             availability: profile.availability,
             location: profile.location,
         };
+
         res.status(200).json({ success: true, data: safeProfile });
     } catch (error) {
         next(error);
+    }
+};
+
+export const getWorkerServiceCategories = async (req, res, next) => {
+    try {
+        const { workerId } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(workerId)) {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'INVALID_WORKER_ID',
+                message: 'A valid worker ID is required.',
+            });
+        }
+
+        const workerObjectId = new mongoose.Types.ObjectId(workerId);
+        const profile = await WorkerProfile.findOne({
+            $or: [{ userId: workerObjectId }, { _id: workerObjectId }],
+        }).select('serviceCategoryIds serviceIds primaryServiceCategoryId');
+        if (!profile) {
+            return res.status(404).json({
+                success: false,
+                errorCode: 'WORKER_PROFILE_NOT_FOUND',
+                message: 'Worker profile was not found.',
+            });
+        }
+
+        const categoryIds = getWorkerServiceCategoryIds(profile);
+        const categories = categoryIds.length === 0
+            ? []
+            : await ServiceCategory.find({
+                _id: { $in: categoryIds },
+                status: 'ACTIVE',
+                isActive: { $ne: false },
+                deletedAt: null,
+            }).select('_id name description icon image slug price durationHours minimumBookingDuration sortOrder')
+                .sort({ sortOrder: 1, name: 1 });
+
+        return res.status(200).json({ success: true, workerId, categories });
+    } catch (error) {
+        return next(error);
     }
 };
 

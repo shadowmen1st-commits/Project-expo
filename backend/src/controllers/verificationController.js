@@ -275,6 +275,13 @@ export const saveProfessionalDetailsDraft = async (req, res, next) => {
         const workerId = req.user.userId;
         const { primaryServiceCategoryId, serviceCategoryIds, skills, languages, hourlyRate, dailyRate, serviceRadiusKm, bio, yearsOfExperience, availability } = req.body;
 
+        if (serviceCategoryIds !== undefined && (!Array.isArray(serviceCategoryIds) || serviceCategoryIds.some(id => !mongoose.Types.ObjectId.isValid(id)))) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'SERVICE_NOT_ALLOWED',
+                message: 'Selected service categories must use valid category IDs.'
+            });
+        }
         if (primaryServiceCategoryId && !mongoose.Types.ObjectId.isValid(primaryServiceCategoryId)) {
             return res.status(400).json({
                 statusCode: 400,
@@ -282,13 +289,24 @@ export const saveProfessionalDetailsDraft = async (req, res, next) => {
                 message: 'Selected service category is invalid or inactive.'
             });
         }
-        if (primaryServiceCategoryId) {
-            const cat = await ServiceCategory.findById(primaryServiceCategoryId);
-            if (!cat) {
+        const requestedCategoryIds = serviceCategoryIds === undefined && !primaryServiceCategoryId
+            ? undefined
+            : [...new Set([
+                ...(serviceCategoryIds || []),
+                ...(primaryServiceCategoryId ? [primaryServiceCategoryId] : []),
+            ].map(String))];
+        if (requestedCategoryIds) {
+            const activeCategoryCount = await ServiceCategory.countDocuments({
+                _id: { $in: requestedCategoryIds },
+                status: 'ACTIVE',
+                isActive: { $ne: false },
+                deletedAt: null,
+            });
+            if (activeCategoryCount !== requestedCategoryIds.length) {
                 return res.status(400).json({
                     statusCode: 400,
                     errorCode: 'SERVICE_NOT_ALLOWED',
-                    message: 'Selected service category is invalid or inactive.'
+                    message: 'Select only existing active service categories.'
                 });
             }
         }
@@ -337,8 +355,13 @@ export const saveProfessionalDetailsDraft = async (req, res, next) => {
             }
         }
 
-        if (primaryServiceCategoryId) profile.primaryServiceCategoryId = primaryServiceCategoryId;
-        if (serviceCategoryIds !== undefined) profile.serviceCategoryIds = serviceCategoryIds;
+        if (requestedCategoryIds) {
+            profile.serviceCategoryIds = requestedCategoryIds;
+            profile.primaryServiceCategoryId = primaryServiceCategoryId
+                || (requestedCategoryIds.includes(String(profile.primaryServiceCategoryId))
+                    ? profile.primaryServiceCategoryId
+                    : requestedCategoryIds[0]);
+        }
         if (skills !== undefined) profile.skills = skills;
         if (languages !== undefined) profile.languages = languages;
         if (hourlyRate !== undefined) profile.hourlyRate = hourlyRate;

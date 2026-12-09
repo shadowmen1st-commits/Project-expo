@@ -62,7 +62,9 @@ export const toSafeBookingDTO = (booking) => {
         isCustomWork: Boolean(b.isCustomWork),
         customWorkTitle: b.customWorkTitle || undefined,
         customWorkDescription: b.customWorkDescription || undefined,
+        subcategoryId: b.subcategoryId || undefined,
         subcategoryName: b.subcategoryName || undefined,
+        workDescription: b.workDescription || undefined,
         customerBudgetPaise: b.customerBudgetPaise ?? undefined,
         customWorkAttachments: Array.isArray(b.customWorkAttachments) ? b.customWorkAttachments : [],
 

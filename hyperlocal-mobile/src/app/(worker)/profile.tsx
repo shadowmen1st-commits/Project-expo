@@ -64,7 +64,7 @@ type WorkerProfile = {
   bio?: string;
   yearsOfExperience?: number;
   primaryServiceCategoryId?: string;
-  serviceCategoryIds?: string[];
+  serviceCategoryIds?: Array<string | { _id?: string; id?: string }>;
   skills?: string[];
   languages?: string[];
   hourlyRate?: number;
@@ -86,7 +86,7 @@ type ProfileDraft = {
   city: string;
   state: string;
   postalCode: string;
-  categoryId: string;
+  categoryIds: string[];
   skills: string;
   yearsOfExperience: string;
   hourlyRate: string;
@@ -176,7 +176,12 @@ const makeDraft = (profile: WorkerProfile | null, user: { name?: string; phone?:
   city: profile?.city || '',
   state: profile?.state || '',
   postalCode: profile?.postalCode || '',
-  categoryId: profile?.primaryServiceCategoryId || '',
+  categoryIds: [...new Set([
+    ...(profile?.serviceCategoryIds || []).map(category =>
+      typeof category === 'string' ? category : String(category._id || category.id || '')
+    ).filter(Boolean),
+    ...(profile?.primaryServiceCategoryId ? [profile.primaryServiceCategoryId] : []),
+  ])],
   skills: (profile?.skills || []).join(', '),
   yearsOfExperience: String(profile?.yearsOfExperience ?? ''),
   hourlyRate: profile?.hourlyRate ? String(Math.round(profile.hourlyRate / 100)) : '',
@@ -317,12 +322,24 @@ export default function WorkerProfileScreen() {
 
   const lockedForReview = ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile?.verificationStatus || '');
   const documentMap = useMemo(() => new Map(documents.map(doc => [doc.documentType, doc])), [documents]);
-  const categoryName = categories.find(category => category.id === draft.categoryId)?.name || 'Choose a worker category';
+  const categoryNames = categories
+    .filter(category => draft.categoryIds.includes(category.id))
+    .map(category => category.name)
+    .join(', ') || 'Choose one or more service categories';
   const completion = Math.min(100, Math.max(0, profile?.onboardingProgressPercent || 0));
   const profileStatus = profile?.verificationStatus || user?.verificationStatus || 'NOT_SUBMITTED';
 
   const updateDraft = <K extends keyof Omit<ProfileDraft, 'availability'>>(key: K, value: ProfileDraft[K]) => {
     setDraft(current => ({ ...current, [key]: value }));
+  };
+
+  const toggleDraftCategory = (categoryId: string) => {
+    setDraft(current => ({
+      ...current,
+      categoryIds: current.categoryIds.includes(categoryId)
+        ? current.categoryIds.filter(id => id !== categoryId)
+        : [...current.categoryIds, categoryId],
+    }));
   };
 
   const updateDocumentInput = (type: string, key: 'number' | 'issueDate' | 'expiryDate' | 'vehicleCategories', value: string) => {
@@ -435,7 +452,7 @@ export default function WorkerProfileScreen() {
     if (draft.postalCode.trim() && !/^\d{6}$/.test(draft.postalCode.trim())) return 'Enter a valid 6-digit PIN code.';
     if (requireComplete && !draft.postalCode.trim()) return 'Enter your 6-digit PIN code.';
     if (requireComplete && !profile?.profilePhotoId) return 'Add a professional profile photo before submitting your verification.';
-    if (requireComplete && !draft.categoryId) return 'Choose your worker category.';
+    if (requireComplete && draft.categoryIds.length === 0) return 'Choose at least one service category.';
     if (requireComplete && draft.bio.trim().length < 10) return 'Add a professional bio with at least 10 characters.';
     if (draft.hourlyRate.trim() && (!Number.isFinite(Number(draft.hourlyRate)) || Number(draft.hourlyRate) <= 0)) return 'Enter a valid hourly rate.';
     if (requireComplete && !draft.hourlyRate.trim()) return 'Enter your hourly rate.';
@@ -468,8 +485,8 @@ export default function WorkerProfileScreen() {
       if (draft.phone.trim()) authProfile.phone = draft.phone.trim();
       await api.put('/auth/profile', authProfile);
       await api.put('/worker/verification/professional-details', {
-        primaryServiceCategoryId: draft.categoryId || undefined,
-        serviceCategoryIds: draft.categoryId ? [draft.categoryId] : undefined,
+        primaryServiceCategoryId: draft.categoryIds[0] || undefined,
+        serviceCategoryIds: draft.categoryIds,
         skills: splitList(draft.skills),
         languages: splitList(draft.languages),
         hourlyRate: draft.hourlyRate.trim() ? Math.round(Number(draft.hourlyRate) * 100) : undefined,
@@ -998,7 +1015,7 @@ export default function WorkerProfileScreen() {
             <View style={styles.heroIdentity}>
               <View style={styles.brandLine}><View style={styles.brandMark} /><Text style={styles.brand}>SHADOWMEN <Text style={styles.brandLight}>PRO</Text></Text></View>
               <Text style={styles.heroName}>{profile?.fullName || user?.name || 'Worker profile'}</Text>
-              <Text style={styles.heroCategory}>{categoryName === 'Choose a worker category' ? 'Professional service provider' : categoryName}</Text>
+              <Text style={styles.heroCategory}>{categoryNames === 'Choose one or more service categories' ? 'Professional service provider' : categoryNames}</Text>
               <View style={styles.ratingRow}>
                 <Ionicons name="star" size={14} color="#E99A23" />
                 <Text style={styles.ratingText}>{profile?.averageRating ? profile.averageRating.toFixed(1) : 'New'}{profile?.ratingCount ? ` · ${profile.ratingCount} reviews` : ''}</Text>
@@ -1073,17 +1090,17 @@ export default function WorkerProfileScreen() {
         </Section>
 
         <Section title="Professional details" subtitle="Help customers understand the services and experience you offer." icon="briefcase-outline">
-          <Text style={styles.fieldLabel}>Worker category</Text>
+          <Text style={styles.fieldLabel}>Services offered</Text>
           {editing ? (
             <View style={styles.categoryGrid}>
               {categories.map(category => (
-                <TouchableOpacity key={category.id} style={[styles.categoryChip, draft.categoryId === category.id && styles.categoryChipSelected]} onPress={() => updateDraft('categoryId', category.id)}>
-                  <Text style={[styles.categoryChipText, draft.categoryId === category.id && styles.categoryChipTextSelected]}>{category.name}</Text>
+                <TouchableOpacity key={category.id} style={[styles.categoryChip, draft.categoryIds.includes(category.id) && styles.categoryChipSelected]} onPress={() => toggleDraftCategory(category.id)}>
+                  <Text style={[styles.categoryChipText, draft.categoryIds.includes(category.id) && styles.categoryChipTextSelected]}>{category.name}</Text>
                 </TouchableOpacity>
               ))}
               {!categories.length && <Text style={styles.helperText}>{categoryLoadError || 'No worker categories are available right now.'}</Text>}
             </View>
-          ) : <Text style={styles.readOnlyValue}>{categoryName}</Text>}
+          ) : <Text style={styles.readOnlyValue}>{categoryNames}</Text>}
           {field('Skills (comma separated)', 'skills', { placeholder: 'Repairs, installation, maintenance' })}
           {field('Years of experience', 'yearsOfExperience', { keyboardType: 'numeric', placeholder: 'e.g. 5' })}
           {field('Hourly rate (₹)', 'hourlyRate', { keyboardType: 'numeric', placeholder: 'e.g. 350' })}

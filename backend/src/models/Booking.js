@@ -9,6 +9,8 @@ const bookingSchema = new Schema(
         customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
         workerId: { type: Schema.Types.ObjectId, ref: 'User', required: false, default: null },
         serviceCategoryId: { type: Schema.Types.ObjectId, ref: 'ServiceCategory', required: true },
+        subcategoryId: { type: Schema.Types.ObjectId, ref: 'ServiceSubcategory' },
+        workDescription: { type: String, trim: true, maxlength: 2000 },
         isCustomWork: { type: Boolean, default: false },
         customWorkTitle: { type: String, trim: true, maxlength: 120 },
         customWorkDescription: { type: String, trim: true, maxlength: 2000 },

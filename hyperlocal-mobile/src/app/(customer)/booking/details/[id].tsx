@@ -231,6 +231,18 @@ export default function BookingDetailsScreen() {
                 {booking.serviceCategoryId?.name || booking.category?.name || 'Home Service'}
               </Text>
             </View>
+            {booking.subcategoryName ? (
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLabel}>Subcategory</Text>
+                <Text style={styles.priceVal}>{booking.subcategoryName}</Text>
+              </View>
+            ) : null}
+            {booking.workDescription ? (
+              <View style={styles.addressRow}>
+                <Ionicons name="document-text-outline" size={18} color={colors.textSecondary} style={{ marginTop: 2 }} />
+                <Text style={styles.addressText}>{booking.workDescription}</Text>
+              </View>
+            ) : null}
           </View>
         )}
 

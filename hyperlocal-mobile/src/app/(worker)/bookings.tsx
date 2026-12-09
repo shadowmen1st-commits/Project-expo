@@ -254,7 +254,7 @@ export default function WorkerBookingsScreen() {
                       {isCustomWork && item.customWorkTitle ? item.customWorkTitle : categoryTitle}
                     </Text>
                     <Text style={styles.bookingNumberText}>
-                      #{bookingNum}{isCustomWork ? ` • ${categoryTitle}${item.subcategoryName ? ` / ${item.subcategoryName}` : ''}` : ''}
+                      #{bookingNum}{isCustomWork ? ` • ${categoryTitle}` : ''}{item.subcategoryName ? ` / ${item.subcategoryName}` : ''}
                     </Text>
                   </View>
                   <Badge status={status} />
@@ -264,6 +264,12 @@ export default function WorkerBookingsScreen() {
                   <View style={styles.customDescBox}>
                     <Text style={styles.customDescTitle}>Work Description</Text>
                     <Text style={styles.customDescText}>{item.customWorkDescription}</Text>
+                  </View>
+                ) : null}
+                {!isCustomWork && item.workDescription ? (
+                  <View style={styles.customDescBox}>
+                    <Text style={styles.customDescTitle}>Work Details</Text>
+                    <Text style={styles.customDescText}>{item.workDescription}</Text>
                   </View>
                 ) : null}
 

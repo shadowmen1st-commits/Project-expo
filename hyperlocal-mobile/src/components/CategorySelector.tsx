@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -8,10 +8,10 @@ import {
   FlatList,
   TextInput,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, typography, radius } from '../theme';
-import api from '../config/api';
 
 interface Category {
   id?: string;
@@ -23,56 +23,45 @@ interface Category {
 
 interface CategorySelectorProps {
   selectedCategoryId?: string;
-  selectedCategoryName?: string;
   onSelect: (category: Category) => void;
-  categoriesList?: Category[];
+  categoriesList: Category[];
+  loading?: boolean;
+  emptyMessage?: string;
   error?: string;
 }
 
 export const CategorySelector: React.FC<CategorySelectorProps> = ({
   selectedCategoryId,
-  selectedCategoryName,
   onSelect,
   categoriesList,
+  loading = false,
+  emptyMessage = 'No service categories are available for this professional.',
   error,
 }) => {
   const [modalVisible, setModalVisible] = useState(false);
-  const [categories, setCategories] = useState<Category[]>(categoriesList || []);
-  const [loading, setLoading] = useState(!categoriesList?.length);
   const [search, setSearch] = useState('');
-
-  useEffect(() => {
-    if (categoriesList && categoriesList.length > 0) {
-      setCategories(categoriesList);
-      setLoading(false);
-      return;
-    }
-
-    const fetchCategories = async () => {
-      try {
-        setLoading(true);
-        const response = await api.get('/categories');
-        const list = Array.isArray(response.data) ? response.data : response.data?.categories || [];
-        setCategories(list);
-      } catch (err) {
-        // Ignore category fetch error
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchCategories();
-  }, [categoriesList]);
+  const categories = categoriesList;
 
   const filteredCategories = categories.filter((c) =>
     c.name.toLowerCase().includes(search.toLowerCase())
   );
 
   const selectedItem = categories.find(
-    (c) => (c.id || c._id) === selectedCategoryId || c.name === selectedCategoryName
+    (category) => Boolean(
+      selectedCategoryId &&
+      String(category.id || category._id) === String(selectedCategoryId)
+    )
   );
 
-  const displayName = selectedItem?.name || selectedCategoryName || 'Select Service Category';
+  const displayName = selectedItem?.name || 'Select Service Category';
+
+  const openModal = () => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      const focusedElement = document.activeElement;
+      if (focusedElement instanceof HTMLElement) focusedElement.blur();
+    }
+    setModalVisible(true);
+  };
 
   return (
     <View style={styles.container}>
@@ -80,11 +69,11 @@ export const CategorySelector: React.FC<CategorySelectorProps> = ({
       
       <TouchableOpacity
         style={[styles.selectorButton, Boolean(error) && styles.selectorError]}
-        onPress={() => setModalVisible(true)}
+        onPress={openModal}
         activeOpacity={0.7}
       >
         <Ionicons name="grid-outline" size={20} color={colors.primaryDark} style={styles.leftIcon} />
-        <Text style={[styles.selectorText, !selectedItem && !selectedCategoryName && styles.placeholderText]}>
+        <Text style={[styles.selectorText, !selectedItem && styles.placeholderText]}>
           {displayName}
         </Text>
         <Ionicons name="chevron-down" size={20} color={colors.textMuted} />
@@ -99,9 +88,9 @@ export const CategorySelector: React.FC<CategorySelectorProps> = ({
         onRequestClose={() => setModalVisible(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={styles.modalContent} accessibilityViewIsModal>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Select Service Category</Text>
+              <Text style={styles.modalTitle} accessibilityRole="header">Select Service Category</Text>
               <TouchableOpacity
                 onPress={() => setModalVisible(false)}
                 style={styles.closeButton}
@@ -130,7 +119,7 @@ export const CategorySelector: React.FC<CategorySelectorProps> = ({
             ) : filteredCategories.length === 0 ? (
               <View style={styles.centerContainer}>
                 <Ionicons name="alert-circle-outline" size={40} color={colors.textMuted} />
-                <Text style={styles.emptyText}>No categories found</Text>
+                <Text style={styles.emptyText}>{emptyMessage}</Text>
               </View>
             ) : (
               <FlatList
@@ -138,7 +127,11 @@ export const CategorySelector: React.FC<CategorySelectorProps> = ({
                 keyExtractor={(item, index) => item.id || item._id || String(index)}
                 renderItem={({ item }) => {
                   const itemId = item.id || item._id;
-                  const isSelected = itemId === selectedCategoryId || item.name === selectedCategoryName;
+                  const isSelected = Boolean(
+                    itemId &&
+                    selectedCategoryId &&
+                    String(itemId) === String(selectedCategoryId)
+                  );
                   return (
                     <TouchableOpacity
                       style={[styles.itemRow, isSelected && styles.itemRowSelected]}
