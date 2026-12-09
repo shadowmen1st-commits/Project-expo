@@ -21,11 +21,13 @@ export default function WorkerDetailScreen() {
   const {
     id,
     bookingType: bookingTypeParam,
+    category: categoryParam,
     subcategory: subcategoryParam,
     categoryName: categoryNameParam,
   } = useLocalSearchParams();
   const router = useRouter();
   const rawBookingType = Array.isArray(bookingTypeParam) ? bookingTypeParam[0] : bookingTypeParam;
+  const rawCategoryId = Array.isArray(categoryParam) ? categoryParam[0] : categoryParam;
   const rawSubcategory = Array.isArray(subcategoryParam) ? subcategoryParam[0] : subcategoryParam;
   const rawCategoryName = Array.isArray(categoryNameParam) ? categoryNameParam[0] : categoryNameParam;
 
@@ -222,6 +224,7 @@ export default function WorkerDetailScreen() {
                 params: {
                   workerId: targetWorkerId,
                   ...(rawBookingType ? { bookingType: rawBookingType } : {}),
+                  ...(rawCategoryId ? { category: rawCategoryId } : {}),
                   ...(rawSubcategory ? { subcategory: rawSubcategory } : {}),
                   ...(rawCategoryName ? { categoryName: rawCategoryName } : {}),
                 },

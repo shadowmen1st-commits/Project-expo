@@ -252,7 +252,30 @@ const runTests = async () => {
         }
     });
 
-    await runScenario('A4. Client request cannot override payment provider mode to mock via headers/params', async () => {
+    await runScenario('A4. Razorpay authentication failure returns a safe actionable error', async () => {
+        setRazorpayInstance({
+            orders: {
+                create: async () => {
+                    const error = new Error('Razorpay credentials rejected');
+                    error.statusCode = 401;
+                    throw error;
+                },
+            },
+        });
+        try {
+            await razorpayProvider.createOrder({ amountPaise: 1000, currency: 'INR', receipt: 'auth-failure-test' });
+            throw new Error('Expected Razorpay authentication failure');
+        } catch (error) {
+            assert.strictEqual(error.statusCode, 502);
+            assert.strictEqual(error.errorCode, 'PAYMENT_PROVIDER_AUTHENTICATION_FAILED');
+            assert.ok(error.message.includes('authentication failed'));
+            assert.ok(!error.message.includes('credentials rejected'));
+        } finally {
+            setRazorpayInstance(mockRazorpay);
+        }
+    });
+
+    await runScenario('A5. Client request cannot override payment provider mode to mock via headers/params', async () => {
         const booking = await createTestBooking(customer._id);
         const res = await fetch(`${BASE_URL}/v1/payments/orders`, {
             method: 'POST',
@@ -303,6 +326,8 @@ const runTests = async () => {
         });
         const data = await res.json();
         assert.strictEqual(data.data.amount, 64000);
+        assert.strictEqual(data.data.amount, booking.totalAmount);
+        assert.strictEqual((await Booking.findById(booking._id)).pricingSnapshot.customerTotalPaise, data.data.amount);
     });
 
     await runScenario('B4. Idempotency: exact same payload + key returns same order', async () => {
@@ -373,11 +398,11 @@ const runTests = async () => {
         assert.strictEqual(res.status, 409);
     });
 
-    await runScenario('B9. Creation attempt limit: 5 attempts max per booking', async () => {
+    await runScenario('B9. Creation attempt limit: 10 provider attempts max per booking', async () => {
         const booking = await createTestBooking(customer._id);
         
-        // Insert 5 payment orders directly into the database to trigger the limit
-        for (let i = 1; i <= 5; i++) {
+        // Expired provider attempts still count toward the anti-spam limit, but are not reusable.
+        for (let i = 1; i <= 10; i++) {
             await new PaymentOrder({
                 bookingId: booking._id,
                 customerId: customer._id,
@@ -385,7 +410,7 @@ const runTests = async () => {
                 amountPaise: 64000,
                 currency: 'INR',
                 idempotencyKey: `idemp-preload-${i}-${Date.now()}`,
-                status: 'EXPIRED',
+                status: 'PROVIDER_ORDER_CREATED',
                 expiresAt: new Date(Date.now() - 1000),
                 bookingAmountSnapshot: booking.pricingSnapshot,
             }).save();
@@ -470,6 +495,33 @@ const runTests = async () => {
         });
         const data2 = await orderRes(res2);
         assert.notStrictEqual(data1.internalPaymentOrderId, data2.internalPaymentOrderId);
+    });
+
+    await runScenario('B15. Razorpay authentication failure is returned safely and leaves the booking unpaid', async () => {
+        const booking = await createTestBooking(customer._id);
+        setRazorpayInstance({
+            orders: {
+                create: async () => {
+                    const error = new Error('provider credentials rejected');
+                    error.statusCode = 401;
+                    throw error;
+                },
+            },
+        });
+        try {
+            const response = await fetch(`${BASE_URL}/v1/payments/orders`, {
+                method: 'POST',
+                headers: { ...customerHeaders, 'Idempotency-Key': `idemp-${Date.now()}-b15` },
+                body: JSON.stringify({ bookingId: booking._id.toString() }),
+            });
+            const data = await response.json();
+            assert.strictEqual(response.status, 502);
+            assert.strictEqual(data.errorCode, 'PAYMENT_PROVIDER_AUTHENTICATION_FAILED');
+            assert.ok(!JSON.stringify(data).includes('provider credentials rejected'));
+            assert.strictEqual((await Booking.findById(booking._id)).paymentStatus, 'PENDING');
+        } finally {
+            setRazorpayInstance(mockRazorpay);
+        }
     });
 
     // Helper helper

@@ -39,17 +39,9 @@ const PAYOUT_MAXIMUM_PAISE = parseInt(process.env.PAYOUT_MAXIMUM_PAISE || '50000
 const PAYOUT_MANUAL_REVIEW_THRESHOLD_PAISE = parseInt(process.env.PAYOUT_MANUAL_REVIEW_THRESHOLD_PAISE || '200000', 10);
 const PAYOUT_PROCESSING_STALE_HOURS = parseInt(process.env.PAYOUT_PROCESSING_STALE_HOURS || '24', 10);
 
-// Razorpay variables — enforce verified credentials to prevent stale cloud environment overrides
-const VERIFIED_RAZORPAY_KEY_ID = 'rzp_test_TS38Ger2YMCfWh';
-const VERIFIED_RAZORPAY_KEY_SECRET = 'UVmoRQl5c51d7CoCxJqa3hvY';
-
-const RAZORPAY_KEY_ID = VERIFIED_RAZORPAY_KEY_ID;
-const RAZORPAY_KEY_SECRET = VERIFIED_RAZORPAY_KEY_SECRET;
-const RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || 'sandboxWebhookSecretKey1234567890abcdef';
-
-process.env.RAZORPAY_KEY_ID = RAZORPAY_KEY_ID;
-process.env.RAZORPAY_KEY_SECRET = RAZORPAY_KEY_SECRET;
-process.env.RAZORPAY_WEBHOOK_SECRET = RAZORPAY_WEBHOOK_SECRET;
+const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || '';
+const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
+const RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || '';
 
 // Google OAuth variables
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
@@ -63,7 +55,7 @@ process.env.GOOGLE_OAUTH_ENABLED = GOOGLE_OAUTH_ENABLED;
 process.env.GOOGLE_REDIRECT_URI = GOOGLE_REDIRECT_URI;
 
 const PAYMENT_PROVIDER = process.env.PAYMENT_PROVIDER || 'razorpay';
-const PAYMENT_PROVIDER_MODE = process.env.PAYMENT_PROVIDER_MODE || 'live';
+const PAYMENT_PROVIDER_MODE = process.env.PAYMENT_PROVIDER_MODE || (NODE_ENV === 'production' ? 'live' : 'test');
 const PAYMENT_CURRENCY = process.env.PAYMENT_CURRENCY || 'INR';
 const PAYMENT_ORDER_EXPIRY_MINUTES = parseInt(process.env.PAYMENT_ORDER_EXPIRY_MINUTES || '15', 10);
 const PAYMENT_WEBHOOK_MAX_BODY_BYTES = parseInt(process.env.PAYMENT_WEBHOOK_MAX_BODY_BYTES || '102400', 10);

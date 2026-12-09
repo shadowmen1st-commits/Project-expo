@@ -9,6 +9,7 @@ const priceQuoteSchema = new Schema(
         scheduledStart: { type: Date, required: true },
         scheduledEnd: { type: Date, required: true },
         pricingType: { type: String, enum: ['HOURLY', 'DAILY'], required: true },
+        bookingType: { type: String, enum: ['INSTANT', 'SCHEDULED'], default: 'SCHEDULED' },
         durationMinutes: { type: Number, required: true },
         durationDays: { type: Number, default: 0 },
         pricingSnapshot: { type: Schema.Types.Mixed, required: true },
@@ -19,6 +20,7 @@ const priceQuoteSchema = new Schema(
         },
         expiresAt: { type: Date, required: true },
         consumedAt: { type: Date },
+        consumedByIdempotencyKey: { type: String },
         bookingId: { type: Schema.Types.ObjectId, ref: 'Booking' },
     },
     {

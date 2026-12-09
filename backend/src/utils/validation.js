@@ -56,6 +56,24 @@ export const workerOnboardingSchema = z.object({
     })).min(1, 'At least one identification document must be submitted'),
 });
 
+const serviceLocationSchema = z.object({
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+    city: z.string().trim().optional(),
+    state: z.string().trim().optional(),
+    postalCode: z.string().trim().optional(),
+});
+
+const hasServiceLocation = (location) =>
+    Boolean(
+        location &&
+        (
+            (location.latitude !== undefined && location.longitude !== undefined) ||
+            location.city ||
+            location.postalCode
+        )
+    );
+
 export const availabilityCheckSchema = z.object({
     workerId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid worker ID'),
     serviceCategoryId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid category ID').optional(),
@@ -63,6 +81,15 @@ export const availabilityCheckSchema = z.object({
     scheduledEnd: z.string().refine((val) => !isNaN(Date.parse(val)), 'Invalid end date'),
     pricingType: z.enum(['HOURLY', 'DAILY']).optional().default('HOURLY'),
     bookingType: z.enum(['INSTANT', 'SCHEDULED']).optional().default('SCHEDULED'),
+    serviceLocation: serviceLocationSchema.optional(),
+}).superRefine((data, context) => {
+    if (data.bookingType === 'INSTANT' && !hasServiceLocation(data.serviceLocation)) {
+        context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['serviceLocation'],
+            message: 'A service location is required for instant availability.',
+        });
+    }
 });
 
 export const addressSnapshotSchema = z.object({
@@ -93,14 +120,20 @@ export const bookingCreateSchema = z.object({
     bookingTime: z.string().optional(),
     pricingType: z.enum(['HOURLY', 'DAILY']).optional().default('HOURLY'),
     bookingType: z.enum(['INSTANT', 'SCHEDULED']).optional().default('SCHEDULED'),
+    paymentMethod: z.enum(['ONLINE', 'RAZORPAY', 'CASH']).transform((method) => method === 'RAZORPAY' ? 'ONLINE' : method).optional().default('ONLINE'),
     customerNotes: z.string().optional(),
     couponCode: z.string().optional(),
-    quoteId: z.string().optional(),
+    quoteId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid quote ID').optional(),
     latitude: z.number().optional(),
     longitude: z.number().optional(),
 }).refine((data) => data.serviceCategoryId || data.serviceId, {
     message: 'serviceCategoryId or serviceId is required',
     path: ['serviceCategoryId'],
+});
+
+export const bookingPaymentMethodSchema = z.object({
+    paymentMethod: z.enum(['ONLINE', 'RAZORPAY', 'CASH'])
+        .transform((method) => method === 'RAZORPAY' ? 'ONLINE' : method),
 });
 
 export const bookingCancelSchema = z.object({

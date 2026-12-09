@@ -1,17 +1,22 @@
 process.env.NODE_ENV='test'; process.env.PAYMENT_PROVIDER='mock'; process.env.PAYMENT_PROVIDER_MODE='mock'; process.env.PAYOUT_PROVIDER='mock'; process.env.PAYOUT_PROVIDER_MODE='mock';
 import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
 import request from 'supertest';
 import { startReplicaSetTestEnvironment, stopTestEnvironment, createTestApp } from './helpers/testEnvironment.js';
 import { createCustomer, createAdmin, createServiceCategory, createApprovedWorker, createPricingConfiguration, createCommissionRule, authHeaderFor } from './helpers/testFixtures.js';
 import WorkerProfile from '../src/models/WorkerProfile.js';
 import Booking from '../src/models/Booking.js';
+import PriceQuote from '../src/models/PriceQuote.js';
 import AuditLog from '../src/models/AuditLog.js';
+import PaymentOrder from '../src/models/PaymentOrder.js';
+import PaymentTransaction from '../src/models/PaymentTransaction.js';
 
 let passed=0,failed=0; const failures=[];
 async function test(name,fn){try{await fn();passed++;console.log(`PASS ${name}`);}catch(e){failed++;failures.push(`${name}: ${e.message}`);console.error(`FAIL ${name}: ${e.message}`);}}
 
 async function main(){
  await startReplicaSetTestEnvironment(); const app=await createTestApp();
+ const { setRazorpayInstance, resetRazorpayInstance } = await import('../src/services/payments/RazorpayProvider.js');
  try {
   const admin=await createAdmin(); const category=await createServiceCategory(); await createPricingConfiguration(admin._id); await createCommissionRule({adminId:admin._id,categoryId:category._id});
   const customer=await createCustomer(); const otherCustomer=await createCustomer(); const worker=await createApprovedWorker({category}); const otherWorker=await createApprovedWorker({category}); const pendingWorker=await createApprovedWorker({category}); await WorkerProfile.findOneAndUpdate({userId:pendingWorker._id},{verificationStatus:'PENDING_APPROVAL'});
@@ -20,8 +25,113 @@ async function main(){
   const created=await request(app).post('/api/v1/bookings').set(authHeaderFor(customer)).send(payload);
   if (created.status !== 201) console.error('CREATE BOOKING ERROR:', created.body);
   await test('customer creates eligible booking',()=>assert.equal(created.status,201)); const bookingId=created.body.booking?.id;
+  const initialAdminDetails = await request(app).get(`/api/v1/bookings/admin/${bookingId}`).set(authHeaderFor(admin));
+  await test('admin can retrieve populated booking details by booking ID', () => {
+    assert.equal(initialAdminDetails.status, 200);
+    assert.equal(initialAdminDetails.body.booking._id, bookingId);
+    assert.equal(initialAdminDetails.body.booking.customer.email, customer.email);
+    assert.equal(initialAdminDetails.body.booking.worker.email, worker.email);
+    assert.equal(initialAdminDetails.body.booking.category.name, category.name);
+    assert.ok(Array.isArray(initialAdminDetails.body.paymentOrders));
+    assert.ok(Array.isArray(initialAdminDetails.body.paymentTransactions));
+    assert.ok(Array.isArray(initialAdminDetails.body.statusHistory));
+  });
+  await test('non-admin cannot retrieve platform booking details', async () => {
+    assert.equal((await request(app).get(`/api/v1/bookings/admin/${bookingId}`).set(authHeaderFor(customer))).status, 403);
+  });
+  await test('admin booking details return 404 for a missing booking ID', async () => {
+    assert.equal((await request(app).get(`/api/v1/bookings/admin/${new mongoose.Types.ObjectId()}`).set(authHeaderFor(admin))).status, 404);
+  });
+  const statusSamples = await Promise.all([
+    Booking.create({
+      bookingNumber: 'BK-ADMIN-DETAIL-PENDING',
+      customerId: customer._id,
+      workerId: worker._id,
+      serviceCategoryId: category._id,
+      serviceAddress: 'Pending test address',
+      scheduledStart: start,
+      scheduledEnd: end,
+      durationMinutes: 120,
+      pricingType: 'HOURLY',
+      bookingType: 'SCHEDULED',
+      baseAmount: 10000,
+      platformFee: 1000,
+      taxAmount: 0,
+      discountAmount: 0,
+      totalAmount: 11000,
+      commissionPercentage: 10,
+      commissionAmount: 1000,
+      workerEarning: 9000,
+      bookingStatus: 'PAYMENT_PENDING',
+      paymentStatus: 'PENDING',
+    }),
+    Booking.create({
+      bookingNumber: 'BK-ADMIN-DETAIL-COMPLETED',
+      customerId: customer._id,
+      workerId: worker._id,
+      serviceCategoryId: category._id,
+      serviceAddress: 'Completed test address',
+      scheduledStart: start,
+      scheduledEnd: end,
+      durationMinutes: 120,
+      pricingType: 'HOURLY',
+      bookingType: 'SCHEDULED',
+      baseAmount: 10000,
+      platformFee: 1000,
+      taxAmount: 0,
+      discountAmount: 0,
+      totalAmount: 11000,
+      commissionPercentage: 10,
+      commissionAmount: 1000,
+      workerEarning: 9000,
+      bookingStatus: 'COMPLETED',
+      paymentStatus: 'PAID',
+      completedAt: new Date(),
+    }),
+    Booking.create({
+      bookingNumber: 'BK-ADMIN-DETAIL-CANCELLED',
+      customerId: customer._id,
+      workerId: worker._id,
+      serviceCategoryId: category._id,
+      serviceAddress: 'Cancelled test address',
+      scheduledStart: start,
+      scheduledEnd: end,
+      durationMinutes: 120,
+      pricingType: 'HOURLY',
+      bookingType: 'SCHEDULED',
+      baseAmount: 10000,
+      platformFee: 1000,
+      taxAmount: 0,
+      discountAmount: 0,
+      totalAmount: 11000,
+      commissionPercentage: 10,
+      commissionAmount: 1000,
+      workerEarning: 9000,
+      bookingStatus: 'CANCELLED',
+      paymentStatus: 'PENDING',
+      cancellationReason: 'Customer request',
+    }),
+  ]);
+  await test('admin details resolve the correct pending, completed, cancelled, and scheduled bookings', async () => {
+    const responses = await Promise.all(statusSamples.map((sample) =>
+      request(app).get(`/api/v1/bookings/admin/${sample._id}`).set(authHeaderFor(admin))
+    ));
+    assert.deepEqual(responses.map((response) => response.body.booking._id), statusSamples.map((sample) => String(sample._id)));
+    assert.deepEqual(responses.map((response) => response.body.booking.bookingStatus), ['PAYMENT_PENDING', 'COMPLETED', 'CANCELLED']);
+    assert.ok(responses.every((response) => response.body.booking.bookingType === 'SCHEDULED'));
+    assert.equal(responses[2].body.booking.cancellationReason, 'Customer request');
+  });
   await test('server ignores client amount',async()=>assert.ok((await Booking.findById(bookingId)).totalAmount>1));
   await test('pricing snapshot is stored',async()=>assert.ok((await Booking.findById(bookingId)).pricingSnapshot.customerTotalPaise>0));
+  await test('invalid payment method is rejected', async () => {
+    const invalidMethod = await request(app).post('/api/v1/bookings').set(authHeaderFor(customer)).send({
+      ...payload,
+      paymentMethod: 'BITCOIN',
+      scheduledStart: new Date(start.getTime() + 2 * 86400000).toISOString(),
+      scheduledEnd: new Date(end.getTime() + 2 * 86400000).toISOString(),
+    });
+    assert.equal(invalidMethod.status, 400);
+  });
   await test('customer cannot book themselves',async()=>assert.equal((await request(app).post('/api/v1/bookings').set(authHeaderFor(customer)).send({...payload,workerId:customer._id.toString(),scheduledStart:new Date(start.getTime()+86400000).toISOString(),scheduledEnd:new Date(end.getTime()+86400000).toISOString()})).status,400));
   await test('unapproved worker cannot be booked',async()=>assert.ok((await request(app).post('/api/v1/bookings').set(authHeaderFor(customer)).send({...payload,workerId:pendingWorker._id.toString(),scheduledStart:new Date(start.getTime()+2*86400000).toISOString(),scheduledEnd:new Date(end.getTime()+2*86400000).toISOString()})).status>=400));
   // Set worker availability to 09:00 - 18:00 for operating-hours testing
@@ -44,13 +154,74 @@ async function main(){
 
   const slot17to19 = { workerId: worker._id.toString(), serviceCategoryId: category._id.toString(), scheduledStart: `${tomorrowStr}T11:30:00.000Z`, scheduledEnd: `${tomorrowStr}T13:30:00.000Z`, pricingType: 'HOURLY' };
   const res17to19 = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send(slot17to19);
-  await test('17:00+2h slot exceeding 18:00 is rejected (HTTP 409)', () => { assert.equal(res17to19.status, 409); assert.equal(res17to19.body.errorCode, 'WORKER_TIME_SLOT_UNAVAILABLE'); });
+  await test('17:00+2h slot exceeding 18:00 is rejected as outside working hours', () => { assert.equal(res17to19.status, 409); assert.equal(res17to19.body.errorCode, 'OUTSIDE_WORKING_HOURS'); });
 
   const slot18to19 = { workerId: worker._id.toString(), serviceCategoryId: category._id.toString(), scheduledStart: `${tomorrowStr}T12:30:00.000Z`, scheduledEnd: `${tomorrowStr}T13:30:00.000Z`, pricingType: 'HOURLY' };
   const res18to19 = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send(slot18to19);
-  await test('18:00+1h slot starting at 18:00 is rejected (HTTP 409)', () => { assert.equal(res18to19.status, 409); assert.equal(res18to19.body.errorCode, 'WORKER_TIME_SLOT_UNAVAILABLE'); });
+  await test('18:00+1h slot starting at 18:00 is rejected as outside working hours', () => { assert.equal(res18to19.status, 409); assert.equal(res18to19.body.errorCode, 'OUTSIDE_WORKING_HOURS'); });
 
-  await test('overlapping booking returns 409',async()=>assert.equal((await request(app).post('/api/v1/bookings').set(authHeaderFor(otherCustomer)).send(payload)).status,409));
+  const tomorrowWeekday = new Date(`${tomorrowStr}T12:00:00.000Z`).getUTCDay();
+  const unavailableWorkerProfile = await WorkerProfile.findOne({ userId: worker._id });
+  await WorkerProfile.updateOne({ userId: worker._id }, { $set: { isTemporarilyUnavailable: true } });
+  const unavailableRes = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send(slot09to11);
+  await test('temporarily unavailable worker returns a specific 409 reason', () => {
+    assert.equal(unavailableRes.status, 409);
+    assert.equal(unavailableRes.body.errorCode, 'WORKER_UNAVAILABLE');
+  });
+  await WorkerProfile.updateOne({ userId: worker._id }, { $set: { isTemporarilyUnavailable: false } });
+
+  await WorkerProfile.updateOne({ userId: worker._id }, {
+    $set: { availability: [{ day: tomorrowWeekday, start: '09:00', end: '18:00', isWorking: false }] },
+  });
+  const nonWorkingDayRes = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send(slot09to11);
+  await test('non-working day returns a specific 409 reason', () => {
+    assert.equal(nonWorkingDayRes.status, 409);
+    assert.equal(nonWorkingDayRes.body.errorCode, 'WORKER_NOT_WORKING_TODAY');
+  });
+  await WorkerProfile.updateOne({ userId: worker._id }, { $set: { availability: unavailableWorkerProfile.availability } });
+
+  await WorkerProfile.updateOne({ userId: worker._id }, { $set: { leaveDates: [new Date(`${tomorrowStr}T00:00:00.000Z`)] } });
+  const leaveRes = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send(slot09to11);
+  await test('worker leave date returns a specific 409 reason', () => {
+    assert.equal(leaveRes.status, 409);
+    assert.equal(leaveRes.body.errorCode, 'WORKER_ON_LEAVE');
+  });
+  await WorkerProfile.updateOne({ userId: worker._id }, { $set: { leaveDates: [] } });
+
+  await WorkerProfile.updateOne({ userId: worker._id }, {
+    $set: { blockedRanges: [{ start: slot09to11.scheduledStart, end: slot09to11.scheduledEnd }] },
+  });
+  const blockedRes = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send(slot09to11);
+  await test('worker blocked range returns a specific 409 reason', () => {
+    assert.equal(blockedRes.status, 409);
+    assert.equal(blockedRes.body.errorCode, 'WORKER_BLOCKED');
+  });
+  await WorkerProfile.updateOne({ userId: worker._id }, { $set: { blockedRanges: [] } });
+
+  const pendingWorkerAvailability = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send({
+    ...slot09to11,
+    workerId: pendingWorker._id.toString(),
+  });
+  await test('unapproved worker returns a specific 409 reason', () => {
+    assert.equal(pendingWorkerAvailability.status, 409);
+    assert.equal(pendingWorkerAvailability.body.errorCode, 'WORKER_NOT_APPROVED');
+  });
+
+  const unrelatedCategory = await createServiceCategory();
+  const wrongCategoryAvailability = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send({
+    ...slot09to11,
+    serviceCategoryId: unrelatedCategory._id.toString(),
+  });
+  await test('worker cannot be quoted for an unrelated service category', () => {
+    assert.equal(wrongCategoryAvailability.status, 400);
+    assert.equal(wrongCategoryAvailability.body.errorCode, 'WORKER_SERVICE_MISMATCH');
+  });
+
+  const overlappingBookingRes = await request(app).post('/api/v1/bookings').set(authHeaderFor(otherCustomer)).send(payload);
+  await test('overlapping booking returns an explicit 409 conflict reason', () => {
+    assert.equal(overlappingBookingRes.status, 409);
+    assert.equal(overlappingBookingRes.body.errorCode, 'BOOKING_CONFLICT');
+  });
   // Adjacent booking right before `start` (08:00 UTC to 10:00 UTC = 13:30-15:30 IST, within 09:00-18:00 IST) should be allowed
   const adjStart = new Date(start.getTime() - 2 * 3600000);
   const adjEnd = new Date(start.getTime());
@@ -86,9 +257,471 @@ async function main(){
   await test('worker can start service',async()=>assert.equal((await request(app).post(`/api/v1/bookings/${bookingId}/start`).set(authHeaderFor(worker))).status,200));
   await test('worker requests completion',async()=>assert.equal((await request(app).post(`/api/v1/bookings/${bookingId}/request-completion`).set(authHeaderFor(worker)).send({notes:'Service completed'})).status,200));
   await test('protected transitions create audit logs',async()=>assert.ok(await AuditLog.countDocuments({resourceType:'Booking',resourceId:bookingId})>=4));
+
+  const instantWorker = await createApprovedWorker({
+    category,
+    profile: { timezone: 'Pacific/Honolulu' },
+  });
+  const dispatchTimezone = ['UTC', 'Asia/Kolkata', 'Pacific/Honolulu'].find((timezone) =>
+    Number(new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      hour: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date())) <= 20
+  ) || 'UTC';
+  const dispatchLocation = {
+    latitude: 28.6139,
+    longitude: 77.209,
+    city: 'Dispatch Test City',
+    state: 'Dispatch State',
+    postalCode: '123456',
+  };
+  const dispatchWorkerProfile = {
+    timezone: dispatchTimezone,
+    location: { type: 'Point', coordinates: [dispatchLocation.longitude, dispatchLocation.latitude] },
+    city: dispatchLocation.city,
+    state: dispatchLocation.state,
+    postalCode: dispatchLocation.postalCode,
+    serviceRadiusKm: 10,
+    workRadiusKm: 10,
+  };
+  await WorkerProfile.updateOne(
+    { userId: instantWorker._id },
+    { $set: { ...dispatchWorkerProfile, bufferMinutes: 0 } }
+  );
+  const createDispatchWorker = (bufferMinutes = 0) => createApprovedWorker({
+    category,
+    profile: { ...dispatchWorkerProfile, bufferMinutes },
+  });
+  const dispatchWorkers = {
+    free: await createDispatchWorker(),
+    overlapping: await createDispatchWorker(),
+    outsideRange: await createDispatchWorker(),
+    bufferConflict: await createDispatchWorker(30),
+    cancelled: await createDispatchWorker(),
+    rejected: await createDispatchWorker(),
+    offline: await createDispatchWorker(),
+  };
+  await WorkerProfile.updateOne({ userId: dispatchWorkers.offline._id }, { $set: { isOnline: false } });
+  const dispatchNow = new Date();
+  const createDispatchBooking = (workerForBooking, status, startAt, endAt) => Booking.create({
+    bookingNumber: `DISPATCH-${new mongoose.Types.ObjectId()}`,
+    customerId: customer._id,
+    workerId: workerForBooking._id,
+    serviceCategoryId: category._id,
+    serviceAddress: 'Dispatch test destination',
+    scheduledStart: startAt,
+    scheduledEnd: endAt,
+    durationMinutes: Math.ceil((endAt.getTime() - startAt.getTime()) / 60000),
+    pricingType: 'HOURLY',
+    bookingType: 'INSTANT',
+    baseAmount: 10000,
+    platformFee: 0,
+    taxAmount: 0,
+    discountAmount: 0,
+    totalAmount: 10000,
+    commissionPercentage: 10,
+    commissionAmount: 1000,
+    workerEarning: 9000,
+    bookingStatus: status,
+    paymentStatus: 'PENDING',
+  });
+  await createDispatchBooking(
+    dispatchWorkers.overlapping,
+    'STARTED',
+    dispatchNow,
+    new Date(dispatchNow.getTime() + 2 * 60 * 60 * 1000)
+  );
+  await createDispatchBooking(
+    dispatchWorkers.outsideRange,
+    'STARTED',
+    new Date(dispatchNow.getTime() - 4 * 60 * 60 * 1000),
+    new Date(dispatchNow.getTime() - 2 * 60 * 60 * 1000)
+  );
+  await createDispatchBooking(
+    dispatchWorkers.bufferConflict,
+    'STARTED',
+    new Date(dispatchNow.getTime() - 90 * 60 * 1000),
+    new Date(dispatchNow.getTime() - 15 * 60 * 1000)
+  );
+  await createDispatchBooking(
+    dispatchWorkers.cancelled,
+    'CANCELLED',
+    dispatchNow,
+    new Date(dispatchNow.getTime() + 2 * 60 * 60 * 1000)
+  );
+  await createDispatchBooking(
+    dispatchWorkers.rejected,
+    'REJECTED',
+    dispatchNow,
+    new Date(dispatchNow.getTime() + 2 * 60 * 60 * 1000)
+  );
+  const instantWorkersResponse = await request(app)
+    .get('/api/v1/workers/search')
+    .query({
+      bookingType: 'INSTANT',
+      categoryId: category._id.toString(),
+      latitude: dispatchLocation.latitude,
+      longitude: dispatchLocation.longitude,
+      city: dispatchLocation.city,
+      state: dispatchLocation.state,
+      postalCode: dispatchLocation.postalCode,
+    });
+  const instantWorkerIds = instantWorkersResponse.body.data?.map((item) => String(item.workerId)) || [];
+  await test('instant worker search includes a worker with no active booking', () => {
+    assert.equal(instantWorkersResponse.status, 200);
+    assert.ok(instantWorkerIds.includes(String(dispatchWorkers.free._id)));
+  });
+  await test('instant worker search excludes a worker with an overlapping active booking', () => {
+    assert.equal(instantWorkerIds.includes(String(dispatchWorkers.overlapping._id)), false);
+  });
+  await test('instant worker search keeps a worker whose active booking is outside the range', () => {
+    assert.ok(instantWorkerIds.includes(String(dispatchWorkers.outsideRange._id)));
+  });
+  await test('instant worker search excludes a worker inside the configured buffer window', () => {
+    assert.equal(instantWorkerIds.includes(String(dispatchWorkers.bufferConflict._id)), false);
+  });
+  await test('cancelled bookings do not block instant worker search', () => {
+    assert.ok(instantWorkerIds.includes(String(dispatchWorkers.cancelled._id)));
+  });
+  await test('rejected bookings do not block instant worker search', () => {
+    assert.ok(instantWorkerIds.includes(String(dispatchWorkers.rejected._id)));
+  });
+  await test('offline workers are not returned for instant worker search', () => {
+    assert.equal(instantWorkerIds.includes(String(dispatchWorkers.offline._id)), false);
+  });
+  const outsideServiceAreaResponse = await request(app)
+    .get('/api/v1/workers/search')
+    .query({
+      bookingType: 'INSTANT',
+      categoryId: category._id.toString(),
+      latitude: 0,
+      longitude: 0,
+      city: dispatchLocation.city,
+      state: dispatchLocation.state,
+      postalCode: dispatchLocation.postalCode,
+    });
+  await test('instant worker search enforces each worker service radius', () => {
+    assert.equal(outsideServiceAreaResponse.status, 200);
+    assert.equal(outsideServiceAreaResponse.body.data.length, 0);
+  });
+
+  const pricingWorker = await createApprovedWorker({
+    category,
+    profile: { hourlyRate: 25000 },
+  });
+  for (const hours of [1, 2, 3, 4, 6]) {
+    const quoteStart = new Date(Date.now() + 4 * 86400000);
+    quoteStart.setUTCHours(3, 30, 0, 0);
+    const quoteEnd = new Date(quoteStart.getTime() + hours * 3600000);
+    const priceQuoteRes = await request(app).post('/api/v1/pricing/quote').set(authHeaderFor(customer)).send({
+      workerId: pricingWorker._id.toString(),
+      serviceCategoryId: category._id.toString(),
+      scheduledStart: quoteStart.toISOString(),
+      scheduledEnd: quoteEnd.toISOString(),
+      pricingType: 'HOURLY',
+      bookingType: 'SCHEDULED',
+    });
+    await test(`server price for ${hours} hour(s) uses the profile's hourly rate in paise`, async () => {
+      assert.equal(priceQuoteRes.status, 201, JSON.stringify(priceQuoteRes.body));
+      const quote = await PriceQuote.findById(priceQuoteRes.body.quoteId);
+      const expectedBasePaise = 25000 * hours;
+      const expectedTaxPaise = Math.round((expectedBasePaise + 5000) * 0.18);
+      assert.equal(quote.pricingSnapshot.hourlyRatePaise, 25000);
+      assert.equal(quote.pricingSnapshot.rawServiceAmountPaise, expectedBasePaise);
+      assert.equal(priceQuoteRes.body.breakdown.baseAmountPaise, expectedBasePaise);
+      assert.equal(priceQuoteRes.body.breakdown.totalAmountPaise, expectedBasePaise + 5000 + expectedTaxPaise);
+    });
+  }
+
+  const instantRequestStart = new Date();
+  const instantQuoteRes = await request(app).post('/api/v1/pricing/quote').set(authHeaderFor(customer)).send({
+    workerId: instantWorker._id.toString(),
+    serviceCategoryId: category._id.toString(),
+    scheduledStart: instantRequestStart.toISOString(),
+    scheduledEnd: new Date(instantRequestStart.getTime() + 60 * 60 * 1000).toISOString(),
+    pricingType: 'HOURLY',
+    bookingType: 'INSTANT',
+    serviceLocation: dispatchLocation,
+  });
+  await test('instant booking receives a server-resolved quote', () => {
+    assert.equal(instantQuoteRes.status, 201, JSON.stringify(instantQuoteRes.body));
+    assert.ok(Math.abs(new Date(instantQuoteRes.body.scheduledStart).getTime() - instantRequestStart.getTime()) < 5000);
+    assert.ok(Number.isSafeInteger(instantQuoteRes.body.breakdown.totalAmountPaise));
+  });
+
+  const instantBookingPayload = {
+    workerId: instantWorker._id.toString(),
+    serviceCategoryId: category._id.toString(),
+    serviceAddress: '123 Instant Booking Test Street',
+    scheduledStart: instantQuoteRes.body.scheduledStart,
+    scheduledEnd: instantQuoteRes.body.scheduledEnd,
+    bookingType: 'INSTANT',
+    pricingType: 'HOURLY',
+    paymentMethod: 'CASH',
+    quoteId: instantQuoteRes.body.quoteId,
+    addressSnapshot: {
+      houseNumber: '1',
+      street: 'Instant Booking Test Street',
+      city: dispatchLocation.city,
+      state: dispatchLocation.state,
+      pincode: dispatchLocation.postalCode,
+      latitude: dispatchLocation.latitude,
+      longitude: dispatchLocation.longitude,
+      source: 'GPS',
+    },
+  };
+  const instantIdempotencyKey = `booking-instant-${instantQuoteRes.body.quoteId}`;
+  const instantBookingRes = await request(app)
+    .post('/api/v1/bookings')
+    .set(authHeaderFor(customer))
+    .set('Idempotency-Key', instantIdempotencyKey)
+    .send(instantBookingPayload);
+  const instantBookingId = instantBookingRes.body.booking?.id;
+  await test('instant cash booking succeeds with the quote total and remains unpaid', () => {
+    assert.equal(instantBookingRes.status, 201, JSON.stringify(instantBookingRes.body));
+    assert.equal(instantBookingRes.body.booking.bookingType, 'INSTANT');
+    assert.equal(instantBookingRes.body.booking.paymentMethod, 'CASH');
+    assert.equal(instantBookingRes.body.booking.bookingStatus, 'REQUESTED');
+    assert.equal(instantBookingRes.body.booking.paymentStatus, 'PENDING');
+    assert.equal(instantBookingRes.body.booking.totalAmount, instantQuoteRes.body.breakdown.totalAmountPaise);
+  });
+  const onlineWorker = await createApprovedWorker({ category });
+  const onlineStart = new Date(Date.now() + 2 * 86400000);
+  onlineStart.setUTCHours(3, 30, 0, 0);
+  const onlineQuote = await request(app).post('/api/v1/pricing/quote').set(authHeaderFor(customer)).send({
+    workerId: onlineWorker._id.toString(),
+    serviceCategoryId: category._id.toString(),
+    scheduledStart: onlineStart.toISOString(),
+    scheduledEnd: new Date(onlineStart.getTime() + 3600000).toISOString(),
+    pricingType: 'HOURLY',
+    bookingType: 'SCHEDULED',
+  });
+  const onlineBooking = await request(app).post('/api/v1/bookings').set(authHeaderFor(customer))
+    .set('Idempotency-Key', `booking-online-${onlineQuote.body.quoteId}`)
+    .send({
+      workerId: onlineWorker._id.toString(),
+      serviceCategoryId: category._id.toString(),
+      serviceAddress: '123 Online Booking Test Street',
+      scheduledStart: onlineQuote.body.scheduledStart,
+      scheduledEnd: onlineQuote.body.scheduledEnd,
+      bookingType: 'SCHEDULED',
+      pricingType: 'HOURLY',
+      paymentMethod: 'ONLINE',
+      quoteId: onlineQuote.body.quoteId,
+    });
+  await test('online booking stays unpaid until Razorpay verification', () => {
+    assert.equal(onlineBooking.status, 201, JSON.stringify(onlineBooking.body));
+    assert.equal(onlineBooking.body.booking.paymentMethod, 'ONLINE');
+    assert.equal(onlineBooking.body.booking.bookingStatus, 'PAYMENT_PENDING');
+    assert.equal(onlineBooking.body.booking.paymentStatus, 'PENDING');
+  });
+  const methodChangeToCash = await request(app).patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
+    .set(authHeaderFor(customer))
+    .send({ paymentMethod: 'CASH' });
+  await test('customer can choose cash before an online order exists', () => {
+    assert.equal(methodChangeToCash.status, 200, JSON.stringify(methodChangeToCash.body));
+    assert.equal(methodChangeToCash.body.booking.paymentMethod, 'CASH');
+    assert.equal(methodChangeToCash.body.booking.bookingStatus, 'REQUESTED');
+    assert.equal(methodChangeToCash.body.booking.paymentStatus, 'PENDING');
+  });
+  const methodChangeBackOnline = await request(app).patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
+    .set(authHeaderFor(customer))
+    .send({ paymentMethod: 'ONLINE' });
+  await test('customer can choose online from the cash payment choice before checkout', () => {
+    assert.equal(methodChangeBackOnline.status, 200, JSON.stringify(methodChangeBackOnline.body));
+    assert.equal(methodChangeBackOnline.body.booking.paymentMethod, 'ONLINE');
+    assert.equal(methodChangeBackOnline.body.booking.bookingStatus, 'PAYMENT_PENDING');
+    assert.equal(methodChangeBackOnline.body.booking.paymentStatus, 'PENDING');
+  });
+  setRazorpayInstance({
+    orders: {
+      create: async (params) => ({
+        id: 'order_booking_test',
+        amount: params.amount,
+        currency: params.currency,
+        status: 'created',
+      }),
+    },
+  });
+  const startedOnlineOrder = await request(app).post('/api/v1/payments/orders')
+    .set(authHeaderFor(customer))
+    .set('Idempotency-Key', `online-order-${onlineBooking.body.booking.id}`)
+    .send({ bookingId: onlineBooking.body.booking.id });
+  assert.equal(startedOnlineOrder.status, 201, JSON.stringify(startedOnlineOrder.body));
+  const methodChangeAfterOrder = await request(app).patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
+    .set(authHeaderFor(customer))
+    .send({ paymentMethod: 'CASH' });
+  await test('payment method is locked after Razorpay order creation', () => {
+    assert.equal(methodChangeAfterOrder.status, 409);
+    assert.equal(methodChangeAfterOrder.body.errorCode, 'PAYMENT_ORDER_ALREADY_STARTED');
+  });
+  const invalidMethodChange = await request(app).patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
+    .set(authHeaderFor(customer))
+    .send({ paymentMethod: 'BITCOIN' });
+  await test('payment method update rejects unknown methods', () => {
+    assert.equal(invalidMethodChange.status, 400);
+    assert.equal(invalidMethodChange.body.errorCode, 'INVALID_PAYMENT_METHOD');
+  });
+  await test('instant booking retry with the same idempotency key does not create another booking', async () => {
+    const duplicate = await request(app)
+      .post('/api/v1/bookings')
+      .set(authHeaderFor(customer))
+      .set('Idempotency-Key', instantIdempotencyKey)
+      .send(instantBookingPayload);
+    assert.equal(duplicate.status, 200);
+    assert.equal(duplicate.body.booking.id, instantBookingId);
+    assert.equal(await Booking.countDocuments({ customerId: customer._id, idempotencyKey: (await Booking.findById(instantBookingId).select('+idempotencyKey')).idempotencyKey }), 1);
+  });
+  const instantConflictRes = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send({
+    workerId: instantWorker._id.toString(),
+    serviceCategoryId: category._id.toString(),
+    scheduledStart: new Date().toISOString(),
+    scheduledEnd: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    pricingType: 'HOURLY',
+    bookingType: 'INSTANT',
+    serviceLocation: dispatchLocation,
+  });
+  await test('instant availability reports HTTP 409 for an overlapping pending booking', () => {
+    assert.equal(instantConflictRes.status, 409);
+    assert.equal(instantConflictRes.body.errorCode, 'BOOKING_CONFLICT');
+  });
+  await WorkerProfile.findOneAndUpdate({ userId: instantWorker._id }, { isOnline: false });
+  const offlineInstant = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send({
+    workerId: instantWorker._id.toString(),
+    serviceCategoryId: category._id.toString(),
+    scheduledStart: new Date().toISOString(),
+    scheduledEnd: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    pricingType: 'HOURLY',
+    bookingType: 'INSTANT',
+    serviceLocation: dispatchLocation,
+  });
+  await test('offline worker returns a specific instant-booking conflict', () => {
+    assert.equal(offlineInstant.status, 409);
+    assert.equal(offlineInstant.body.errorCode, 'WORKER_OFFLINE');
+  });
+  await WorkerProfile.findOneAndUpdate({ userId: instantWorker._id }, { isOnline: true });
+  const concurrentWorker = await createApprovedWorker({
+    category,
+    profile: { ...dispatchWorkerProfile, bufferMinutes: 0 },
+  });
+  const concurrentCustomers = [await createCustomer(), await createCustomer()];
+  const concurrentQuotes = await Promise.all(concurrentCustomers.map(async (concurrentCustomer) =>
+    request(app).post('/api/v1/pricing/quote').set(authHeaderFor(concurrentCustomer)).send({
+      workerId: concurrentWorker._id.toString(),
+      serviceCategoryId: category._id.toString(),
+      scheduledStart: new Date().toISOString(),
+      scheduledEnd: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      pricingType: 'HOURLY',
+      bookingType: 'INSTANT',
+      serviceLocation: dispatchLocation,
+    })
+  ));
+  const concurrentBookingResponses = await Promise.all(concurrentCustomers.map((concurrentCustomer, index) => {
+    const quote = concurrentQuotes[index].body;
+    return request(app)
+      .post('/api/v1/bookings')
+      .set(authHeaderFor(concurrentCustomer))
+      .set('Idempotency-Key', `concurrent-instant-${quote.quoteId}`)
+      .send({
+        workerId: concurrentWorker._id.toString(),
+        serviceCategoryId: category._id.toString(),
+        scheduledStart: quote.scheduledStart,
+        scheduledEnd: quote.scheduledEnd,
+        bookingType: 'INSTANT',
+        pricingType: 'HOURLY',
+        paymentMethod: 'CASH',
+        quoteId: quote.quoteId,
+        addressSnapshot: {
+          houseNumber: '1',
+          street: 'Concurrent Booking Test Street',
+          city: dispatchLocation.city,
+          state: dispatchLocation.state,
+          pincode: dispatchLocation.postalCode,
+          latitude: dispatchLocation.latitude,
+          longitude: dispatchLocation.longitude,
+          source: 'GPS',
+        },
+      });
+  }));
+  await test('concurrent instant booking requests cannot overlap for one worker', async () => {
+    assert.deepEqual(concurrentQuotes.map((quote) => quote.status), [201, 201]);
+    assert.deepEqual(concurrentBookingResponses.map((response) => response.status).sort(), [201, 409]);
+    assert.equal(
+      await Booking.countDocuments({
+        workerId: concurrentWorker._id,
+        bookingStatus: { $nin: ['CANCELLED', 'REJECTED'] },
+      }),
+      1
+    );
+    assert.ok(
+      concurrentBookingResponses.some((response) =>
+        response.status === 409 && response.body.errorCode === 'BOOKING_CONFLICT'
+      )
+    );
+  });
+  await test('cash booking cannot create a Razorpay order', async () => {
+    const before = await PaymentOrder.countDocuments({ bookingId: instantBookingId });
+    const cashOrder = await request(app).post('/api/v1/payments/orders')
+      .set(authHeaderFor(customer))
+      .set('Idempotency-Key', `cash-payment-${instantBookingId}`)
+      .send({ bookingId: instantBookingId });
+    assert.equal(cashOrder.status, 409);
+    assert.equal(cashOrder.body.errorCode, 'CASH_BOOKING_ONLINE_ORDER_NOT_ALLOWED');
+    assert.equal(await PaymentOrder.countDocuments({ bookingId: instantBookingId }), before);
+  });
+  await test('only assigned worker can record collected cash after completion is requested', async () => {
+    const unauthorized = await request(app).post(`/api/v1/bookings/${instantBookingId}/cash-payment/collect`).set(authHeaderFor(otherWorker));
+    assert.equal(unauthorized.status, 403);
+    assert.equal((await Booking.findById(instantBookingId)).paymentStatus, 'PENDING');
+    assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/accept`).set(authHeaderFor(instantWorker))).status, 200);
+    assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/en-route`).set(authHeaderFor(instantWorker))).status, 200);
+    assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/start`).set(authHeaderFor(instantWorker))).status, 200);
+    assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/request-completion`).set(authHeaderFor(instantWorker))).status, 200);
+    assert.equal((await Booking.findById(instantBookingId)).paymentStatus, 'PENDING');
+    const collected = await request(app).post(`/api/v1/bookings/${instantBookingId}/cash-payment/collect`).set(authHeaderFor(instantWorker));
+    assert.equal(collected.status, 200, JSON.stringify(collected.body));
+    assert.equal(collected.body.booking.paymentStatus, 'PAID');
+    assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/cash-payment/collect`).set(authHeaderFor(instantWorker))).status, 200);
+    assert.equal(await AuditLog.countDocuments({ resourceId: instantBookingId, action: 'CASH_PAYMENT_COLLECTED' }), 1);
+    const completed = await request(app).post(`/api/v1/bookings/${instantBookingId}/confirm-completion`).set(authHeaderFor(customer));
+    assert.equal(completed.status, 200);
+    assert.equal(completed.body.booking.escrowStatus, 'NOT_FUNDED');
+  });
+
+  await test('admin booking details include payment records and status history without payment secrets', async () => {
+    const booking = await Booking.findById(bookingId);
+    const paymentOrder = await PaymentOrder.create({
+      bookingId,
+      customerId: customer._id,
+      amountPaise: booking.totalAmount,
+      currency: booking.currency,
+      bookingAmountSnapshot: { customerTotalPaise: booking.totalAmount },
+      idempotencyKey: `admin-details-order-${bookingId}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await PaymentTransaction.create({
+      bookingId,
+      paymentOrderId: paymentOrder._id,
+      customerId: customer._id,
+      amountPaise: booking.totalAmount,
+      currency: booking.currency,
+      method: 'upi',
+      status: 'VERIFIED',
+      providerSignatureHash: 'must-not-be-returned',
+      idempotencyKey: `admin-details-transaction-${bookingId}`,
+    });
+
+    const res = await request(app).get(`/api/v1/bookings/admin/${bookingId}`).set(authHeaderFor(admin));
+    assert.equal(res.status, 200);
+    assert.equal(res.body.paymentOrders[0].orderNumber, paymentOrder.orderNumber);
+    assert.equal(res.body.paymentTransactions[0].method, 'upi');
+    assert.ok(res.body.statusHistory.some((entry) => entry.toStatus === 'CONFIRMED'));
+    assert.equal(JSON.stringify(res.body).includes('must-not-be-returned'), false);
+  });
   await test('booking DTO masks email and phone',async()=>{const res=await request(app).get(`/api/v1/bookings/${bookingId}`).set(authHeaderFor(customer));const text=JSON.stringify(res.body);assert.ok(!text.includes(customer.email)&&!text.includes(customer.phone)&&!text.includes(worker.email));});
   console.log(`BOOKING_TESTS_EXECUTED=${passed+failed} BOOKING_TESTS_PASSED=${passed} BOOKING_TESTS_FAILED=${failed}`);
   if(failed) throw new Error(failures.join('\n'));
- } finally { await stopTestEnvironment(); }
+ } finally { resetRazorpayInstance(); await stopTestEnvironment(); }
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

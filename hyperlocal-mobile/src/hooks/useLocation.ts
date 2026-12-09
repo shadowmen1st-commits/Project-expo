@@ -1,6 +1,9 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Alert, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
+import { isValidCoordinate } from '../utils/trackingMapGeometry';
+
+export { isValidCoordinate } from '../utils/trackingMapGeometry';
 
 export interface LocationCoords {
   latitude: number;
@@ -19,19 +22,6 @@ export interface UseLocationResult {
   canAskAgain: boolean;
   requestLocation: (options?: { forceHighAccuracy?: boolean; promptIfDenied?: boolean }) => Promise<LocationCoords | null>;
   openSettings: () => Promise<void>;
-}
-
-/**
- * Validates that coordinates are legitimate real-world geographic coordinates.
- */
-export function isValidCoordinate(latitude?: number | null, longitude?: number | null): boolean {
-  if (latitude === null || latitude === undefined || longitude === null || longitude === undefined) {
-    return false;
-  }
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    return false;
-  }
-  return latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
 }
 
 export function useLocation(autoRequest = false): UseLocationResult {

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
     checkAvailability,
     createBooking,
+    updateBookingPaymentMethod,
     createCustomWork,
     getCustomerBookings,
     getWorkerBookings,
@@ -12,6 +13,7 @@ import {
     markEnRoute,
     startBooking,
     requestCompletion,
+    collectCashPayment,
     confirmCompletion,
     cancelBooking,
     disputeBooking,
@@ -21,6 +23,7 @@ import {
     updateWorkerLocation,
     getWorkerLocation,
     getAdminBookings,
+    getAdminBookingDetails,
     getAdminLiveTracking,
 } from '../controllers/bookingController.js';
 import { authMiddleware } from '../middleware/auth.js';
@@ -37,10 +40,12 @@ router.use(authMiddleware);
 router.post('/custom-work', createCustomWork);
 router.post('/create', createBooking);
 router.post('/', createBooking);
+router.patch('/:id/payment-method', requireRole('CUSTOMER'), updateBookingPaymentMethod);
 
 // Admin Routes (Placed before :id parameters)
 router.get('/admin/live-tracking', getAdminLiveTracking);
 router.get('/admin', requireRole('ADMIN', 'SUPER_ADMIN'), getAdminBookings);
+router.get('/admin/:id', requireRole('ADMIN', 'SUPER_ADMIN'), getAdminBookingDetails);
 
 // Listing & Details
 router.get('/customer', requireRole('CUSTOMER', 'ADMIN', 'SUPER_ADMIN'), getCustomerBookings);
@@ -63,6 +68,7 @@ router.post('/:id/reject', requireRole('WORKER'), rejectBooking);
 router.post('/:id/en-route', requireRole('WORKER'), markEnRoute);
 router.post('/:id/start', requireRole('WORKER'), startBooking);
 router.post('/:id/request-completion', requireRole('WORKER'), requestCompletion);
+router.post('/:id/cash-payment/collect', requireRole('WORKER'), collectCashPayment);
 router.post('/:id/confirm-completion', confirmCompletion);
 router.post('/:id/cancel', cancelBooking);
 router.post('/:id/dispute', disputeBooking);

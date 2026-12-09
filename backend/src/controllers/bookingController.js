@@ -1,13 +1,17 @@
 import crypto from 'crypto';
 import Booking from '../models/Booking.js';
+import PaymentOrder from '../models/PaymentOrder.js';
+import PaymentTransaction from '../models/PaymentTransaction.js';
 import PriceQuote from '../models/PriceQuote.js';
 import User from '../models/User.js';
 import Notification from '../models/Notification.js';
 import BookingLocation from '../models/BookingLocation.js';
+import AuditLog from '../models/AuditLog.js';
 import { getIO, emitToUser, emitToRoom } from '../socketServer.js';
 import {
     availabilityCheckSchema,
     bookingCreateSchema,
+    bookingPaymentMethodSchema,
     bookingCancelSchema,
     bookingRejectSchema,
     bookingDisputeSchema,
@@ -28,14 +32,21 @@ import { toSafeBookingDTO } from '../utils/dto.js';
 export const checkAvailability = async (req, res, next) => {
     try {
         const validated = availabilityCheckSchema.parse(req.body);
-        const { workerId, serviceCategoryId, scheduledStart, scheduledEnd, pricingType } = validated;
+        const { workerId, serviceCategoryId, scheduledStart, scheduledEnd, pricingType, bookingType, serviceLocation } = validated;
+        const schedule = AvailabilityService.resolveSchedule({
+            bookingType,
+            scheduledStart,
+            scheduledEnd,
+        });
 
         const availabilityResult = await AvailabilityService.validateAvailability({
             workerId,
             serviceCategoryId,
-            scheduledStart,
-            scheduledEnd,
+            scheduledStart: schedule.scheduledStart,
+            scheduledEnd: schedule.scheduledEnd,
             pricingType,
+            bookingType,
+            serviceLocation,
         });
 
         let pricePreview = null;
@@ -43,8 +54,8 @@ export const checkAvailability = async (req, res, next) => {
             pricePreview = await PricingService.calculatePrice({
                 workerId,
                 serviceCategoryId,
-                scheduledStart,
-                scheduledEnd,
+                scheduledStart: schedule.scheduledStart,
+                scheduledEnd: schedule.scheduledEnd,
                 pricingType: pricingType || 'HOURLY',
             });
         }
@@ -52,11 +63,24 @@ export const checkAvailability = async (req, res, next) => {
         res.status(200).json({
             success: true,
             available: true,
+            bookingType,
+            scheduledStart: schedule.scheduledStart,
+            scheduledEnd: schedule.scheduledEnd,
             bufferMinutes: availabilityResult.bufferMinutes,
             durationMinutes: availabilityResult.durationMinutes,
             pricePreview,
         });
     } catch (error) {
+        if (error.name === 'ZodError') {
+            res.status(400).json({
+                success: false,
+                available: false,
+                statusCode: 400,
+                errorCode: 'INVALID_AVAILABILITY_REQUEST',
+                message: error.issues?.[0]?.message || 'Provide valid availability details and service location.',
+            });
+            return;
+        }
         if (error.statusCode) {
             res.status(error.statusCode).json({
                 success: false,
@@ -78,6 +102,9 @@ export const checkAvailability = async (req, res, next) => {
  */
 export const createBooking = async (req, res, next) => {
     const user = req.user;
+    let recoveryIdempotencyKey = null;
+    let recoveryFingerprint = null;
+    let bookingAvailabilityLock = null;
     if (!user || user.role !== 'CUSTOMER') {
         res.status(403).json({
             statusCode: 403,
@@ -101,12 +128,136 @@ export const createBooking = async (req, res, next) => {
             bookingTime: inputBookingTime,
             pricingType,
             bookingType,
+            paymentMethod,
             customerNotes,
             couponCode,
         } = validatedData;
 
         const serviceCategoryId = effectiveCategoryId;
         const serviceAddress = effectiveServiceAddress;
+        const requestKey = req.get('Idempotency-Key') || (quoteId ? `booking-${quoteId}` : null);
+        if (requestKey && (requestKey.length < 8 || requestKey.length > 128 || !/^[a-zA-Z0-9\-_:.]+$/.test(requestKey))) {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'IDEMPOTENCY_KEY_INVALID',
+                message: 'A valid Idempotency-Key header is required.',
+            });
+            return;
+        }
+        const idempotencyKey = requestKey
+            ? crypto.createHash('sha256').update(`${user.userId}:${requestKey}`).digest('hex')
+            : null;
+        const requestFingerprint = crypto.createHash('sha256').update(JSON.stringify(validatedData)).digest('hex');
+        recoveryIdempotencyKey = idempotencyKey;
+        recoveryFingerprint = requestFingerprint;
+        const findIdempotentBooking = async () => idempotencyKey
+            ? Booking.findOne({ customerId: user.userId, idempotencyKey }).select('+requestFingerprint')
+            : null;
+        const sendIdempotentBooking = (existing) => {
+            if (existing.requestFingerprint && existing.requestFingerprint !== requestFingerprint) {
+                res.status(409).json({
+                    success: false,
+                    statusCode: 409,
+                    errorCode: 'IDEMPOTENCY_KEY_REUSED',
+                    message: 'This booking request key was already used with different details.',
+                });
+                return;
+            }
+            res.status(200).json({
+                success: true,
+                idempotent: true,
+                message: 'This booking request was already processed.',
+                booking: toSafeBookingDTO(existing),
+            });
+        };
+        const existingBooking = await findIdempotentBooking();
+        if (existingBooking) {
+            sendIdempotentBooking(existingBooking);
+            return;
+        }
+
+        let activeQuote = null;
+        if (quoteId) {
+            activeQuote = await PriceQuote.findById(quoteId);
+            if (!activeQuote) {
+                res.status(404).json({
+                    statusCode: 404,
+                    errorCode: 'PRICE_QUOTE_NOT_FOUND',
+                    message: 'Server price quote not found.',
+                });
+                return;
+            }
+            if (activeQuote.customerId.toString() !== user.userId) {
+                res.status(403).json({
+                    statusCode: 403,
+                    errorCode: 'PRICE_QUOTE_OWNERSHIP_ERROR',
+                    message: 'Price quote belongs to another customer.',
+                });
+                return;
+            }
+            if (activeQuote.status === 'CONSUMED') {
+                if (activeQuote.bookingId) {
+                    const quoteBooking = await Booking.findOne({
+                        _id: activeQuote.bookingId,
+                        customerId: user.userId,
+                    }).select('+requestFingerprint');
+                    if (quoteBooking) {
+                        sendIdempotentBooking(quoteBooking);
+                        return;
+                    }
+                }
+                if (activeQuote.expiresAt < new Date()) {
+                    res.status(409).json({
+                        success: false,
+                        statusCode: 409,
+                        errorCode: 'PRICE_QUOTE_EXPIRED',
+                        message: 'Price quote has expired. Please recalculate price.',
+                    });
+                    return;
+                }
+                if (!idempotencyKey || activeQuote.consumedByIdempotencyKey !== idempotencyKey) {
+                    res.status(409).json({
+                        statusCode: 409,
+                        errorCode: 'PRICE_QUOTE_ALREADY_USED',
+                        message: 'This price quote has already been used. Please request a new quote.',
+                    });
+                    return;
+                }
+            } else if (activeQuote.status !== 'ACTIVE' || activeQuote.expiresAt < new Date()) {
+                activeQuote.status = 'EXPIRED';
+                await activeQuote.save();
+                res.status(409).json({
+                    statusCode: 409,
+                    errorCode: 'PRICE_QUOTE_EXPIRED',
+                    message: 'Price quote has expired. Please recalculate price.',
+                });
+                return;
+            }
+        }
+
+        const quoteSchedule = activeQuote
+            ? { scheduledStart: activeQuote.scheduledStart, scheduledEnd: activeQuote.scheduledEnd }
+            : AvailabilityService.resolveSchedule({ bookingType, scheduledStart, scheduledEnd });
+
+        if (activeQuote && (
+            activeQuote.workerId.toString() !== workerId ||
+            activeQuote.serviceCategoryId.toString() !== serviceCategoryId ||
+            activeQuote.pricingType !== pricingType ||
+            (activeQuote.bookingType || 'SCHEDULED') !== bookingType ||
+            Math.abs(new Date(scheduledStart).getTime() - new Date(activeQuote.scheduledStart).getTime()) > 1000 ||
+            Math.abs(new Date(scheduledEnd).getTime() - new Date(activeQuote.scheduledEnd).getTime()) > 1000
+        )) {
+            res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'PRICE_QUOTE_DETAILS_MISMATCH',
+                message: 'Booking details no longer match the quoted schedule. Please check availability and request a new quote.',
+            });
+            return;
+        }
+
+        const schedule = quoteSchedule;
 
         // 0. Validate Service Status (Admin Controlled)
         const serviceCat = await ServiceCategory.findById(serviceCategoryId);
@@ -124,7 +275,20 @@ export const createBooking = async (req, res, next) => {
         let finalAddressSnapshot = inputAddressSnapshot || {};
 
         if (inputAddressSnapshot) {
-            const { houseNumber, street, locality, landmark, city, state, pincode, addressType, instructions } = inputAddressSnapshot;
+            const {
+                houseNumber,
+                street,
+                locality,
+                landmark,
+                city,
+                state,
+                pincode,
+                addressType,
+                instructions,
+                latitude,
+                longitude,
+                source,
+            } = inputAddressSnapshot;
             if (!pincode || !/^\d{6}$/.test(pincode)) {
                 res.status(400).json({
                     statusCode: 400,
@@ -145,6 +309,9 @@ export const createBooking = async (req, res, next) => {
                 addressType: addressType || 'HOME',
                 instructions,
                 addressLine: finalServiceAddress,
+                latitude,
+                longitude,
+                source: source || 'MANUAL',
             };
         } else if (serviceAddress) {
             const pincodeMatch = serviceAddress.match(/\b\d{6}\b/);
@@ -159,6 +326,16 @@ export const createBooking = async (req, res, next) => {
                 statusCode: 400,
                 errorCode: 'ADDRESS_REQUIRED',
                 message: 'Service address is required.',
+            });
+            return;
+        }
+
+        if (bookingType === 'INSTANT' && !inputAddressSnapshot) {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'SERVICE_LOCATION_REQUIRED',
+                message: 'A validated service address and location are required for instant booking.',
             });
             return;
         }
@@ -195,59 +372,43 @@ export const createBooking = async (req, res, next) => {
             return;
         }
 
+        bookingAvailabilityLock = await AvailabilityService.acquireBookingLock(workerProfile._id);
+        if (!bookingAvailabilityLock) {
+            const error = new Error('Another booking is being confirmed for this worker. Refresh the available workers and try again.');
+            error.statusCode = 409;
+            error.errorCode = 'BOOKING_CONFLICT';
+            throw error;
+        }
+
         // 3. Validate Backend Availability & Double-Booking Overlap
-        await AvailabilityService.validateAvailability({
-            workerId,
-            serviceCategoryId,
-            scheduledStart,
-            scheduledEnd,
-            pricingType,
-        });
+        try {
+            await AvailabilityService.validateAvailability({
+                workerId,
+                serviceCategoryId,
+                scheduledStart: schedule.scheduledStart,
+                scheduledEnd: schedule.scheduledEnd,
+                pricingType,
+                bookingType,
+                serviceLocation: inputAddressSnapshot ? {
+                    latitude: finalAddressSnapshot.latitude,
+                    longitude: finalAddressSnapshot.longitude,
+                    city: finalAddressSnapshot.city,
+                    state: finalAddressSnapshot.state,
+                    postalCode: finalAddressSnapshot.pincode,
+                } : undefined,
+            });
+        } catch (availabilityError) {
+            const concurrentBooking = await findIdempotentBooking();
+            if (concurrentBooking) {
+                sendIdempotentBooking(concurrentBooking);
+                return;
+            }
+            throw availabilityError;
+        }
 
         // 4. Resolve Authoritative Pricing Snapshot (via server-side quoteId or live PricingService)
         let priceDetails;
-        let activeQuote = null;
-
-        if (quoteId) {
-            activeQuote = await PriceQuote.findById(quoteId);
-            if (!activeQuote) {
-                res.status(404).json({
-                    statusCode: 404,
-                    errorCode: 'PRICE_QUOTE_NOT_FOUND',
-                    message: 'Server price quote not found.',
-                });
-                return;
-            }
-
-            if (activeQuote.customerId.toString() !== user.userId) {
-                res.status(403).json({
-                    statusCode: 403,
-                    errorCode: 'PRICE_QUOTE_OWNERSHIP_ERROR',
-                    message: 'Price quote belongs to another customer.',
-                });
-                return;
-            }
-
-            if (activeQuote.status === 'CONSUMED') {
-                res.status(409).json({
-                    statusCode: 409,
-                    errorCode: 'PRICE_QUOTE_ALREADY_USED',
-                    message: 'This price quote has already been consumed.',
-                });
-                return;
-            }
-
-            if (activeQuote.status !== 'ACTIVE' || activeQuote.expiresAt < new Date()) {
-                activeQuote.status = 'EXPIRED';
-                await activeQuote.save();
-                res.status(409).json({
-                    statusCode: 409,
-                    errorCode: 'PRICE_QUOTE_EXPIRED',
-                    message: 'Price quote has expired. Please recalculate price.',
-                });
-                return;
-            }
-
+        if (activeQuote) {
             priceDetails = {
                 baseAmount: activeQuote.pricingSnapshot.baseAmountPaise,
                 platformFee: activeQuote.pricingSnapshot.platformFeeAmountPaise,
@@ -264,8 +425,8 @@ export const createBooking = async (req, res, next) => {
             priceDetails = await PricingService.calculatePrice({
                 workerId,
                 serviceCategoryId,
-                scheduledStart,
-                scheduledEnd,
+                scheduledStart: schedule.scheduledStart,
+                scheduledEnd: schedule.scheduledEnd,
                 pricingType,
                 couponCode,
                 customerId: user.userId,
@@ -277,15 +438,15 @@ export const createBooking = async (req, res, next) => {
         const rand = crypto.randomBytes(3).toString('hex').toUpperCase();
         const bookingNumber = `HLM-${dateStr}-${rand}`;
 
-        const startDate = new Date(scheduledStart);
-        const endDate = new Date(scheduledEnd);
+        const startDate = new Date(schedule.scheduledStart);
+        const endDate = new Date(schedule.scheduledEnd);
         const durationMinutes = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60));
 
-        let finalBookingDate = inputBookingDate;
-        let finalBookingTime = inputBookingTime;
+        let finalBookingDate = bookingType === 'INSTANT' ? undefined : inputBookingDate;
+        let finalBookingTime = bookingType === 'INSTANT' ? undefined : inputBookingTime;
         if (!finalBookingDate) {
             try {
-                finalBookingDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(startDate);
+                finalBookingDate = new Intl.DateTimeFormat('en-CA', { timeZone: workerProfile.timezone || 'Asia/Kolkata' }).format(startDate);
             } catch {
                 finalBookingDate = startDate.toISOString().split('T')[0];
             }
@@ -293,7 +454,7 @@ export const createBooking = async (req, res, next) => {
         if (!finalBookingTime) {
             try {
                 finalBookingTime = new Intl.DateTimeFormat('en-US', {
-                    timeZone: 'Asia/Kolkata',
+                    timeZone: workerProfile.timezone || 'Asia/Kolkata',
                     hour: '2-digit',
                     minute: '2-digit',
                     hour12: true,
@@ -303,10 +464,12 @@ export const createBooking = async (req, res, next) => {
             }
         }
 
-        // 6. Create Booking Record in PAYMENT_PENDING state
+        // 6. Create booking in an unpaid state appropriate to the chosen payment method.
         const booking = new Booking({
             bookingNumber,
             quoteId: activeQuote ? activeQuote._id : null,
+            idempotencyKey,
+            requestFingerprint: idempotencyKey ? requestFingerprint : undefined,
             customerId: user.userId,
             workerId,
             serviceCategoryId,
@@ -319,6 +482,7 @@ export const createBooking = async (req, res, next) => {
             durationMinutes,
             pricingType,
             bookingType: bookingType || 'SCHEDULED',
+            paymentMethod,
             baseAmount: priceDetails.baseAmount,
             platformFee: priceDetails.platformFee,
             taxAmount: priceDetails.taxAmount,
@@ -329,29 +493,99 @@ export const createBooking = async (req, res, next) => {
             workerEarning: priceDetails.workerEarning,
             pricingSnapshot: priceDetails.pricingSnapshot,
             currency: 'INR',
-            bookingStatus: 'PAYMENT_PENDING',
+            bookingStatus: paymentMethod === 'CASH' ? 'REQUESTED' : 'PAYMENT_PENDING',
             paymentStatus: 'PENDING',
             escrowStatus: 'NOT_FUNDED',
             customerNotes,
         });
 
+        const lockRenewed = await AvailabilityService.renewBookingLock(bookingAvailabilityLock);
+        if (!lockRenewed) {
+            const error = new Error('Worker availability changed while confirming. Refresh the worker list and try again.');
+            error.statusCode = 409;
+            error.errorCode = 'BOOKING_CONFLICT';
+            throw error;
+        }
+        await AvailabilityService.validateAvailability({
+            workerId,
+            serviceCategoryId,
+            scheduledStart: schedule.scheduledStart,
+            scheduledEnd: schedule.scheduledEnd,
+            pricingType,
+            bookingType,
+            serviceLocation: inputAddressSnapshot ? {
+                latitude: finalAddressSnapshot.latitude,
+                longitude: finalAddressSnapshot.longitude,
+                city: finalAddressSnapshot.city,
+                state: finalAddressSnapshot.state,
+                postalCode: finalAddressSnapshot.pincode,
+            } : undefined,
+        });
+
+        if (activeQuote && activeQuote.status === 'ACTIVE') {
+            const claimedQuote = await PriceQuote.findOneAndUpdate(
+                {
+                    _id: activeQuote._id,
+                    customerId: user.userId,
+                    status: 'ACTIVE',
+                    expiresAt: { $gt: new Date() },
+                },
+                {
+                    $set: {
+                        status: 'CONSUMED',
+                        consumedAt: new Date(),
+                        consumedByIdempotencyKey: idempotencyKey || null,
+                    },
+                },
+                { new: true }
+            );
+            if (!claimedQuote) {
+                const latestQuote = await PriceQuote.findById(activeQuote._id);
+                const racedBooking = latestQuote?.bookingId
+                    ? await Booking.findOne({ _id: latestQuote.bookingId, customerId: user.userId }).select('+requestFingerprint')
+                    : await findIdempotentBooking();
+                if (racedBooking) {
+                    sendIdempotentBooking(racedBooking);
+                    return;
+                }
+                if (
+                    !latestQuote ||
+                    latestQuote.status !== 'CONSUMED' ||
+                    !idempotencyKey ||
+                    latestQuote.consumedByIdempotencyKey !== idempotencyKey
+                ) {
+                    res.status(409).json({
+                        success: false,
+                        statusCode: 409,
+                        errorCode: latestQuote?.expiresAt < new Date() ? 'PRICE_QUOTE_EXPIRED' : 'PRICE_QUOTE_ALREADY_USED',
+                        message: latestQuote?.expiresAt < new Date()
+                            ? 'Price quote has expired. Please recalculate price.'
+                            : 'This price quote has already been used. Please request a new quote.',
+                    });
+                    return;
+                }
+            }
+        }
+
         await booking.save();
 
         console.log(`[BOOKING_ASSIGNED] bookingId=${booking._id} workerId=${booking.workerId}`);
 
-        // 7. Mark PriceQuote CONSUMED Atomically
+        // 7. Link the atomically claimed quote to the booking.
         if (activeQuote) {
-            activeQuote.status = 'CONSUMED';
-            activeQuote.consumedAt = new Date();
-            activeQuote.bookingId = booking._id;
-            await activeQuote.save();
+            await PriceQuote.updateOne(
+                { _id: activeQuote._id, status: 'CONSUMED', consumedByIdempotencyKey: idempotencyKey || null },
+                { $set: { bookingId: booking._id } }
+            );
         }
 
         // 8. Create Customer Notification
         await new Notification({
             recipientId: user.userId,
             title: 'Booking Created',
-            message: `Booking ${bookingNumber} created. Payment setup is pending.`,
+            message: paymentMethod === 'CASH'
+                ? `Booking ${bookingNumber} created. Pay the worker in cash after the service.`
+                : `Booking ${bookingNumber} created. Payment setup is pending.`,
             type: 'INFO',
             bookingId: booking._id,
         }).save();
@@ -367,10 +601,36 @@ export const createBooking = async (req, res, next) => {
 
         res.status(201).json({
             success: true,
-            message: 'Booking created successfully. Secure payment setup is pending.',
+            message: paymentMethod === 'CASH'
+                ? 'Booking created successfully. Cash payment is due to the worker after the service.'
+                : 'Booking created successfully. Secure payment setup is pending.',
             booking: toSafeBookingDTO(booking),
         });
     } catch (error) {
+        if (error.code === 11000 && recoveryIdempotencyKey) {
+            const existing = await Booking.findOne({
+                customerId: user.userId,
+                idempotencyKey: recoveryIdempotencyKey,
+            }).select('+requestFingerprint');
+            if (existing) {
+                if (existing.requestFingerprint && existing.requestFingerprint !== recoveryFingerprint) {
+                    res.status(409).json({
+                        success: false,
+                        statusCode: 409,
+                        errorCode: 'IDEMPOTENCY_KEY_REUSED',
+                        message: 'This booking request key was already used with different details.',
+                    });
+                } else {
+                    res.status(200).json({
+                        success: true,
+                        idempotent: true,
+                        message: 'This booking request was already processed.',
+                        booking: toSafeBookingDTO(existing),
+                    });
+                }
+                return;
+            }
+        }
         if (error.statusCode) {
             res.status(error.statusCode).json({
                 success: false,
@@ -379,6 +639,142 @@ export const createBooking = async (req, res, next) => {
                 message: error.message,
             });
             return;
+        }
+        next(error);
+    } finally {
+        if (bookingAvailabilityLock) {
+            try {
+                const released = await AvailabilityService.releaseBookingLock(bookingAvailabilityLock);
+                if (!released) {
+                    console.error('[BOOKING_AVAILABILITY_LOCK_RELEASE_MISSED]', bookingAvailabilityLock.workerProfileId.toString());
+                }
+            } catch (releaseError) {
+                console.error('[BOOKING_AVAILABILITY_LOCK_RELEASE_FAILED]', releaseError?.message || releaseError);
+            }
+        }
+    }
+};
+
+export const updateBookingPaymentMethod = async (req, res, next) => {
+    try {
+        const user = req.user;
+        if (!user || user.role !== 'CUSTOMER') {
+            return res.status(403).json({
+                success: false,
+                statusCode: 403,
+                errorCode: 'FORBIDDEN',
+                message: 'Only customers can change the payment method.',
+            });
+        }
+        if (!/^[0-9a-fA-F]{24}$/.test(req.params.id || '')) {
+            return res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'INVALID_BOOKING_ID',
+                message: 'A valid booking ID is required.',
+            });
+        }
+
+        const { paymentMethod } = bookingPaymentMethodSchema.parse(req.body);
+        const booking = await Booking.findById(req.params.id);
+        if (!booking) {
+            return res.status(404).json({
+                success: false,
+                statusCode: 404,
+                errorCode: 'BOOKING_NOT_FOUND',
+                message: 'Booking not found.',
+            });
+        }
+        if (booking.customerId.toString() !== user.userId) {
+            return res.status(403).json({
+                success: false,
+                statusCode: 403,
+                errorCode: 'BOOKING_OWNERSHIP_ERROR',
+                message: 'You do not own this booking.',
+            });
+        }
+        const desiredStatus = paymentMethod === 'CASH' ? 'REQUESTED' : 'PAYMENT_PENDING';
+        if (
+            booking.paymentMethod === paymentMethod &&
+            booking.bookingStatus === desiredStatus &&
+            booking.paymentStatus === 'PENDING' &&
+            booking.escrowStatus === 'NOT_FUNDED'
+        ) {
+            return res.status(200).json({ success: true, booking: toSafeBookingDTO(booking) });
+        }
+        if (
+            !['PAYMENT_PENDING', 'REQUESTED'].includes(booking.bookingStatus) ||
+            booking.paymentStatus !== 'PENDING' ||
+            booking.escrowStatus !== 'NOT_FUNDED'
+        ) {
+            return res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'BOOKING_PAYMENT_METHOD_LOCKED',
+                message: 'Payment method cannot be changed after payment or booking processing has started.',
+            });
+        }
+
+        const outstandingOrder = await PaymentOrder.exists({
+            bookingId: booking._id,
+            status: { $nin: ['FAILED', 'EXPIRED', 'CANCELLED'] },
+        });
+        if (outstandingOrder) {
+            return res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'PAYMENT_ORDER_ALREADY_STARTED',
+                message: 'Payment method cannot be changed after online checkout has started.',
+            });
+        }
+
+        const updatedBooking = await Booking.findOneAndUpdate(
+            {
+                _id: booking._id,
+                customerId: user.userId,
+                bookingStatus: booking.bookingStatus,
+                paymentMethod: booking.paymentMethod,
+                paymentStatus: 'PENDING',
+                escrowStatus: 'NOT_FUNDED',
+            },
+            { $set: { paymentMethod, bookingStatus: desiredStatus } },
+            { new: true, runValidators: true }
+        );
+        if (!updatedBooking) {
+            return res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'BOOKING_PAYMENT_METHOD_LOCKED',
+                message: 'Booking state changed. Refresh the booking before choosing a payment method.',
+            });
+        }
+
+        await new AuditLog({
+            actor: user.userId,
+            action: 'BOOKING_PAYMENT_METHOD_CHANGED',
+            resourceType: 'Booking',
+            resourceId: updatedBooking._id.toString(),
+            beforeSnapshot: { paymentMethod: booking.paymentMethod, bookingStatus: booking.bookingStatus },
+            afterSnapshot: { paymentMethod: updatedBooking.paymentMethod, bookingStatus: updatedBooking.bookingStatus },
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+            requestId: req.requestId,
+        }).save();
+
+        const dto = toSafeBookingDTO(updatedBooking);
+        if (updatedBooking.workerId) {
+            emitToUser(updatedBooking.workerId.toString(), 'booking:updated', dto);
+        }
+        emitToUser(updatedBooking.customerId.toString(), 'booking:updated', dto);
+        return res.status(200).json({ success: true, booking: dto });
+    } catch (error) {
+        if (error.name === 'ZodError') {
+            return res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'INVALID_PAYMENT_METHOD',
+                message: 'Choose Online Payment or Cash Payment.',
+            });
         }
         next(error);
     }
@@ -889,6 +1285,67 @@ export const getAdminLiveTracking = async (req, res, next) => {
     }
 };
 
+export const getAdminBookingDetails = async (req, res, next) => {
+    if (!['ADMIN', 'SUPER_ADMIN'].includes(req.user?.role)) {
+        return res.status(403).json({
+            success: false,
+            statusCode: 403,
+            message: 'Forbidden: Admin access required.',
+        });
+    }
+
+    try {
+        const booking = await Booking.findById(req.params.id)
+            .populate('customerId', 'name email phone profileImage role status')
+            .populate('workerId', 'name email phone profileImage role status')
+            .populate('serviceCategoryId', 'name icon description');
+
+        if (!booking) {
+            return res.status(404).json({ success: false, message: 'Booking not found.' });
+        }
+
+        const bookingId = String(booking._id);
+        const [paymentOrders, paymentTransactions, latestLocation, statusHistory] = await Promise.all([
+            PaymentOrder.find({ bookingId: booking._id })
+                .select('orderNumber provider providerOrderId amountPaise currency status attemptNumber expiresAt paidAt failedAt cancelledAt createdAt updatedAt')
+                .sort({ createdAt: -1 })
+                .lean(),
+            PaymentTransaction.find({ bookingId: booking._id })
+                .select('transactionNumber paymentOrderId provider providerOrderId providerPaymentId amountPaise currency method status providerCreatedAt verifiedAt failedAt failureCode failureDescriptionSafe createdAt updatedAt')
+                .sort({ createdAt: -1 })
+                .lean(),
+            BookingLocation.findOne({ bookingId: booking._id })
+                .select('latitude longitude heading speed accuracy timestamp createdAt')
+                .sort({ timestamp: -1, createdAt: -1 })
+                .lean(),
+            AuditLog.find({
+                resourceType: 'Booking',
+                resourceId: bookingId,
+                action: /^BOOKING_TRANSITION_/,
+            })
+                .select('action beforeSnapshot afterSnapshot createdAt')
+                .sort({ createdAt: 1 })
+                .lean(),
+        ]);
+
+        res.status(200).json({
+            success: true,
+            booking: toSafeBookingDTO(booking),
+            paymentOrders,
+            paymentTransactions,
+            latestLocation,
+            statusHistory: statusHistory.map((entry) => ({
+                fromStatus: entry.beforeSnapshot?.bookingStatus || null,
+                toStatus: entry.afterSnapshot?.bookingStatus || entry.action.replace('BOOKING_TRANSITION_', ''),
+                reason: entry.afterSnapshot?.reason || null,
+                createdAt: entry.createdAt,
+            })),
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 /**
  * Get Booking Details by ID
  * GET /api/v1/bookings/:bookingId
@@ -1110,6 +1567,114 @@ export const requestCompletion = async (req, res, next) => {
             res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode || 'TRANSITION_ERROR', message: error.message });
             return;
         }
+        next(error);
+    }
+};
+
+export const collectCashPayment = async (req, res, next) => {
+    try {
+        const workerId = req.user?.userId;
+        const bookingId = req.params.id;
+        const booking = await Booking.findById(bookingId);
+        if (!booking) {
+            return res.status(404).json({
+                success: false,
+                statusCode: 404,
+                errorCode: 'BOOKING_NOT_FOUND',
+                message: 'Booking not found.',
+            });
+        }
+        if (booking.workerId?.toString() !== workerId) {
+            return res.status(403).json({
+                success: false,
+                statusCode: 403,
+                errorCode: 'BOOKING_WORKER_MISMATCH',
+                message: 'Only the assigned worker can record this cash payment.',
+            });
+        }
+        if (booking.paymentMethod !== 'CASH') {
+            return res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'CASH_PAYMENT_NOT_APPLICABLE',
+                message: 'This booking is not set up for cash payment.',
+            });
+        }
+        if (booking.paymentStatus === 'PAID' && booking.cashCollectedBy?.toString() === workerId) {
+            return res.status(200).json({
+                success: true,
+                alreadyCollected: true,
+                booking: toSafeBookingDTO(booking),
+            });
+        }
+        if (booking.bookingStatus !== 'COMPLETION_REQUESTED') {
+            return res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'CASH_COLLECTION_NOT_READY',
+                message: 'Cash can be recorded after the worker requests service completion.',
+            });
+        }
+
+        const now = new Date();
+        const updatedBooking = await Booking.findOneAndUpdate(
+            {
+                _id: booking._id,
+                workerId,
+                paymentMethod: 'CASH',
+                paymentStatus: 'PENDING',
+                bookingStatus: 'COMPLETION_REQUESTED',
+            },
+            {
+                $set: {
+                    paymentStatus: 'PAID',
+                    cashCollectedAt: now,
+                    cashCollectedBy: workerId,
+                },
+            },
+            { new: true, runValidators: true }
+        );
+        if (!updatedBooking) {
+            const currentBooking = await Booking.findById(booking._id);
+            if (currentBooking?.paymentStatus === 'PAID' && currentBooking.cashCollectedBy?.toString() === workerId) {
+                return res.status(200).json({
+                    success: true,
+                    alreadyCollected: true,
+                    booking: toSafeBookingDTO(currentBooking),
+                });
+            }
+            return res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'CASH_COLLECTION_ALREADY_PROCESSED',
+                message: 'Cash collection could not be recorded for this booking state.',
+            });
+        }
+
+        await new AuditLog({
+            actor: workerId,
+            action: 'CASH_PAYMENT_COLLECTED',
+            resourceType: 'Booking',
+            resourceId: updatedBooking._id.toString(),
+            beforeSnapshot: { paymentStatus: 'PENDING' },
+            afterSnapshot: { paymentStatus: 'PAID', paymentMethod: 'CASH' },
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+            requestId: req.requestId,
+        }).save();
+        await new Notification({
+            recipientId: updatedBooking.customerId,
+            title: 'Cash Payment Recorded',
+            message: `Cash payment for booking ${updatedBooking.bookingNumber} was recorded by your worker.`,
+            type: 'SUCCESS',
+            bookingId: updatedBooking._id,
+        }).save();
+
+        const dto = toSafeBookingDTO(updatedBooking);
+        emitToUser(updatedBooking.customerId.toString(), 'booking:updated', dto);
+        emitToUser(workerId, 'booking:updated', dto);
+        return res.status(200).json({ success: true, booking: dto });
+    } catch (error) {
         next(error);
     }
 };

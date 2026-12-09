@@ -264,9 +264,10 @@ export const renderCheckoutPage = async (req, res, next) => {
             return res.status(404).send('<h1>Payment Order Not Found</h1>');
         }
 
-        const razorpayKeyId = (config.RAZORPAY_KEY_ID && config.RAZORPAY_KEY_ID.startsWith('rzp_test_TS38')) 
-            ? config.RAZORPAY_KEY_ID 
-            : 'rzp_test_TS38Ger2YMCfWh';
+        if (!config.RAZORPAY_KEY_ID) {
+            return res.status(503).send('<h1>Online payment is temporarily unavailable</h1>');
+        }
+        const razorpayKeyId = config.RAZORPAY_KEY_ID;
         const customerName = order.customerId?.name || 'Customer';
         const customerEmail = order.customerId?.email || 'customer@shadowman.com';
         const customerPhone = order.customerId?.phone || '9999999999';

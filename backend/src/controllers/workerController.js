@@ -7,9 +7,11 @@ import JobApplication from '../models/JobApplication.js';
 import WorkerAssignment from '../models/WorkerAssignment.js';
 import Booking from '../models/Booking.js';
 import BookingLocation from '../models/BookingLocation.js';
+import ServiceCategory from '../models/ServiceCategory.js';
 import Notification from '../models/Notification.js';
 import AuditLog from '../models/AuditLog.js';
 import { getIO } from '../socketServer.js';
+import AvailabilityService from '../services/availabilityService.js';
 import { workerOnboardingSchema } from '../utils/validation.js';
 import { encryptText, maskDocumentNumber } from '../utils/crypto.js';
 
@@ -200,6 +202,8 @@ export const searchWorkers = async (req, res, next) => {
         } = req.query;
 
         const skipCount = (Number(page) - 1) * Number(limit);
+        const instantBooking = String(req.query.bookingType || '').toUpperCase() === 'INSTANT';
+        let instantCategory = null;
 
         const query = {
             verificationStatus: 'APPROVED',
@@ -207,13 +211,53 @@ export const searchWorkers = async (req, res, next) => {
         };
 
         if (categoryId) {
-            query.serviceCategoryIds = categoryId;
+            if (instantBooking) {
+                query.$and = [{
+                    $or: [
+                        { serviceCategoryIds: categoryId },
+                        { serviceIds: categoryId },
+                        { primaryServiceCategoryId: categoryId },
+                    ],
+                }];
+            } else {
+                query.serviceCategoryIds = categoryId;
+            }
+        }
+
+        if (instantBooking) {
+            if (!categoryId || !mongoose.Types.ObjectId.isValid(String(categoryId))) {
+                res.status(200).json({
+                    success: true,
+                    data: [],
+                    message: 'Choose a service category to find an available worker.',
+                    pagination: { total: 0, page: Number(page), limit: Number(limit), totalPages: 0 },
+                });
+                return;
+            }
+
+            instantCategory = await ServiceCategory.findOne({
+                _id: categoryId,
+                status: 'ACTIVE',
+                isActive: { $ne: false },
+            });
+            if (!instantCategory) {
+                res.status(200).json({
+                    success: true,
+                    data: [],
+                    message: 'This service is currently unavailable.',
+                    pagination: { total: 0, page: Number(page), limit: Number(limit), totalPages: 0 },
+                });
+                return;
+            }
         }
 
         const searchTerm = req.query.query || req.query.skill || req.query.search;
         if (searchTerm && String(searchTerm).trim()) {
             const regex = new RegExp(String(searchTerm).trim(), 'i');
-            const matchingUsers = await User.find({ name: regex }).select('_id');
+            const matchingUsers = await User.find({
+                name: regex,
+                ...(instantBooking ? { status: 'ACTIVE', role: { $in: ['WORKER', 'COMPANY'] } } : {}),
+            }).select('_id');
             const matchingUserIds = matchingUsers.map((u) => u._id);
 
             const searchConditions = [
@@ -224,11 +268,18 @@ export const searchWorkers = async (req, res, next) => {
                 searchConditions.push({ userId: { $in: matchingUserIds } });
             }
 
-            if (query.$and) {
+            if (instantBooking) {
+                query.$and.push({ $or: searchConditions });
+            } else if (query.$and) {
                 query.$and.push({ $or: searchConditions });
             } else {
                 query.$or = searchConditions;
             }
+        }
+
+        if (instantBooking) {
+            query.isOnline = true;
+            query.isTemporarilyUnavailable = { $ne: true };
         }
 
         if (maxPrice) {
@@ -241,9 +292,38 @@ export const searchWorkers = async (req, res, next) => {
 
         const queryLat = latitude !== undefined ? latitude : req.query.lat;
         const queryLng = longitude !== undefined ? longitude : req.query.lng;
+        const hasLatitude = queryLat !== undefined && queryLat !== '';
+        const hasLongitude = queryLng !== undefined && queryLng !== '';
+        const parsedLatitude = hasLatitude ? Number(queryLat) : undefined;
+        const parsedLongitude = hasLongitude ? Number(queryLng) : undefined;
+
+        if (instantBooking && ((hasLatitude || hasLongitude) && (
+            !Number.isFinite(parsedLatitude) ||
+            !Number.isFinite(parsedLongitude) ||
+            parsedLatitude < -90 ||
+            parsedLatitude > 90 ||
+            parsedLongitude < -180 ||
+            parsedLongitude > 180
+        ))) {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'INVALID_SERVICE_LOCATION',
+                message: 'Provide valid latitude and longitude coordinates for the service location.',
+            });
+            return;
+        }
+
+        const serviceLocation = {
+            latitude: parsedLatitude,
+            longitude: parsedLongitude,
+            city: req.query.city ? String(req.query.city) : undefined,
+            state: req.query.state ? String(req.query.state) : undefined,
+            postalCode: req.query.postalCode ? String(req.query.postalCode) : undefined,
+        };
 
         // If strict maxDistanceKm is provided, apply radius constraint; otherwise show all approved workers
-        if (maxDistanceKm && queryLat !== undefined && queryLng !== undefined && !isNaN(Number(queryLat)) && !isNaN(Number(queryLng))) {
+        if (!instantBooking && maxDistanceKm && queryLat !== undefined && queryLng !== undefined && !isNaN(Number(queryLat)) && !isNaN(Number(queryLng))) {
             const radiusKm = Number(maxDistanceKm);
             const radiusRadians = radiusKm / 6378.1;
             query.$or = [
@@ -260,28 +340,83 @@ export const searchWorkers = async (req, res, next) => {
             ];
         }
 
-        let profiles = await WorkerProfile.find(query)
+        const profileQuery = WorkerProfile.find(query)
             .populate({
                 path: 'userId',
-                select: 'name profileImage emailVerified phoneVerified',
-            })
-            .skip(skipCount)
-            .limit(Number(limit));
+                select: 'name profileImage emailVerified phoneVerified role status',
+            });
+        if (!instantBooking) {
+            profileQuery.skip(skipCount).limit(Number(limit));
+        }
+        let profiles = await profileQuery;
 
         let totalCount = await WorkerProfile.countDocuments(query);
 
         // Fallback: If strict geo-filtering yielded 0 results, retrieve all available verified workers
-        if (profiles.length === 0 && query.$or) {
+        if (!instantBooking && profiles.length === 0 && query.$or) {
             const fallbackQuery = { ...query };
             delete fallbackQuery.$or;
             profiles = await WorkerProfile.find(fallbackQuery)
                 .populate({
                     path: 'userId',
-                    select: 'name profileImage emailVerified phoneVerified',
+                    select: 'name profileImage emailVerified phoneVerified role status',
                 })
                 .skip(skipCount)
                 .limit(Number(limit));
             totalCount = await WorkerProfile.countDocuments(fallbackQuery);
+        }
+
+        if (instantBooking) {
+            const hasServiceLocation =
+                (Number.isFinite(serviceLocation.latitude) && Number.isFinite(serviceLocation.longitude)) ||
+                Boolean(serviceLocation.city || serviceLocation.postalCode);
+            if (!hasServiceLocation) {
+                res.status(200).json({
+                    success: true,
+                    data: [],
+                    message: 'Share your service location to find an available worker.',
+                    pagination: { total: 0, page: Number(page), limit: Number(limit), totalPages: 0 },
+                });
+                return;
+            }
+
+            const now = new Date();
+            const minimumDuration = Number(instantCategory.minimumBookingDuration) || 1;
+            const estimatedDuration = Math.max(
+                minimumDuration,
+                Math.ceil(Number(instantCategory.durationHours) || 2)
+            );
+            const schedule = AvailabilityService.resolveSchedule({
+                bookingType: 'INSTANT',
+                scheduledStart: now,
+                scheduledEnd: new Date(now.getTime() + estimatedDuration * 60 * 60 * 1000),
+                now,
+            });
+            const availableProfiles = [];
+            for (const profile of profiles) {
+                if (
+                    !profile.userId ||
+                    profile.userId.status !== 'ACTIVE' ||
+                    !['WORKER', 'COMPANY'].includes(profile.userId.role)
+                ) {
+                    continue;
+                }
+                try {
+                    await AvailabilityService.validateAvailability({
+                        workerId: profile.userId._id,
+                        serviceCategoryId: categoryId,
+                        scheduledStart: schedule.scheduledStart,
+                        scheduledEnd: schedule.scheduledEnd,
+                        bookingType: 'INSTANT',
+                        serviceLocation,
+                    });
+                    availableProfiles.push(profile);
+                } catch (availabilityError) {
+                    if (!availabilityError.statusCode) throw availabilityError;
+                }
+            }
+            totalCount = availableProfiles.length;
+            profiles = availableProfiles.slice(skipCount, skipCount + Number(limit));
         }
 
         const dtos = profiles.map((p) => ({
@@ -296,7 +431,9 @@ export const searchWorkers = async (req, res, next) => {
             bio: p.bio,
             languages: p.languages,
             hourlyRate: p.hourlyRate,
+            hourlyRatePaise: p.hourlyRate,
             dailyRate: p.dailyRate,
+            dailyRatePaise: p.dailyRate,
             averageRating: p.averageRating,
             ratingCount: p.ratingCount,
             verificationBadge: p.verificationBadge,
@@ -307,6 +444,9 @@ export const searchWorkers = async (req, res, next) => {
         res.status(200).json({
             success: true,
             data: dtos,
+            ...(instantBooking && totalCount === 0
+                ? { message: 'No worker is currently available. Please try again shortly.' }
+                : {}),
             pagination: {
                 total: totalCount,
                 page: Number(page),
@@ -368,7 +508,9 @@ export const getWorkerProfile = async (req, res, next) => {
             bio: profile.bio,
             languages: profile.languages,
             hourlyRate: profile.hourlyRate,
+            hourlyRatePaise: profile.hourlyRate,
             dailyRate: profile.dailyRate,
+            dailyRatePaise: profile.dailyRate,
             averageRating: profile.averageRating,
             ratingCount: profile.ratingCount,
             verificationBadge: profile.verificationBadge || false,

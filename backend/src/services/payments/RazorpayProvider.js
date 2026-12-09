@@ -26,6 +26,7 @@ function getRazorpayClient() {
 
     const keyId = config.RAZORPAY_KEY_ID;
     const keySecret = config.RAZORPAY_KEY_SECRET;
+    const mode = config.PAYMENT_PROVIDER_MODE;
 
     // Production guard
     if (config.NODE_ENV === 'production') {
@@ -35,7 +36,7 @@ function getRazorpayClient() {
     }
 
     // Only allow mock client simulation in non-production environment with explicit mock mode enabled
-    if (config.NODE_ENV !== 'production' && config.PAYMENT_PROVIDER_MODE === 'mock') {
+    if (config.NODE_ENV !== 'production' && mode === 'mock') {
         return {
             orders: {
                 create: async (params) => {
@@ -103,10 +104,8 @@ function getRazorpayClient() {
         };
     }
 
-    // Normal development/production requires actual config
-    if (!keyId || !keySecret || keyId.startsWith('rzp_test_mock') || keySecret === 'mockKeySecret456') {
-        return null; // Triggers PAYMENT_PROVIDER_NOT_CONFIGURED error
-    }
+    const expectedPrefix = mode === 'test' ? 'rzp_test_' : mode === 'live' ? 'rzp_live_' : null;
+    if (!expectedPrefix || !keyId || !keySecret || !keyId.startsWith(expectedPrefix)) return null;
 
     _razorpayInstance = new Razorpay({ key_id: keyId, key_secret: keySecret });
     return _razorpayInstance;
@@ -134,15 +133,24 @@ export class RazorpayProvider extends PaymentProvider {
      * Validate that required Razorpay credentials are present and non-mock.
      */
     validateProviderConfiguration() {
-        // Credentials are hardcoded and verified — always valid
-        return;
+        if (!this.isConfigured()) throw this._notConfiguredError();
     }
 
     /**
      * Returns true if provider credentials are real (non-mock).
      */
     isConfigured() {
-        return true;
+        if (config.NODE_ENV !== 'production' && config.PAYMENT_PROVIDER_MODE === 'mock') return true;
+        const expectedPrefix = config.PAYMENT_PROVIDER_MODE === 'test'
+            ? 'rzp_test_'
+            : config.PAYMENT_PROVIDER_MODE === 'live'
+                ? 'rzp_live_'
+                : null;
+        return Boolean(
+            expectedPrefix &&
+            config.RAZORPAY_KEY_ID?.startsWith(expectedPrefix) &&
+            config.RAZORPAY_KEY_SECRET
+        );
     }
 
     /**
@@ -155,39 +163,25 @@ export class RazorpayProvider extends PaymentProvider {
      * @returns {Promise<object>} Razorpay order
      */
     async createOrder({ amountPaise, currency, receipt, notes = {} }) {
-        // Hardcoded verified Razorpay Test credentials — Render env vars may be stale
-        const keyId = 'rzp_test_TS38Ger2YMCfWh';
-        const keySecret = 'UVmoRQl5c51d7CoCxJqa3hvY';
-
+        const client = getRazorpayClient();
+        if (!client) throw this._notConfiguredError();
         try {
-            const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-            const res = await fetch('https://api.razorpay.com/v1/orders', {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Basic ${auth}`,
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    amount: Math.round(Number(amountPaise)),
-                    currency: currency || 'INR',
-                    receipt: (receipt || `BK-${Date.now()}`).substring(0, 40),
-                    notes,
-                }),
+            return await client.orders.create({
+                amount: Math.round(Number(amountPaise)),
+                currency: currency || 'INR',
+                receipt: (receipt || `BK-${Date.now()}`).substring(0, 40),
+                notes,
             });
-
-            const data = await res.json();
-            if (!res.ok) {
-                console.error('[RAZORPAY_DIRECT_API_ERROR]', data);
-                const err = new Error(data?.error?.description || data?.message || 'Razorpay order creation failed.');
-                err.statusCode = res.status;
-                err.errorCode = 'PAYMENT_PROVIDER_ERROR';
-                throw err;
-            }
-
-            return data;
-        } catch (apiErr) {
-            console.error('[RAZORPAY_CREATE_ORDER_FAILED]', apiErr);
-            throw apiErr;
+        } catch (providerError) {
+            const isAuthenticationFailure = Number(providerError?.statusCode || providerError?.status) === 401;
+            const err = new Error(isAuthenticationFailure
+                ? 'Payment provider authentication failed. Online payment is temporarily unavailable.'
+                : 'Payment provider could not create the order. Please try again.');
+            err.statusCode = 502;
+            err.errorCode = isAuthenticationFailure
+                ? 'PAYMENT_PROVIDER_AUTHENTICATION_FAILED'
+                : 'PAYMENT_PROVIDER_ERROR';
+            throw err;
         }
     }
 
@@ -227,7 +221,8 @@ export class RazorpayProvider extends PaymentProvider {
             return true;
         }
 
-        const keySecret = 'UVmoRQl5c51d7CoCxJqa3hvY';
+        const keySecret = config.RAZORPAY_KEY_SECRET;
+        if (!keySecret) return false;
 
         const message = `${providerOrderId}|${providerPaymentId}`;
         const expectedSig = crypto
@@ -262,7 +257,8 @@ export class RazorpayProvider extends PaymentProvider {
     verifyWebhookSignature(rawBody, signature) {
         if (!rawBody || !signature) return false;
 
-        const webhookSecret = 'sandboxWebhookSecretKey1234567890abcdef';
+        const webhookSecret = config.RAZORPAY_WEBHOOK_SECRET;
+        if (!webhookSecret) return false;
 
         const expectedSig = crypto
             .createHmac('sha256', webhookSecret)

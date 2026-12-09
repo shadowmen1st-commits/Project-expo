@@ -46,6 +46,13 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
         throw err;
     }
 
+    if (booking.paymentMethod === 'CASH') {
+        const err = new Error('Cash bookings do not use online payment orders.');
+        err.statusCode = 409;
+        err.errorCode = 'CASH_BOOKING_ONLINE_ORDER_NOT_ALLOWED';
+        throw err;
+    }
+
     // ── 3. Booking must be PAYMENT_PENDING ──────────────────────────────────────
     if (booking.bookingStatus !== 'PAYMENT_PENDING') {
         const err = new Error(`Booking is in ${booking.bookingStatus} state. Payment is only accepted for PAYMENT_PENDING bookings.`);
@@ -86,6 +93,12 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
         err.errorCode = 'BOOKING_SNAPSHOT_AMOUNT_INVALID';
         throw err;
     }
+    if (booking.totalAmount !== amountPaise) {
+        const err = new Error('Booking total does not match its saved pricing snapshot.');
+        err.statusCode = 500;
+        err.errorCode = 'BOOKING_AMOUNT_SNAPSHOT_MISMATCH';
+        throw err;
+    }
 
     const currency = snapshot.currency || CURRENCY;
     if (currency !== 'INR') {
@@ -104,6 +117,12 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
             const err = new Error('Idempotency key has already been used for a different booking.');
             err.statusCode = 409;
             err.errorCode = 'IDEMPOTENCY_KEY_REUSED';
+            throw err;
+        }
+        if (existing.status === 'CREATED') {
+            const err = new Error('Payment order creation is still in progress. Please retry shortly.');
+            err.statusCode = 409;
+            err.errorCode = 'PAYMENT_ORDER_INITIALIZING';
             throw err;
         }
         // Return the existing order's safe data
@@ -157,6 +176,24 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
         expiresAt,
     });
 
+    await orderRecord.save();
+
+    const currentBooking = await Booking.findById(bookingId).select('paymentMethod bookingStatus paymentStatus escrowStatus');
+    if (
+        !currentBooking ||
+        currentBooking.paymentMethod === 'CASH' ||
+        currentBooking.bookingStatus !== 'PAYMENT_PENDING' ||
+        currentBooking.paymentStatus !== 'PENDING' ||
+        currentBooking.escrowStatus !== 'NOT_FUNDED'
+    ) {
+        orderRecord.status = 'CANCELLED';
+        await orderRecord.save();
+        const err = new Error('Booking payment method or state changed before online checkout started.');
+        err.statusCode = 409;
+        err.errorCode = 'BOOKING_PAYMENT_METHOD_LOCKED';
+        throw err;
+    }
+
     // ── 10. Create Razorpay order on provider ────────────────────────────────────
     // Safe receipt: use internal order number (no customer PII, no secrets)
     const receipt = `BK-${booking.bookingNumber}-${orderRecord.attemptNumber}`.substring(0, 40);
@@ -175,7 +212,10 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
             },
         });
     } catch (providerErr) {
-        console.error('[PAYMENT_PROVIDER_CREATE_ORDER_FAILED]', providerErr?.message || providerErr);
+        console.error('[PAYMENT_PROVIDER_CREATE_ORDER_FAILED]', {
+            errorCode: providerErr?.errorCode || 'PAYMENT_PROVIDER_ERROR',
+            statusCode: providerErr?.statusCode || null,
+        });
         // Save CREATED record even if provider fails (for audit)
         orderRecord.status = 'FAILED';
         await orderRecord.save();
@@ -184,8 +224,8 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
             throw providerErr;
         }
         const err = new Error(providerErr?.message || 'Payment provider is currently unavailable. Please try again.');
-        err.statusCode = 502;
-        err.errorCode = 'PAYMENT_PROVIDER_ERROR';
+        err.statusCode = providerErr?.statusCode || 502;
+        err.errorCode = providerErr?.errorCode || 'PAYMENT_PROVIDER_ERROR';
         throw err;
     }
 
@@ -248,7 +288,7 @@ function buildSafeOrderResponse(orderRecord, booking) {
         razorpayOrderId: orderRecord.providerOrderId,
         amount: orderRecord.amountPaise,
         currency: orderRecord.currency,
-        publicKeyId: 'rzp_test_TS38Ger2YMCfWh',  // Verified public key — safe to expose
+        publicKeyId: config.RAZORPAY_KEY_ID,
         bookingNumber: booking.bookingNumber,
         orderNumber: orderRecord.orderNumber,
         expiresAt: orderRecord.expiresAt,

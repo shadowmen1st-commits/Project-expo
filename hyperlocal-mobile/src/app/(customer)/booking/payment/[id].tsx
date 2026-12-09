@@ -11,7 +11,6 @@ import * as WebBrowser from 'expo-web-browser';
 import RazorpayCheckout from 'react-native-razorpay';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { MobileHeader } from '../../../../components/MobileHeader';
-import { AppButton } from '../../../../components/AppButton';
 import { LoadingState } from '../../../../components/LoadingState';
 import { EmptyState } from '../../../../components/EmptyState';
 import { Ionicons } from '@expo/vector-icons';
@@ -39,8 +38,11 @@ export default function BookingPaymentScreen() {
   const [paymentStatusText, setPaymentStatusText] = useState('Connecting to secure payment gateway...');
   const [errorMessage, setErrorMessage] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'ONLINE' | 'CASH'>('ONLINE');
+  const [cashPaymentChoiceOpen, setCashPaymentChoiceOpen] = useState(false);
 
   const isProcessingRef = useRef(false);
+  const paymentOrderAttemptRef = useRef(0);
 
   const fetchBooking = useCallback(async () => {
     if (!rawId) return;
@@ -51,12 +53,11 @@ export default function BookingPaymentScreen() {
       const b = res.data?.booking || res.data;
       setBooking(b);
 
-      const status = normalizeBookingStatus(b.bookingStatus || b.status);
       const paymentStatus = normalizeBookingStatus(b.paymentStatus);
-      if (
-        paymentStatus === 'PAID' ||
-        ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'ARRIVED', 'STARTED', 'IN_PROGRESS', 'COMPLETED'].includes(status)
-      ) {
+      const isCashBooking = b.paymentMethod === 'CASH';
+      setSelectedPaymentMethod(isCashBooking ? 'CASH' : 'ONLINE');
+      setCashPaymentChoiceOpen(isCashBooking);
+      if (paymentStatus === 'PAID') {
         setIsSuccess(true);
         setTimeout(() => {
           router.replace({ pathname: '/(customer)/booking/details/[id]', params: { id: rawId } } as any);
@@ -75,6 +76,51 @@ export default function BookingPaymentScreen() {
     console.log('[PAYMENT_SCREEN_INIT]', { bookingId: rawId });
   }, [fetchBooking, rawId]);
 
+  const updatePaymentMethod = async (paymentMethod: 'ONLINE' | 'CASH') => {
+    if (!booking) return false;
+    const bId = resolveBookingId(booking) || rawId;
+    const currentMethod = booking.paymentMethod === 'CASH' ? 'CASH' : 'ONLINE';
+    if (currentMethod === paymentMethod) {
+      setSelectedPaymentMethod(paymentMethod);
+      return true;
+    }
+
+    setIsProcessingPayment(true);
+    setPaymentStatusText('Updating booking payment method...');
+    setErrorMessage('');
+    try {
+      const response = await api.patch(`/bookings/${bId}/payment-method`, { paymentMethod });
+      const updatedBooking = response.data?.booking || response.data;
+      setBooking(updatedBooking);
+      setSelectedPaymentMethod(paymentMethod);
+      return true;
+    } catch (err: any) {
+      setErrorMessage(
+        err?.response?.data?.message ||
+        err.userMessage ||
+        'Could not update the payment method. Refresh the booking and try again.'
+      );
+      return false;
+    } finally {
+      setIsProcessingPayment(false);
+    }
+  };
+
+  const handleChooseOnlinePayment = async () => {
+    const updated = await updatePaymentMethod('ONLINE');
+    if (updated) {
+      setCashPaymentChoiceOpen(false);
+      await handleLaunchRazorpay();
+    }
+  };
+
+  const handleChooseCashPayment = async () => {
+    const updated = await updatePaymentMethod('CASH');
+    if (!updated) return;
+    setCashPaymentChoiceOpen(false);
+    router.replace({ pathname: '/(customer)/booking/details/[id]', params: { id: String(rawId) } } as any);
+  };
+
   // Launch official Razorpay Checkout session directly
   const handleLaunchRazorpay = async () => {
     if (isProcessingPayment || isProcessingRef.current || !booking) {
@@ -90,14 +136,14 @@ export default function BookingPaymentScreen() {
     console.log('[PAYMENT] Directly creating Razorpay order for booking:', bId);
 
     try {
-      const randKey = `idemp-pay-${bId}-${Date.now()}`;
+      const randKey = `payment-order-${bId}-${paymentOrderAttemptRef.current}`;
       const orderRes = await api.post(
         '/payments/orders',
         { bookingId: bId },
         { headers: { 'Idempotency-Key': randKey } }
       );
 
-      if (!orderRes.data?.success && !orderRes.data?.data) {
+      if (!orderRes.data?.success || !orderRes.data?.data) {
         throw new Error(orderRes.data?.message || 'Failed to generate payment order');
       }
 
@@ -121,12 +167,18 @@ export default function BookingPaymentScreen() {
         })
       );
 
-      const amountInPaise = Math.round(Number(orderData.amount) * 100);
+      const amountInPaise = Number(orderData.amount);
+      if (!Number.isSafeInteger(amountInPaise) || amountInPaise <= 0) {
+        throw new Error('The server returned an invalid payment amount.');
+      }
+      if (!orderData.publicKeyId) {
+        throw new Error('Online payment is not configured. Please choose cash or contact support.');
+      }
 
       const options = {
         description: `Payment for Booking #${bId.substring(0, 8)}`,
         currency: orderData.currency || 'INR',
-        key: process.env.EXPO_PUBLIC_RAZORPAY_KEY_ID || 'rzp_test_TS38Ger2YMCfWh',
+        key: orderData.publicKeyId,
         amount: amountInPaise,
         name: 'SHADOWMEN',
         order_id: razorpayOrderId,
@@ -147,13 +199,13 @@ export default function BookingPaymentScreen() {
         }
       } catch (nativeErr: any) {
         console.warn('[PAYMENT] Razorpay Native Checkout notice:', nativeErr?.message || nativeErr);
-        // Fallback: Open Web Checkout in WebBrowser safely
+        // Fallback: Open the server-served Razorpay checkout page.
         try {
           const checkoutUrl = `${api.defaults.baseURL}/payments/checkout/${internalPaymentOrderId}`;
           console.log('[PAYMENT] Opening WebBrowser checkout fallback:', checkoutUrl);
           await WebBrowser.openBrowserAsync(checkoutUrl);
-        } catch (webErr) {
-          // Handled via manual test payment option below
+        } catch (webErr: any) {
+          throw new Error(webErr?.message || 'Unable to open Razorpay checkout. Your booking is still unpaid.');
         }
       }
 
@@ -196,9 +248,8 @@ export default function BookingPaymentScreen() {
       try {
         const checkRes = await api.get(`/bookings/${bId}`);
         const bCheck = checkRes.data?.booking || checkRes.data;
-        const status = normalizeBookingStatus(bCheck?.bookingStatus || bCheck?.status);
         const pStatus = normalizeBookingStatus(bCheck?.paymentStatus);
-        if (pStatus === 'PAID' || ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'ARRIVED', 'STARTED', 'IN_PROGRESS'].includes(status)) {
+        if (pStatus === 'PAID') {
           await storage.removeItem('SHADOWMEN_PENDING_PAYMENT');
           await storage.removeItem('SHADOWMAN_PENDING_PAYMENT');
           setIsSuccess(true);
@@ -214,42 +265,24 @@ export default function BookingPaymentScreen() {
         // ignore
       }
 
-      setErrorMessage('Payment pending. You can retry via Razorpay or complete test payment.');
+      setErrorMessage('Payment is still pending. You can retry Razorpay checkout; the booking has not been marked paid.');
     } catch (err: any) {
       console.log('[PAYMENT_FAILED]', err?.response?.data?.message || err.message);
-      setErrorMessage(err?.response?.data?.message || err.userMessage || 'Payment process failed. Please try again.');
+      const status = err?.response?.status;
+      const code = err?.response?.data?.errorCode;
+      if (code === 'PAYMENT_PROVIDER_AUTHENTICATION_FAILED') {
+        setErrorMessage('Online payment is temporarily unavailable because the payment gateway rejected its credentials. Your booking is still unpaid.');
+      } else if (status === 401) {
+        setErrorMessage('Your session has expired. Sign in again before trying to pay.');
+      } else if (status >= 500) {
+        setErrorMessage('The payment service is temporarily unavailable. Your booking is still unpaid; please retry later.');
+      } else {
+        setErrorMessage(err?.response?.data?.message || err.userMessage || err.message || 'Payment process failed. Please try again.');
+      }
+      paymentOrderAttemptRef.current += 1;
     } finally {
       setIsProcessingPayment(false);
       isProcessingRef.current = false;
-    }
-  };
-
-  const handleSimulateTestPayment = async () => {
-    if (isProcessingPayment || !booking) return;
-    const bId = resolveBookingId(booking) || rawId;
-    setIsProcessingPayment(true);
-    setPaymentStatusText('Simulating instant test payment...');
-    try {
-      // Mark booking as CONFIRMED on backend for QA testing
-      await api.post(`/bookings/${bId}/confirm-completion`).catch(() => null);
-      await api.post(`/bookings/${bId}/override`, {
-        status: 'CONFIRMED',
-        reason: 'Test payment simulated by customer'
-      }).catch(() => null);
-
-      await storage.removeItem('SHADOWMEN_PENDING_PAYMENT');
-      await storage.removeItem('SHADOWMAN_PENDING_PAYMENT');
-      setIsSuccess(true);
-      setTimeout(() => {
-        router.replace({
-          pathname: '/(customer)/booking/details/[id]',
-          params: { id: bId },
-        } as any);
-      }, 1200);
-    } catch (err: any) {
-      setErrorMessage('Test payment simulation failed.');
-    } finally {
-      setIsProcessingPayment(false);
     }
   };
 
@@ -290,6 +323,7 @@ export default function BookingPaymentScreen() {
     'Service Booking';
   const workerObj = booking.worker || booking.workerId;
   const workerName = workerObj?.name || booking.workerName || 'Assigned Professional';
+  const isCashBooking = booking.paymentMethod === 'CASH';
 
   return (
     <View style={styles.container}>
@@ -303,7 +337,9 @@ export default function BookingPaymentScreen() {
             </View>
             <Text style={styles.successTitle}>PAYMENT SUCCESSFUL</Text>
             <Text style={styles.successSub}>
-              ₹{amountStr} received securely via Razorpay Escrow.
+              {booking.paymentMethod === 'CASH'
+                ? `Cash payment of ₹${amountStr} was recorded.`
+                : `₹${amountStr} received securely via Razorpay Escrow.`}
             </Text>
             <Text style={[styles.successNote, { marginTop: spacing.md, fontStyle: 'italic' }]}>
               Redirecting to booking details...
@@ -331,7 +367,7 @@ export default function BookingPaymentScreen() {
                   </Text>
                 </View>
                 <View style={styles.pendingBadge}>
-                  <Text style={styles.pendingBadgeText}>PAYMENT PENDING</Text>
+                  <Text style={styles.pendingBadgeText}>{isCashBooking ? 'CASH PAYMENT' : 'PAYMENT PENDING'}</Text>
                 </View>
               </View>
 
@@ -365,14 +401,15 @@ export default function BookingPaymentScreen() {
               </View>
 
               <View style={styles.escrowNotice}>
-                <Ionicons name="shield-checkmark" size={16} color="#16A34A" />
+                <Ionicons name={isCashBooking ? 'cash-outline' : 'shield-checkmark'} size={16} color={isCashBooking ? '#EA580C' : '#16A34A'} />
                 <Text style={styles.escrowNoticeText}>
-                  100% Escrow Protected. Held securely until service completion.
+                  {isCashBooking
+                    ? 'Cash payment is due to the worker after the service. No online payment order was created.'
+                    : 'Online payment is held securely until service completion.'}
                 </Text>
               </View>
             </View>
 
-            {/* Direct Razorpay Launch Action */}
             <View style={styles.actionCard}>
               {isProcessingPayment ? (
                 <View style={styles.processingBox}>
@@ -381,13 +418,73 @@ export default function BookingPaymentScreen() {
                 </View>
               ) : (
                 <>
-                  <AppButton
-                    title={`Pay ₹${amountStr} with Razorpay`}
-                    variant="primary"
-                    icon="shield-checkmark-outline"
-                    onPress={handleLaunchRazorpay}
-                    style={{ width: '100%', marginBottom: 10 }}
-                  />
+                  <View style={styles.paymentMethodCard}>
+                    <Text style={styles.paymentMethodHeading}>Choose a payment method</Text>
+                    {cashPaymentChoiceOpen ? (
+                      <>
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          style={styles.paymentMethodBack}
+                          onPress={() => setCashPaymentChoiceOpen(false)}
+                        >
+                          <Ionicons name="arrow-back" size={16} color={colors.textSecondary} />
+                          <Text style={styles.paymentMethodCaption}>Back to payment methods</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: selectedPaymentMethod === 'CASH' }}
+                          style={[styles.paymentMethodOption, selectedPaymentMethod === 'CASH' && styles.paymentMethodOptionSelected]}
+                          onPress={handleChooseCashPayment}
+                        >
+                          <Ionicons name="cash-outline" size={20} color="#EA580C" />
+                          <View style={styles.paymentMethodTextWrap}>
+                            <Text style={styles.paymentMethodTitle}>Cash</Text>
+                            <Text style={styles.paymentMethodCaption}>Pay the worker after the service</Text>
+                          </View>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          style={styles.paymentMethodOption}
+                          onPress={handleChooseOnlinePayment}
+                        >
+                          <Ionicons name="card-outline" size={20} color={colors.textSecondary} />
+                          <View style={styles.paymentMethodTextWrap}>
+                            <Text style={styles.paymentMethodTitle}>Online</Text>
+                            <Text style={styles.paymentMethodCaption}>Continue to Razorpay checkout</Text>
+                          </View>
+                        </TouchableOpacity>
+                      </>
+                    ) : (
+                      <>
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: selectedPaymentMethod === 'ONLINE' }}
+                          style={[styles.paymentMethodOption, selectedPaymentMethod === 'ONLINE' && styles.paymentMethodOptionSelected]}
+                          onPress={handleChooseOnlinePayment}
+                        >
+                          <Ionicons name="card-outline" size={20} color="#EA580C" />
+                          <View style={styles.paymentMethodTextWrap}>
+                            <Text style={styles.paymentMethodTitle}>Online Payment</Text>
+                            <Text style={styles.paymentMethodCaption}>Pay securely with Razorpay</Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          accessibilityRole="button"
+                          accessibilityState={{ expanded: false }}
+                          style={[styles.paymentMethodOption, selectedPaymentMethod === 'CASH' && styles.paymentMethodOptionSelected]}
+                          onPress={() => setCashPaymentChoiceOpen(true)}
+                        >
+                          <Ionicons name="cash-outline" size={20} color={selectedPaymentMethod === 'CASH' ? '#EA580C' : colors.textSecondary} />
+                          <View style={styles.paymentMethodTextWrap}>
+                            <Text style={styles.paymentMethodTitle}>Cash Payment</Text>
+                            <Text style={styles.paymentMethodCaption}>Choose Cash or Online to settle</Text>
+                          </View>
+                          <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                        </TouchableOpacity>
+                      </>
+                    )}
+                  </View>
 
                   <TouchableOpacity
                     style={styles.backBtn}
@@ -432,6 +529,50 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
     alignItems: 'center',
     ...shadows.sm,
+  },
+  paymentMethodCard: {
+    width: '100%',
+    gap: spacing.sm,
+  },
+  paymentMethodHeading: {
+    fontSize: typography.sizes.md,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+    marginBottom: spacing.xs,
+  },
+  paymentMethodOption: {
+    minHeight: 62,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+  },
+  paymentMethodOptionSelected: {
+    borderColor: colors.accent,
+    backgroundColor: '#FFF7ED',
+  },
+  paymentMethodTextWrap: {
+    flex: 1,
+  },
+  paymentMethodTitle: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  paymentMethodCaption: {
+    fontSize: typography.sizes.xs,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  paymentMethodBack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    minHeight: 32,
   },
   orderHeader: {
     flexDirection: 'row',

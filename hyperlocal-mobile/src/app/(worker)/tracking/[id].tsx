@@ -22,23 +22,11 @@ import { Ionicons } from '@expo/vector-icons';
 import api, { API_BASE_URL, SOCKET_BASE_URL } from '../../../config/api';
 import { storage } from '../../../utils/storage';
 import { colors, spacing, typography, radius, shadows } from '../../../theme';
-import { isValidCoordinate } from '../../../hooks/useLocation';
-
-// Haversine formula to compute distance in KM
-const calculateDistanceKm = (lat1: number, lon1: number, lat2: number, lon2: number): number | null => {
-  if (!lat1 || !lon1 || !lat2 || !lon2) return null;
-  const R = 6371;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Number((R * c).toFixed(2));
-};
+import { TrackingMapVisualization } from '../../../components/TrackingMapVisualization';
+import {
+  calculateStraightLineDistanceKm,
+  isValidCoordinate,
+} from '../../../utils/trackingMapGeometry';
 
 export default function WorkerLiveTrackingScreen() {
   const { id: bookingId } = useLocalSearchParams<{ id: string }>();
@@ -51,6 +39,7 @@ export default function WorkerLiveTrackingScreen() {
     heading?: number | null;
     speed?: number | null;
     accuracy?: number | null;
+    timestamp?: string | Date;
   } | null>(null);
   const [customerCoords, setCustomerCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isSharingGps, setIsSharingGps] = useState(false);
@@ -96,6 +85,19 @@ export default function WorkerLiveTrackingScreen() {
           setCustomerCoords({ latitude: addr.latitude, longitude: addr.longitude });
         } else {
           setCustomerCoords(null);
+        }
+
+        const latestLocation = res.data.latestLocation;
+        if (
+          latestLocation &&
+          isValidCoordinate(latestLocation.latitude, latestLocation.longitude)
+        ) {
+          setCurrentCoords(latestLocation);
+          const pingTime = new Date(latestLocation.timestamp || Date.now());
+          setLastBroadcastTime(Number.isNaN(pingTime.getTime()) ? null : pingTime);
+        } else {
+          setCurrentCoords(null);
+          setLastBroadcastTime(null);
         }
 
         // If booking is already finished/cancelled, stop GPS tracking
@@ -304,6 +306,27 @@ export default function WorkerLiveTrackingScreen() {
       socketInstance.on('disconnect', () => {
         setSocketConnected(false);
       });
+
+      socketInstance.on('location:updated', (payload: any) => {
+        if (
+          !payload ||
+          String(payload.bookingId) !== String(bookingId) ||
+          !isValidCoordinate(payload.latitude, payload.longitude)
+        ) {
+          return;
+        }
+
+        const timestamp = new Date(payload.timestamp || Date.now());
+        setCurrentCoords({
+          latitude: payload.latitude,
+          longitude: payload.longitude,
+          heading: payload.heading,
+          speed: payload.speed,
+          accuracy: payload.accuracy,
+          timestamp,
+        });
+        setLastBroadcastTime(Number.isNaN(timestamp.getTime()) ? null : timestamp);
+      });
     };
 
     initSocket();
@@ -322,15 +345,7 @@ export default function WorkerLiveTrackingScreen() {
     fetchBookingInfo(true);
   };
 
-  const distanceKm =
-    currentCoords && customerCoords
-      ? calculateDistanceKm(
-          currentCoords.latitude,
-          currentCoords.longitude,
-          customerCoords.latitude,
-          customerCoords.longitude
-        )
-      : null;
+  const distanceKm = calculateStraightLineDistanceKm(currentCoords, customerCoords);
 
   if (loading && !refreshing) {
     return (
@@ -412,6 +427,14 @@ export default function WorkerLiveTrackingScreen() {
             </View>
           </View>
         </View>
+
+        <TrackingMapVisualization
+          workerLocation={currentCoords}
+          destination={customerCoords}
+          destinationAddress={booking?.serviceAddress || booking?.address || ''}
+          lastPingTime={lastBroadcastTime}
+          socketConnected={socketConnected}
+        />
 
         {/* Live Coordinates Card */}
         {currentCoords ? (

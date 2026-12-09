@@ -21,16 +21,20 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
 import { colors, spacing, typography, radius } from '../../theme';
 import { getCanonicalWorkerId } from '../../utils/workerUtils';
+import { useLocationContext } from '../../context/LocationContext';
 
 export default function WorkersScreen() {
   const router = useRouter();
+  const { latitude, longitude, city, state, postalCode } = useLocationContext();
   const {
     category: categoryParam,
     bookingType: bookingTypeParam,
     subcategory: subcategoryParam,
     categoryName: categoryNameParam,
   } = useLocalSearchParams();
+  const rawCategoryParam = Array.isArray(categoryParam) ? categoryParam[0] : categoryParam;
   const rawBookingType = Array.isArray(bookingTypeParam) ? bookingTypeParam[0] : bookingTypeParam;
+  const instantBooking = String(rawBookingType || '').toUpperCase() === 'INSTANT';
   const rawSubcategory = Array.isArray(subcategoryParam) ? subcategoryParam[0] : subcategoryParam;
   const rawCategoryName = Array.isArray(categoryNameParam) ? categoryNameParam[0] : categoryNameParam;
 
@@ -38,10 +42,11 @@ export default function WorkersScreen() {
   const [businesses, setBusinesses] = useState<any[]>([]);
   const [selectedBusiness, setSelectedBusiness] = useState<any | null>(null);
   const [categories, setCategories] = useState<any[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<string>((categoryParam as string) || '');
+  const [selectedCategory, setSelectedCategory] = useState<string>(rawCategoryParam || '');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   // View Mode: 'swipe' (Tinder Card Mode) vs 'list' (FlatList Mode) vs 'businesses' (Approved Businesses)
@@ -49,17 +54,34 @@ export default function WorkersScreen() {
   const [shortlistedWorkers, setShortlistedWorkers] = useState<any[]>([]);
 
   useEffect(() => {
-    if (categoryParam !== undefined) {
-      setSelectedCategory((categoryParam as string) || '');
+    if (rawCategoryParam !== undefined) {
+      setSelectedCategory(rawCategoryParam || '');
     }
-  }, [categoryParam]);
+  }, [rawCategoryParam]);
+
+  useEffect(() => {
+    if (instantBooking && viewMode === 'businesses') {
+      setViewMode('swipe');
+    }
+  }, [instantBooking, viewMode]);
 
   const fetchWorkers = useCallback(async () => {
     setError(null);
+    setEmptyMessage(null);
     try {
       const params: any = {};
       if (selectedCategory) params.categoryId = selectedCategory;
       if (searchQuery.trim()) params.query = searchQuery.trim();
+      if (instantBooking) {
+        params.bookingType = 'INSTANT';
+        if (latitude !== null && longitude !== null) {
+          params.latitude = latitude;
+          params.longitude = longitude;
+        }
+        if (city) params.city = city;
+        if (state) params.state = state;
+        if (postalCode) params.postalCode = postalCode;
+      }
 
       const [wRes, cRes, bRes] = await Promise.allSettled([
         api.get('/workers/search', { params }),
@@ -72,6 +94,9 @@ export default function WorkersScreen() {
           ? wRes.value.data
           : wRes.value.data.workers || wRes.value.data.data || [];
         setWorkers(data);
+        setEmptyMessage(wRes.value.data.message || null);
+      } else {
+        setError('Unable to load worker listings. Please check connection and try again.');
       }
 
       if (cRes.status === 'fulfilled' && cRes.value.data) {
@@ -93,7 +118,7 @@ export default function WorkersScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [selectedCategory, searchQuery]);
+  }, [selectedCategory, searchQuery, instantBooking, latitude, longitude, city, state, postalCode]);
 
   useEffect(() => {
     fetchWorkers();
@@ -120,8 +145,13 @@ export default function WorkersScreen() {
         params: {
           id: canonicalId,
           ...(rawBookingType ? { bookingType: rawBookingType } : {}),
+          ...(instantBooking && selectedCategory ? { category: selectedCategory } : {}),
+          ...(instantBooking
+            ? {
+                categoryName: categories.find((item) => String(item._id || item.id) === selectedCategory)?.name || rawCategoryName,
+              }
+            : rawCategoryName ? { categoryName: rawCategoryName } : {}),
           ...(rawSubcategory ? { subcategory: rawSubcategory } : {}),
-          ...(rawCategoryName ? { categoryName: rawCategoryName } : {}),
         },
       } as any);
     }
@@ -135,8 +165,13 @@ export default function WorkersScreen() {
         params: {
           workerId: canonicalId,
           ...(rawBookingType ? { bookingType: rawBookingType } : {}),
+          ...(instantBooking && selectedCategory ? { category: selectedCategory } : {}),
+          ...(instantBooking
+            ? {
+                categoryName: categories.find((item) => String(item._id || item.id) === selectedCategory)?.name || rawCategoryName,
+              }
+            : rawCategoryName ? { categoryName: rawCategoryName } : {}),
           ...(rawSubcategory ? { subcategory: rawSubcategory } : {}),
-          ...(rawCategoryName ? { categoryName: rawCategoryName } : {}),
         },
       } as any);
     }
@@ -184,13 +219,15 @@ export default function WorkersScreen() {
             <Ionicons name="list-outline" size={18} color={viewMode === 'list' ? colors.accent : colors.textMuted} />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.segmentBtn, viewMode === 'businesses' && styles.segmentBtnActive]}
-            onPress={() => setViewMode('businesses')}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="business-outline" size={18} color={viewMode === 'businesses' ? colors.accent : colors.textMuted} />
-          </TouchableOpacity>
+          {!instantBooking && (
+            <TouchableOpacity
+              style={[styles.segmentBtn, viewMode === 'businesses' && styles.segmentBtnActive]}
+              onPress={() => setViewMode('businesses')}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="business-outline" size={18} color={viewMode === 'businesses' ? colors.accent : colors.textMuted} />
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -199,16 +236,17 @@ export default function WorkersScreen() {
         <FlatList
           horizontal
           showsHorizontalScrollIndicator={false}
-          data={[{ _id: '', name: 'All Pros' }, ...categories]}
-          keyExtractor={(item) => item._id || 'all'}
+          data={instantBooking ? categories : [{ _id: '', name: 'All Pros' }, ...categories]}
+          keyExtractor={(item) => String(item._id || item.id || 'all')}
           contentContainerStyle={styles.categoryPillsContainer}
           renderItem={({ item }) => {
-            const isSelected = selectedCategory === item._id;
+            const itemId = String(item._id || item.id || '');
+            const isSelected = selectedCategory === itemId;
             return (
               <TouchableOpacity
                 style={[styles.categoryPill, isSelected && styles.categoryPillActive]}
                 onPress={() => {
-                  setSelectedCategory(item._id);
+                  setSelectedCategory(itemId);
                 }}
                 activeOpacity={0.7}
               >
@@ -310,12 +348,18 @@ export default function WorkersScreen() {
       ) : workers.length === 0 ? (
         <EmptyState
           icon="search-outline"
-          title="No Professionals Found"
-          description="Try clearing search filters or choosing another category."
-          actionTitle="View All"
+          title={instantBooking && !selectedCategory ? 'Choose a Service Category' : instantBooking ? 'No Workers Available' : 'No Professionals Found'}
+          description={instantBooking
+            ? emptyMessage || 'No worker is currently available. Please try again shortly.'
+            : 'Try clearing search filters or choosing another category.'}
+          actionTitle={instantBooking ? 'Refresh Availability' : 'View All'}
           onAction={() => {
-            setSelectedCategory('');
-            setSearchQuery('');
+            if (instantBooking) {
+              fetchWorkers();
+            } else {
+              setSelectedCategory('');
+              setSearchQuery('');
+            }
           }}
         />
       ) : viewMode === 'swipe' ? (

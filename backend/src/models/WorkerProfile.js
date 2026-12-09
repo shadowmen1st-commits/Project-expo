@@ -54,6 +54,8 @@ const workerProfileSchema = new Schema(
         bufferMinutes: { type: Number, default: 30 },
         serviceRadiusKm: { type: Number, default: 10 },
         workRadiusKm: { type: Number, default: 10 },
+        bookingAvailabilityLockToken: { type: String, select: false },
+        bookingAvailabilityLockUntil: { type: Date, select: false },
         emergencyContact: {
             name: { type: String, trim: true },
             phone: { type: String, trim: true },

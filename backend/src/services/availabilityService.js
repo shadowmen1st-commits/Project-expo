@@ -1,8 +1,69 @@
+import crypto from 'crypto';
 import WorkerProfile from '../models/WorkerProfile.js';
 import Booking from '../models/Booking.js';
 import ServiceCategory from '../models/ServiceCategory.js';
+import User from '../models/User.js';
+
+const ACTIVE_BOOKING_STATUSES = [
+    'REQUESTED',
+    'PAYMENT_PENDING',
+    'PAID',
+    'ACCEPTED',
+    'CONFIRMED',
+    'WORKER_EN_ROUTE',
+    'STARTED',
+    'COMPLETION_REQUESTED',
+];
+
+const isValidCoordinate = (latitude, longitude) =>
+    Number.isFinite(latitude) &&
+    Number.isFinite(longitude) &&
+    latitude >= -90 &&
+    latitude <= 90 &&
+    longitude >= -180 &&
+    longitude <= 180;
+
+const calculateDistanceKm = (lat1, lon1, lat2, lon2) => {
+    const toRadians = (degrees) => (degrees * Math.PI) / 180;
+    const latitudeDelta = toRadians(lat2 - lat1);
+    const longitudeDelta = toRadians(lon2 - lon1);
+    const haversine =
+        Math.sin(latitudeDelta / 2) ** 2 +
+        Math.cos(toRadians(lat1)) *
+            Math.cos(toRadians(lat2)) *
+            Math.sin(longitudeDelta / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(haversine), Math.sqrt(1 - haversine));
+};
+
+const normalizeText = (value) => String(value || '').trim().toLocaleLowerCase();
 
 export class AvailabilityService {
+    static resolveSchedule({
+        bookingType = 'SCHEDULED',
+        scheduledStart,
+        scheduledEnd,
+        now = new Date(),
+    }) {
+        const requestedStart = new Date(scheduledStart);
+        const requestedEnd = new Date(scheduledEnd);
+
+        if (Number.isNaN(requestedStart.getTime()) || Number.isNaN(requestedEnd.getTime()) || requestedEnd <= requestedStart) {
+            const error = new Error('Scheduled end time must be after a valid start time.');
+            error.statusCode = 400;
+            error.errorCode = 'INVALID_TIME_RANGE';
+            throw error;
+        }
+
+        const durationMs = requestedEnd.getTime() - requestedStart.getTime();
+        const startDate = bookingType === 'INSTANT'
+            ? new Date(now)
+            : requestedStart;
+        return {
+            scheduledStart: startDate,
+            scheduledEnd: new Date(startDate.getTime() + durationMs),
+        };
+    }
+
     /**
      * Check if a worker is available for a requested start & end date/time
      */
@@ -12,16 +73,21 @@ export class AvailabilityService {
         scheduledStart,
         scheduledEnd,
         pricingType = 'HOURLY',
+        bookingType = 'SCHEDULED',
+        serviceLocation,
     }) {
         const startDate = new Date(scheduledStart);
         const endDate = new Date(scheduledEnd);
         const now = new Date();
 
         // 1. Past Date Check
-        if (startDate.getTime() < now.getTime() - 60000) {
-            const error = new Error('Scheduled start time cannot be in the past.');
-            error.statusCode = 400;
-            error.errorCode = 'PAST_DATE_NOT_ALLOWED';
+        const instantPastWindowMs = 2 * 60 * 1000;
+        if (startDate.getTime() < now.getTime() - (bookingType === 'INSTANT' ? instantPastWindowMs : 60000)) {
+            const error = new Error(bookingType === 'INSTANT'
+                ? 'Instant booking availability expired. Please check availability again.'
+                : 'Scheduled start time cannot be in the past.');
+            error.statusCode = bookingType === 'INSTANT' ? 409 : 400;
+            error.errorCode = bookingType === 'INSTANT' ? 'INSTANT_BOOKING_WINDOW_EXPIRED' : 'PAST_DATE_NOT_ALLOWED';
             throw error;
         }
 
@@ -29,6 +95,13 @@ export class AvailabilityService {
             const error = new Error('Scheduled end time must be after start time.');
             error.statusCode = 400;
             error.errorCode = 'INVALID_TIME_RANGE';
+            throw error;
+        }
+        const maxDurationMs = (pricingType === 'DAILY' ? 31 : 1) * 24 * 60 * 60 * 1000;
+        if (endDate.getTime() - startDate.getTime() > maxDurationMs) {
+            const error = new Error(`Booking duration cannot exceed ${pricingType === 'DAILY' ? 31 : 24} ${pricingType === 'DAILY' ? 'days' : 'hours'}.`);
+            error.statusCode = 400;
+            error.errorCode = 'INVALID_DURATION';
             throw error;
         }
 
@@ -44,6 +117,13 @@ export class AvailabilityService {
         }
 
         const resolvedWorkerUserId = workerProfile.userId || workerProfile._id;
+        const workerUser = await User.findById(resolvedWorkerUserId).select('role status');
+        if (!workerUser || workerUser.status !== 'ACTIVE' || !['WORKER', 'COMPANY'].includes(workerUser.role)) {
+            const error = new Error('Worker account is not active and cannot accept bookings.');
+            error.statusCode = 409;
+            error.errorCode = 'WORKER_NOT_AVAILABLE';
+            throw error;
+        }
 
         // 3. Worker Approval & Visibility Checks
         if (workerProfile.verificationStatus !== 'APPROVED' && workerProfile.verificationStatus !== 'ACTIVE') {
@@ -53,7 +133,7 @@ export class AvailabilityService {
             throw error;
         }
 
-        if (serviceCategoryId && Array.isArray(workerProfile.serviceCategoryIds) && workerProfile.serviceCategoryIds.length > 0) {
+        if (serviceCategoryId) {
             const allWorkerCategories = [
                 ...(workerProfile.serviceCategoryIds || []).map(id => id.toString()),
                 ...(workerProfile.serviceIds || []).map(id => id.toString()),
@@ -61,15 +141,11 @@ export class AvailabilityService {
             ].filter(Boolean);
 
             const hasCat = allWorkerCategories.includes(serviceCategoryId.toString());
-            if (!hasCat && allWorkerCategories.length > 0) {
-                // If specific category is not in list, check if category exists in DB
-                const catExists = await ServiceCategory.findById(serviceCategoryId);
-                if (!catExists) {
-                    const error = new Error('Worker does not provide this service category.');
-                    error.statusCode = 400;
-                    error.errorCode = 'WORKER_SERVICE_MISMATCH';
-                    throw error;
-                }
+            if (!hasCat) {
+                const error = new Error('Worker does not provide this service category.');
+                error.statusCode = 400;
+                error.errorCode = 'WORKER_SERVICE_MISMATCH';
+                throw error;
             }
         }
 
@@ -77,6 +153,20 @@ export class AvailabilityService {
             const error = new Error('Worker is temporarily unavailable.');
             error.statusCode = 409;
             error.errorCode = 'WORKER_UNAVAILABLE';
+            throw error;
+        }
+
+        if (bookingType === 'INSTANT' && !workerProfile.isOnline) {
+            const error = new Error('Worker is currently offline and cannot accept an instant booking.');
+            error.statusCode = 409;
+            error.errorCode = 'WORKER_OFFLINE';
+            throw error;
+        }
+
+        if (serviceLocation && !this.isWithinServiceArea(workerProfile, serviceLocation)) {
+            const error = new Error('Worker does not serve the selected service location.');
+            error.statusCode = 409;
+            error.errorCode = 'WORKER_OUT_OF_SERVICE_AREA';
             throw error;
         }
 
@@ -150,30 +240,28 @@ export class AvailabilityService {
         const dayOfWeek = WEEKDAYS[startParts.weekday];
         const daySchedule = (workerProfile.availability || []).find((s) => s.day === dayOfWeek);
 
-        if (daySchedule && !daySchedule.isWorking) {
+        if (!daySchedule || !daySchedule.isWorking || !daySchedule.start || !daySchedule.end) {
             const error = new Error('Worker does not work on the selected day of the week.');
             error.statusCode = 409;
-            error.errorCode = 'WORKER_TIME_SLOT_UNAVAILABLE';
+            error.errorCode = 'WORKER_NOT_WORKING_TODAY';
             throw error;
         }
 
-        if (daySchedule && daySchedule.start && daySchedule.end) {
-            const [startHour, startMin] = daySchedule.start.split(':').map(Number);
-            const [endHour, endMin] = daySchedule.end.split(':').map(Number);
+        const [startHour, startMin] = daySchedule.start.split(':').map(Number);
+        const [endHour, endMin] = daySchedule.end.split(':').map(Number);
 
-            const year = Number(startParts.year);
-            const month = Number(startParts.month);
-            const day = Number(startParts.day);
+        const year = Number(startParts.year);
+        const month = Number(startParts.month);
+        const day = Number(startParts.day);
 
-            const workStartUtc = getUtcDateForZoneTime(year, month, day, startHour, startMin, 0, targetTimeZone);
-            const workEndUtc = getUtcDateForZoneTime(year, month, day, endHour, endMin, 0, targetTimeZone);
+        const workStartUtc = getUtcDateForZoneTime(year, month, day, startHour, startMin, 0, targetTimeZone);
+        const workEndUtc = getUtcDateForZoneTime(year, month, day, endHour, endMin, 0, targetTimeZone);
 
-            if (startDate.getTime() < workStartUtc.getTime() || endDate.getTime() > workEndUtc.getTime()) {
-                const error = new Error(`Worker operates between ${daySchedule.start} and ${daySchedule.end}.`);
-                error.statusCode = 409;
-                error.errorCode = 'WORKER_TIME_SLOT_UNAVAILABLE';
-                throw error;
-            }
+        if (startDate.getTime() < workStartUtc.getTime() || endDate.getTime() > workEndUtc.getTime()) {
+            const error = new Error(`Outside working hours. Worker operates between ${daySchedule.start} and ${daySchedule.end}.`);
+            error.statusCode = 409;
+            error.errorCode = 'OUTSIDE_WORKING_HOURS';
+            throw error;
         }
 
         // 6. Leave Dates Check (Timezone-Aware)
@@ -187,7 +275,7 @@ export class AvailabilityService {
         if (hasLeave) {
             const error = new Error('Worker is on leave on the selected date.');
             error.statusCode = 409;
-            error.errorCode = 'WORKER_TIME_SLOT_UNAVAILABLE';
+            error.errorCode = 'WORKER_ON_LEAVE';
             throw error;
         }
 
@@ -201,12 +289,15 @@ export class AvailabilityService {
         if (isBlocked) {
             const error = new Error('Worker has blocked the selected time slot.');
             error.statusCode = 409;
-            error.errorCode = 'WORKER_TIME_SLOT_UNAVAILABLE';
+            error.errorCode = 'WORKER_BLOCKED';
             throw error;
         }
 
         // 8. Double-Booking Overlap Detection (with buffer time)
-        const bufferMs = (workerProfile.bufferMinutes || 0) * 60 * 1000;
+        const bufferMinutes = Number.isFinite(workerProfile.bufferMinutes)
+            ? workerProfile.bufferMinutes
+            : 30;
+        const bufferMs = bufferMinutes * 60 * 1000;
         const bufferedStart = new Date(startDate.getTime() - bufferMs);
         const bufferedEnd = new Date(endDate.getTime() + bufferMs);
 
@@ -219,21 +310,7 @@ export class AvailabilityService {
                     ],
                 },
                 {
-                    bookingStatus: {
-                        $in: [
-                            'REQUESTED',
-                            'PAYMENT_PENDING',
-                            'PAID',
-                            'CONFIRMED',
-                            'ASSIGNED',
-                            'ACCEPTED',
-                            'WORKER_EN_ROUTE',
-                            'ARRIVED',
-                            'STARTED',
-                            'IN_PROGRESS',
-                            'COMPLETION_REQUESTED'
-                        ]
-                    },
+                    bookingStatus: { $in: ACTIVE_BOOKING_STATUSES },
                 },
                 {
                     $or: [
@@ -248,9 +325,9 @@ export class AvailabilityService {
         });
 
         if (overlappingBooking) {
-            const error = new Error('Selected time slot conflicts with an existing booking or buffer window.');
+            const error = new Error('Worker is already booked during this service time or its buffer window.');
             error.statusCode = 409;
-            error.errorCode = 'WORKER_TIME_SLOT_UNAVAILABLE';
+            error.errorCode = 'BOOKING_CONFLICT';
             throw error;
         }
 
@@ -258,8 +335,86 @@ export class AvailabilityService {
             available: true,
             workerProfile,
             durationMinutes,
-            bufferMinutes: workerProfile.bufferMinutes || 30,
+            bufferMinutes,
         };
+    }
+
+    static isWithinServiceArea(workerProfile, serviceLocation = {}) {
+        const [workerLongitude, workerLatitude] = workerProfile.location?.coordinates || [];
+        const { latitude, longitude } = serviceLocation;
+        if (
+            isValidCoordinate(latitude, longitude) &&
+            isValidCoordinate(workerLatitude, workerLongitude)
+        ) {
+            const allowedRadiusKm = Number.isFinite(workerProfile.serviceRadiusKm)
+                ? workerProfile.serviceRadiusKm
+                : Number.isFinite(workerProfile.workRadiusKm)
+                    ? workerProfile.workRadiusKm
+                    : 10;
+            return calculateDistanceKm(workerLatitude, workerLongitude, latitude, longitude) <= allowedRadiusKm;
+        }
+
+        const postalCodeMatches =
+            normalizeText(workerProfile.postalCode) &&
+            normalizeText(workerProfile.postalCode) === normalizeText(serviceLocation.postalCode);
+        const cityMatches =
+            normalizeText(workerProfile.city) &&
+            normalizeText(workerProfile.city) === normalizeText(serviceLocation.city) &&
+            (!normalizeText(workerProfile.state) ||
+                !normalizeText(serviceLocation.state) ||
+                normalizeText(workerProfile.state) === normalizeText(serviceLocation.state));
+        return Boolean(postalCodeMatches || cityMatches);
+    }
+
+    static async acquireBookingLock(workerProfileId) {
+        const now = new Date();
+        const token = crypto.randomUUID();
+        const lockUntil = new Date(now.getTime() + 2 * 60 * 1000);
+        const lockedProfile = await WorkerProfile.findOneAndUpdate(
+            {
+                _id: workerProfileId,
+                $or: [
+                    { bookingAvailabilityLockUntil: { $exists: false } },
+                    { bookingAvailabilityLockUntil: null },
+                    { bookingAvailabilityLockUntil: { $lte: now } },
+                ],
+            },
+            {
+                $set: {
+                    bookingAvailabilityLockToken: token,
+                    bookingAvailabilityLockUntil: lockUntil,
+                },
+            },
+            { new: true }
+        ).select('_id');
+
+        return lockedProfile ? { workerProfileId, token } : null;
+    }
+
+    static async renewBookingLock(lock) {
+        const now = new Date();
+        const result = await WorkerProfile.updateOne(
+            {
+                _id: lock.workerProfileId,
+                bookingAvailabilityLockToken: lock.token,
+                bookingAvailabilityLockUntil: { $gt: now },
+            },
+            { $set: { bookingAvailabilityLockUntil: new Date(now.getTime() + 2 * 60 * 1000) } }
+        );
+        return result.matchedCount === 1;
+    }
+
+    static async releaseBookingLock(lock) {
+        const result = await WorkerProfile.updateOne(
+            { _id: lock.workerProfileId, bookingAvailabilityLockToken: lock.token },
+            {
+                $unset: {
+                    bookingAvailabilityLockToken: 1,
+                    bookingAvailabilityLockUntil: 1,
+                },
+            }
+        );
+        return result.modifiedCount === 1;
     }
 }
 

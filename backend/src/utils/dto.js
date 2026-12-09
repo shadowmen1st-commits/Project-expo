@@ -57,6 +57,7 @@ export const toSafeBookingDTO = (booking) => {
         durationMinutes: b.durationMinutes,
         pricingType: b.pricingType,
         bookingType: b.bookingType,
+        paymentMethod: b.paymentMethod === 'RAZORPAY' ? 'ONLINE' : (b.paymentMethod || 'ONLINE'),
         isCustomWork: Boolean(b.isCustomWork),
         customWorkTitle: b.customWorkTitle || undefined,
         customWorkDescription: b.customWorkDescription || undefined,
@@ -79,6 +80,7 @@ export const toSafeBookingDTO = (booking) => {
         bookingStatus: b.bookingStatus,
         paymentStatus: b.paymentStatus,
         escrowStatus: b.escrowStatus,
+        cashCollectedAt: b.cashCollectedAt,
 
         // Notes & Reasons
         customerNotes: b.customerNotes,

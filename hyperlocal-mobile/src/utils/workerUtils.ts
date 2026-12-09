@@ -89,11 +89,12 @@ export function normalizeWorkerData(worker: any) {
     worker.services?.[0]?.name ||
     (Array.isArray(worker.skills) && worker.skills.length > 0 ? worker.skills[0] : 'Home Services');
 
-  const hourlyRate =
-    worker.hourlyRate ||
-    worker.pricePerHour ||
-    worker.rate ||
-    (worker.hourlyRatePaise ? Math.round(worker.hourlyRatePaise / 100) : 499);
+  const hourlyRate = worker.hourlyRatePaise !== undefined
+    ? Number(worker.hourlyRatePaise) / 100
+    : worker.hourlyRate ||
+      worker.pricePerHour ||
+      worker.rate ||
+      (worker.hourlyRatePaise ? Number(worker.hourlyRatePaise) / 100 : 499);
 
   const rating = Number(
     worker.averageRating ||

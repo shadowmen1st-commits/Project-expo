@@ -124,12 +124,14 @@ export default function WorkerBookingsScreen() {
 
   const handleBookingAction = async (
     bookingId: string,
-    action: 'accept' | 'reject' | 'en-route' | 'start' | 'request-completion' | 'confirm-completion'
+    action: 'accept' | 'reject' | 'en-route' | 'start' | 'request-completion' | 'confirm-completion' | 'cash-payment/collect'
   ) => {
     setActionLoadingId(bookingId);
     try {
       if (action === 'reject') {
         await api.post(`/bookings/${bookingId}/reject`, { reason: 'Worker unavailable' });
+      } else if (action === 'cash-payment/collect') {
+        await api.post(`/bookings/${bookingId}/cash-payment/collect`);
       } else {
         await api.post(`/bookings/${bookingId}/${action}`);
       }
@@ -231,7 +233,7 @@ export default function WorkerBookingsScreen() {
               ? Math.round(item.customerBudgetPaise / 100).toLocaleString('en-IN')
               : formatBookingAmount(item.workerEarning || item.totalAmount || 0);
 
-            const isPaidPendingAccept = status === 'PAID' || (isCustomWork && status === 'REQUESTED');
+            const isPaidPendingAccept = status === 'PAID' || (status === 'REQUESTED' && (isCustomWork || item.paymentMethod === 'CASH'));
             const isConfirmedOrAccepted = status === 'CONFIRMED' || status === 'ACCEPTED';
             const isEnRoute = status === 'WORKER_EN_ROUTE';
             const isStarted = status === 'STARTED' || status === 'IN_PROGRESS';
@@ -417,10 +419,21 @@ export default function WorkerBookingsScreen() {
                         />
                       </View>
                     ) : isCompletionRequested ? (
-                      <View style={styles.waitingBadge}>
-                        <Ionicons name="hourglass-outline" size={13} color="#D97706" />
-                        <Text style={styles.waitingText}>Awaiting Customer Approval</Text>
-                      </View>
+                      item.paymentMethod === 'CASH' && item.paymentStatus !== 'PAID' ? (
+                        <AppButton
+                          title="Record Cash Collected"
+                          size="sm"
+                          fullWidth={false}
+                          variant="primary"
+                          onPress={() => handleBookingAction(bookingId, 'cash-payment/collect')}
+                          loading={isProcessing}
+                        />
+                      ) : (
+                        <View style={styles.waitingBadge}>
+                          <Ionicons name="hourglass-outline" size={13} color="#D97706" />
+                          <Text style={styles.waitingText}>Awaiting Customer Approval</Text>
+                        </View>
+                      )
                     ) : status === 'COMPLETED' ? (
                       <View style={styles.completedBadge}>
                         <Ionicons name="checkmark-circle" size={14} color="#16A34A" />

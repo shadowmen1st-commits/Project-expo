@@ -62,6 +62,17 @@ export class BookingStatusTransitionService {
         const isWorker = Boolean(booking.workerId) && actor?.userId === booking.workerId.toString();
         const isAdmin = actor?.role === 'ADMIN' || actor?.role === 'SUPER_ADMIN';
 
+        if (
+            targetStatus === 'COMPLETED' &&
+            booking.paymentMethod === 'CASH' &&
+            booking.paymentStatus !== 'PAID'
+        ) {
+            const error = new Error('The worker must record cash collection before you can confirm completion.');
+            error.statusCode = 409;
+            error.errorCode = 'CASH_PAYMENT_NOT_COLLECTED';
+            throw error;
+        }
+
         // 1. Ownership & Authorization Check
         if (!isCustomer && !isWorker && !isAdmin) {
             const error = new Error('Unauthorized access to booking.');
@@ -114,7 +125,7 @@ export class BookingStatusTransitionService {
 
         // 2.5. Payment verification check for worker actions
         if (!isAdmin && !isOverride && isWorker && ['ACCEPTED', 'WORKER_EN_ROUTE', 'STARTED', 'COMPLETION_REQUESTED'].includes(targetStatus)) {
-            if (booking.paymentStatus !== 'PAID') {
+            if (booking.paymentStatus !== 'PAID' && booking.paymentMethod !== 'CASH') {
                 const error = new Error('Worker cannot perform action on unpaid booking.');
                 error.statusCode = 402;
                 error.errorCode = 'PAYMENT_REQUIRED_FOR_BOOKING_ACTION';
@@ -151,7 +162,9 @@ export class BookingStatusTransitionService {
             if (notes) booking.workerNotes = notes;
         } else if (targetStatus === 'COMPLETED') {
             booking.completedAt = now;
-            if (booking.paymentStatus === 'PAID') {
+            if (booking.paymentMethod === 'CASH') {
+                booking.escrowStatus = 'NOT_FUNDED';
+            } else if (booking.paymentStatus === 'PAID') {
                 // Post double-entry ledger allocation
                 await LedgerPostingService.postBookingCompletionAllocation(
                     booking,

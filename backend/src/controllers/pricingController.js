@@ -3,8 +3,44 @@ import PriceQuote from '../models/PriceQuote.js';
 import CommissionRule from '../models/CommissionRule.js';
 import AuditLog from '../models/AuditLog.js';
 import PricingService from '../services/PricingService.js';
+import AvailabilityService from '../services/availabilityService.js';
 import CommissionResolverService from '../services/CommissionResolverService.js';
 import { paiseToDisplayRupees, rupeesToPaise } from '../utils/moneyUtils.js';
+import { z } from 'zod';
+
+const priceQuoteRequestSchema = z.object({
+    workerId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    serviceCategoryId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    scheduledStart: z.string().datetime(),
+    scheduledEnd: z.string().datetime(),
+    pricingType: z.enum(['HOURLY', 'DAILY']).default('HOURLY'),
+    bookingType: z.enum(['INSTANT', 'SCHEDULED']).default('SCHEDULED'),
+    couponCode: z.string().optional(),
+    serviceLocation: z.object({
+        latitude: z.number().min(-90).max(90).optional(),
+        longitude: z.number().min(-180).max(180).optional(),
+        city: z.string().trim().optional(),
+        state: z.string().trim().optional(),
+        postalCode: z.string().trim().optional(),
+    }).optional(),
+}).superRefine((data, context) => {
+    const location = data.serviceLocation;
+    const hasLocation = Boolean(
+        location &&
+        (
+            (location.latitude !== undefined && location.longitude !== undefined) ||
+            location.city ||
+            location.postalCode
+        )
+    );
+    if (data.bookingType === 'INSTANT' && !hasLocation) {
+        context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['serviceLocation'],
+            message: 'A service location is required for an instant booking quote.',
+        });
+    }
+});
 
 /**
  * Customer Action: Generate Server-Side Price Quote
@@ -17,30 +53,51 @@ export const createPriceQuote = async (req, res, next) => {
         return;
     }
     try {
-        const { workerId, serviceCategoryId, scheduledStart, scheduledEnd, pricingType, couponCode } = req.body;
+        const request = priceQuoteRequestSchema.parse(req.body);
+        const { workerId, serviceCategoryId, pricingStart, pricingEnd, pricingType, bookingType, couponCode } = {
+            ...request,
+            pricingStart: request.scheduledStart,
+            pricingEnd: request.scheduledEnd,
+        };
+        const schedule = AvailabilityService.resolveSchedule({
+            bookingType,
+            scheduledStart: pricingStart,
+            scheduledEnd: pricingEnd,
+        });
+
+        await AvailabilityService.validateAvailability({
+            workerId,
+            serviceCategoryId,
+            scheduledStart: schedule.scheduledStart,
+            scheduledEnd: schedule.scheduledEnd,
+            pricingType,
+            bookingType,
+            serviceLocation: request.serviceLocation,
+        });
 
         const pricingResult = await PricingService.calculatePrice({
             workerId,
             serviceCategoryId,
-            scheduledStart,
-            scheduledEnd,
-            pricingType: pricingType || 'HOURLY',
+            scheduledStart: schedule.scheduledStart,
+            scheduledEnd: schedule.scheduledEnd,
+            pricingType,
             couponCode,
             customerId: user.userId,
         });
 
-        // Store Quote with 15-minute expiration
+        // Instant availability is time-sensitive; scheduled quotes retain the standard lifetime.
         const quoteNumber = `QTE-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-        const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+        const expiresAt = new Date(Date.now() + (bookingType === 'INSTANT' ? 2 : 15) * 60 * 1000);
 
         const quote = new PriceQuote({
             quoteNumber,
             customerId: user.userId,
             workerId,
             serviceCategoryId,
-            scheduledStart: new Date(scheduledStart),
-            scheduledEnd: new Date(scheduledEnd),
-            pricingType: pricingType || 'HOURLY',
+            scheduledStart: schedule.scheduledStart,
+            scheduledEnd: schedule.scheduledEnd,
+            pricingType,
+            bookingType,
             durationMinutes: pricingResult.pricingSnapshot.durationMinutes,
             durationDays: pricingResult.pricingSnapshot.durationDays,
             pricingSnapshot: pricingResult.pricingSnapshot,
@@ -55,6 +112,9 @@ export const createPriceQuote = async (req, res, next) => {
             quoteId: quote._id,
             quoteNumber: quote.quoteNumber,
             expiresAt: quote.expiresAt,
+            bookingType: quote.bookingType,
+            scheduledStart: quote.scheduledStart,
+            scheduledEnd: quote.scheduledEnd,
             currency: pricingResult.pricingSnapshot.currency,
             pricingType: pricingResult.pricingSnapshot.pricingType,
             durationMinutes: pricingResult.pricingSnapshot.durationMinutes,
@@ -72,6 +132,15 @@ export const createPriceQuote = async (req, res, next) => {
             },
         });
     } catch (error) {
+        if (error.name === 'ZodError') {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'INVALID_PRICE_QUOTE_REQUEST',
+                message: 'Provide a valid worker, category, schedule, and booking type.',
+            });
+            return;
+        }
         if (error.statusCode) {
             res.status(error.statusCode).json({
                 success: false,

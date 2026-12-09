@@ -13,8 +13,13 @@ export function validateProductionEnvironment(env) {
   if (!/^(1|true)$/i.test(String(env.TRUST_PROXY || ''))) errors.push('TRUST_PROXY must explicitly enable one trusted proxy hop');
   const origins = String(env.CORS_ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean);
   if (!origins.length || origins.some(origin => !secureUrl(origin) || origin === '*')) errors.push('CORS_ALLOWED_ORIGINS must contain exact non-local HTTPS origins');
-  if (['mock','test'].includes(env.PAYMENT_PROVIDER_MODE)) errors.push('Production payment provider cannot use mock/test mode');
-  if (env.PAYMENT_ENABLED !== 'false') for (const key of ['RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET','RAZORPAY_WEBHOOK_SECRET']) if (!strong(env[key], key === 'RAZORPAY_KEY_ID' ? 12 : 24)) errors.push(`${key} is missing, weak, or a placeholder`);
+  if (env.PAYMENT_ENABLED !== 'false') {
+    if (env.PAYMENT_PROVIDER_MODE !== 'live') errors.push('Production payment provider must use live mode');
+    for (const key of ['RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET','RAZORPAY_WEBHOOK_SECRET']) {
+      if (!strong(env[key], key === 'RAZORPAY_KEY_ID' ? 12 : 24)) errors.push(`${key} is missing, weak, or a placeholder`);
+    }
+    if (present(env.RAZORPAY_KEY_ID) && !env.RAZORPAY_KEY_ID.startsWith('rzp_live_')) errors.push('RAZORPAY_KEY_ID must be a live-mode key in production');
+  }
   if (env.PAYOUT_ENABLED === 'true') { if (['mock','test'].includes(env.PAYOUT_PROVIDER_MODE)) errors.push('Production payout provider cannot use mock/test mode'); for (const key of ['RAZORPAYX_KEY_ID','RAZORPAYX_KEY_SECRET','RAZORPAYX_ACCOUNT_NUMBER','RAZORPAYX_WEBHOOK_SECRET','PAYOUT_DATA_ENCRYPTION_KEY']) if (!strong(env[key], key === 'PAYOUT_DATA_ENCRYPTION_KEY' ? 32 : 8)) errors.push(`${key} is required for enabled payouts`); }
   if (env.GOOGLE_OAUTH_ENABLED === 'true') { for (const key of ['GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET']) if (!strong(env[key],12)) errors.push(`${key} is required for Google OAuth`); if (!secureUrl(env.GOOGLE_REDIRECT_URI)) errors.push('GOOGLE_REDIRECT_URI must be non-local HTTPS'); }
   if (env.APPLE_OAUTH_ENABLED === 'true') { for (const key of ['APPLE_CLIENT_ID','APPLE_TEAM_ID','APPLE_KEY_ID','APPLE_PRIVATE_KEY']) if (!present(env[key]) || placeholder.test(env[key])) errors.push(`${key} is required for Apple OAuth`); if (!secureUrl(env.APPLE_REDIRECT_URI)) errors.push('APPLE_REDIRECT_URI must be non-local HTTPS'); }

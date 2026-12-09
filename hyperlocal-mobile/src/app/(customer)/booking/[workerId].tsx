@@ -9,6 +9,7 @@ import {
   Platform,
   Modal,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { MobileHeader } from '../../../components/MobileHeader';
@@ -21,7 +22,7 @@ import { EmptyState } from '../../../components/EmptyState';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../../config/api';
 import { useAuth } from '../../../context/AuthContext';
-import { useLocationContext } from '../../../context/LocationContext';
+import { isValidCoordinate, useLocationContext } from '../../../context/LocationContext';
 import { LocationPickerModal, CustomerAddressData } from '../../../components/LocationPickerModal';
 import { colors, spacing, typography, radius, shadows } from '../../../theme';
 import { getCanonicalWorkerId, isValidObjectId, normalizeWorkerData } from '../../../utils/workerUtils';
@@ -38,6 +39,7 @@ export interface SlotAvailability {
   available: boolean;
   reason?: string;
   isPast?: boolean;
+  pricePreview?: any;
 }
 
 /**
@@ -128,10 +130,10 @@ export function generateCandidateTimeSlots(openingHour = 8, closingHour = 20, in
 
 /**
  * Returns current IST date (YYYY-MM-DD), time (hh:mm AM/PM), and ISO start string
- * with a small forward buffer to satisfy backend past-date tolerance.
+ * using the device's current time for display. The backend sets the authoritative instant start.
  */
 export function getCurrentISTDateAndTime(): { dateStr: string; timeStr: string; startIso: string } {
-  const now = new Date(Date.now() + 30 * 1000);
+  const now = new Date();
   const startIso = now.toISOString();
   let dateStr = '';
   let timeStr = '';
@@ -151,8 +153,9 @@ export function getCurrentISTDateAndTime(): { dateStr: string; timeStr: string; 
 }
 
 export default function CreateBookingScreen() {
-  const { workerId, bookingType, mode, subcategory, categoryName } = useLocalSearchParams();
+  const { workerId, bookingType, mode, subcategory, categoryName, category } = useLocalSearchParams();
   const router = useRouter();
+  const rawCategoryId = Array.isArray(category) ? category[0] : category;
   const rawSubcategory = Array.isArray(subcategory) ? subcategory[0] : subcategory;
   const rawCategoryName = Array.isArray(categoryName) ? categoryName[0] : categoryName;
   const { user } = useAuth();
@@ -173,8 +176,8 @@ export default function CreateBookingScreen() {
 
   const [worker, setWorker] = useState<any>(null);
   const [categories, setCategories] = useState<any[]>([]);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
-  const [selectedCategoryName, setSelectedCategoryName] = useState<string>('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(rawCategoryId || '');
+  const [selectedCategoryName, setSelectedCategoryName] = useState<string>(rawCategoryName || '');
 
   // Default to tomorrow's date
   const tomorrow = new Date();
@@ -204,10 +207,12 @@ export default function CreateBookingScreen() {
   const [instantAvailable, setInstantAvailable] = useState<boolean | null>(null);
   const [instantAvailabilityMsg, setInstantAvailabilityMsg] = useState('');
   const [checkingInstantAvailability, setCheckingInstantAvailability] = useState(false);
+  const [serverPricePreview, setServerPricePreview] = useState<any>(null);
   const [instantConfirmedBooking, setInstantConfirmedBooking] = useState<{
     bookingId: string;
     bookingNumber: string;
     totalAmount: number;
+    paymentMethod: 'ONLINE' | 'CASH';
   } | null>(null);
 
   // Dynamic Availability State
@@ -220,12 +225,13 @@ export default function CreateBookingScreen() {
   const [street, setStreet] = useState(detectedStreet || detectedDistrict || '');
   const [landmark, setLandmark] = useState('');
   const [city, setCity] = useState(detectedCity || '');
+  const [serviceState, setServiceState] = useState(detectedState || '');
   const [pincode, setPincode] = useState(detectedPostalCode || '');
   const [instructions, setInstructions] = useState('');
   const [addressType, setAddressType] = useState<'HOME' | 'OFFICE' | 'OTHER'>('HOME');
   const [locationSource, setLocationSource] = useState<'GPS' | 'MANUAL'>('GPS');
-  const [selectedLat, setSelectedLat] = useState<number | null>(customerLat || 28.6139);
-  const [selectedLng, setSelectedLng] = useState<number | null>(customerLng || 77.2090);
+  const [selectedLat, setSelectedLat] = useState<number | null>(customerLat);
+  const [selectedLng, setSelectedLng] = useState<number | null>(customerLng);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
 
   // Auto-sync address if location finishes detecting after mount
@@ -233,15 +239,17 @@ export default function CreateBookingScreen() {
     if (detectedCity && !city) setCity(detectedCity);
     if (detectedPostalCode && !pincode) setPincode(detectedPostalCode);
     if ((detectedStreet || detectedDistrict) && !street) setStreet(detectedStreet || detectedDistrict || '');
-    if (customerLat && !selectedLat) setSelectedLat(customerLat);
-    if (customerLng && !selectedLng) setSelectedLng(customerLng);
-  }, [detectedCity, detectedPostalCode, detectedStreet, detectedDistrict, customerLat, customerLng]);
+    if (detectedState && !serviceState) setServiceState(detectedState);
+    if (customerLat !== null && selectedLat === null) setSelectedLat(customerLat);
+    if (customerLng !== null && selectedLng === null) setSelectedLng(customerLng);
+  }, [detectedCity, detectedState, detectedPostalCode, detectedStreet, detectedDistrict, customerLat, customerLng, selectedLat, selectedLng, serviceState]);
 
   const handleLocationPicked = (loc: CustomerAddressData) => {
     setHouseNo(loc.houseNumber);
     setStreet(loc.street);
     setLandmark(loc.landmark);
     setCity(loc.city);
+    setServiceState(loc.state);
     setPincode(loc.pincode);
     setAddressType(loc.addressType);
     setSelectedLat(loc.latitude);
@@ -276,7 +284,7 @@ export default function CreateBookingScreen() {
           setWorker(wData);
           const catId = wData.serviceCategoryIds?.[0] || wData.primaryServiceCategoryId;
           if (catId) {
-            setSelectedCategoryId(String(catId));
+            setSelectedCategoryId((previous) => previous || String(catId));
           }
           if (wData.primaryCategoryName || wData.categoryName) {
             setSelectedCategoryName(wData.primaryCategoryName || wData.categoryName);
@@ -303,6 +311,20 @@ export default function CreateBookingScreen() {
     initData();
   }, [canonicalParamId]);
 
+  useEffect(() => {
+    if (rawCategoryId) setSelectedCategoryId(rawCategoryId);
+  }, [rawCategoryId]);
+
+  useEffect(() => {
+    const category = categories.find((item) => String(item._id || item.id) === selectedCategoryId);
+    if (!category) return;
+    const estimatedHours = Math.max(
+      Number(category.minimumBookingDuration) || 1,
+      Math.ceil(Number(category.durationHours) || 2)
+    );
+    setDuration(estimatedHours);
+  }, [selectedCategoryId, categories]);
+
   // Restore guest pending booking if returning after login / signup / Explore Demo
   useEffect(() => {
     const restorePendingBooking = async () => {
@@ -319,7 +341,7 @@ export default function CreateBookingScreen() {
             }
             if (pending.date) setDate(pending.date);
             if (pending.startTime) setStartTime(pending.startTime);
-            if (pending.duration) setDuration(pending.duration);
+            if (pending.duration && pending.bookingMode !== 'INSTANT') setDuration(pending.duration);
             if (pending.houseNo) setHouseNo(pending.houseNo);
             if (pending.street) setStreet(pending.street);
             if (pending.landmark) setLandmark(pending.landmark);
@@ -377,6 +399,7 @@ export default function CreateBookingScreen() {
 
       setCheckingAvailability(true);
       setAvailabilityWarning('');
+      setServerPricePreview(null);
 
       try {
         const rawSlots = generateCandidateTimeSlots(8, 20, 30);
@@ -418,6 +441,7 @@ export default function CreateBookingScreen() {
               scheduledStart: slot.startIso,
               scheduledEnd: slot.endIso,
               pricingType: 'HOURLY',
+              bookingType: 'SCHEDULED',
             };
             if (effectiveCatId && isValidObjectId(effectiveCatId)) {
               reqBody.serviceCategoryId = String(effectiveCatId);
@@ -443,6 +467,7 @@ export default function CreateBookingScreen() {
                 ...slot,
                 available: isAvail,
                 reason: isAvail ? undefined : res.data?.reason || res.data?.message || 'Slot unavailable',
+                pricePreview: res.data?.pricePreview,
               };
             } catch (err: any) {
               const reason = err.response?.data?.reason || err.response?.data?.errorCode || 'WORKER_UNAVAILABLE';
@@ -473,6 +498,10 @@ export default function CreateBookingScreen() {
 
         // Verify if currently selected startTime is available
         const currentSlotObj = checkedSlots.find((s) => s.time === startTime);
+        const priceSlot = currentSlotObj?.available && currentSlotObj.pricePreview
+          ? currentSlotObj
+          : checkedSlots.find((s) => s.available && s.pricePreview);
+        setServerPricePreview(priceSlot?.pricePreview || null);
         if (!currentSlotObj || !currentSlotObj.available) {
           const firstAvailable = checkedSlots.find((s) => s.available);
           if (firstAvailable) {
@@ -520,6 +549,7 @@ export default function CreateBookingScreen() {
 
       setCheckingInstantAvailability(true);
       setInstantAvailabilityMsg('');
+      setServerPricePreview(null);
 
       try {
         const { startIso } = getCurrentISTDateAndTime();
@@ -529,6 +559,15 @@ export default function CreateBookingScreen() {
           scheduledStart: startIso,
           scheduledEnd: endIso,
           pricingType: 'HOURLY',
+          bookingType: 'INSTANT',
+          serviceLocation: {
+            ...(isValidCoordinate(selectedLat, selectedLng)
+              ? { latitude: selectedLat, longitude: selectedLng }
+              : {}),
+            city: city.trim() || detectedCity || undefined,
+            state: serviceState.trim() || detectedState || undefined,
+            postalCode: pincode.trim() || detectedPostalCode || undefined,
+          },
         };
         if (effectiveCatId && isValidObjectId(effectiveCatId)) {
           reqBody.serviceCategoryId = String(effectiveCatId);
@@ -536,6 +575,7 @@ export default function CreateBookingScreen() {
 
         const res = await api.post('/bookings/availability/check', reqBody);
         const isAvail = res.data?.success && res.data?.available !== false;
+        setServerPricePreview(res.data?.pricePreview || null);
         setInstantAvailable(isAvail);
         setInstantAvailabilityMsg(
           isAvail
@@ -558,7 +598,7 @@ export default function CreateBookingScreen() {
         setCheckingInstantAvailability(false);
       }
     },
-    [worker, canonicalParamId, selectedCategoryId, categories]
+    [worker, canonicalParamId, selectedCategoryId, categories, selectedLat, selectedLng, city, detectedCity, serviceState, detectedState, pincode, detectedPostalCode]
   );
 
   // Trigger availability refresh based on active booking mode
@@ -573,19 +613,35 @@ export default function CreateBookingScreen() {
 
   const handleDateChange = (newDate: string) => {
     setDate(newDate);
+    setServerPricePreview(null);
     setErrorMsg('');
   };
 
   const handleDurationChange = (newDuration: number) => {
     setDuration(newDuration);
+    setServerPricePreview(null);
     setErrorMsg('');
   };
 
   const normalized = normalizeWorkerData(worker);
-  const hourlyRate = normalized?.hourlyRate || 499;
-  const basePrice = hourlyRate * duration;
-  const platformFee = 49;
-  const estimatedTotal = basePrice + platformFee;
+  const previewSnapshot = serverPricePreview?.pricingSnapshot || {};
+  const baseAmountPaise = Number(serverPricePreview?.baseAmount ?? previewSnapshot.baseAmountPaise);
+  const platformFeePaise = Number(serverPricePreview?.platformFee ?? previewSnapshot.platformFeeAmountPaise);
+  const taxAmountPaise = Number(serverPricePreview?.taxAmount ?? previewSnapshot.taxAmountPaise);
+  const discountAmountPaise = Number(serverPricePreview?.discountAmount ?? previewSnapshot.discountAmountPaise ?? 0);
+  const totalAmountPaise = Number(serverPricePreview?.totalAmount ?? previewSnapshot.customerTotalPaise);
+  const hasServerPrice = [
+    baseAmountPaise,
+    platformFeePaise,
+    taxAmountPaise,
+    discountAmountPaise,
+    totalAmountPaise,
+  ].every((amount) => Number.isSafeInteger(amount) && amount >= 0);
+  const basePrice = hasServerPrice ? baseAmountPaise / 100 : null;
+  const platformFee = hasServerPrice ? platformFeePaise / 100 : null;
+  const taxAmount = hasServerPrice ? taxAmountPaise / 100 : null;
+  const discountAmount = hasServerPrice ? discountAmountPaise / 100 : null;
+  const estimatedTotal = hasServerPrice ? totalAmountPaise / 100 : null;
 
   const handleConfirmBooking = async () => {
     if (submitting || isProcessingRef.current) return;
@@ -599,10 +655,19 @@ export default function CreateBookingScreen() {
 
     // 2. Address validation with robust fallbacks
     const effectiveHouseNo = houseNo.trim() || 'Flat 101';
-    const effectiveStreet = street.trim() || detectedStreet || detectedDistrict || 'Main Road';
-    const effectiveCity = city.trim() || detectedCity || 'New Delhi';
-    const effectivePincode = pincode.trim() || detectedPostalCode || '110011';
+    const effectiveStreet = street.trim() || detectedStreet || detectedDistrict || '';
+    const effectiveCity = city.trim() || detectedCity || '';
+    const effectiveState = serviceState.trim() || detectedState || '';
+    const effectivePincode = pincode.trim() || detectedPostalCode || '';
 
+    if (effectiveStreet.length < 2) {
+      setErrorMsg('Enter the service street or locality.');
+      return;
+    }
+    if (effectiveCity.length < 2 || effectiveState.length < 2) {
+      setErrorMsg('Enter the service city and state.');
+      return;
+    }
     if (!/^\d{6}$/.test(effectivePincode)) {
       setErrorMsg('Please enter a valid 6-digit PIN code.');
       return;
@@ -614,7 +679,8 @@ export default function CreateBookingScreen() {
       if (categories.length > 0 && isValidObjectId(categories[0]._id || categories[0].id)) {
         effectiveCatId = String(categories[0]._id || categories[0].id);
       } else {
-        effectiveCatId = '6a7a91e194884cf983721a9a';
+        setErrorMsg('Select a service category before confirming this booking.');
+        return;
       }
     }
 
@@ -625,10 +691,10 @@ export default function CreateBookingScreen() {
     let endIso = '';
 
     if (bookingMode === 'INSTANT') {
-      if (instantAvailable === false) {
+      if (instantAvailable !== true) {
         setErrorMsg(
           instantAvailabilityMsg ||
-            'This professional is currently unavailable for instant booking. Please try Schedule for Later.'
+            'Instant availability is not confirmed yet. Please wait for the availability check or choose Schedule for Later.'
         );
         return;
       }
@@ -654,12 +720,20 @@ export default function CreateBookingScreen() {
       endIso = calculateScheduledEndIso(startIso, duration || 2);
     }
 
+    if (bookingMode === 'SCHEDULED') {
+      const selectedSlot = slotAvailabilities.find((slot) => slot.time === startTime);
+      if (!selectedSlot?.available) {
+        setErrorMsg(selectedSlot?.reason || 'Please select a time slot confirmed as available.');
+        return;
+      }
+    }
+
     const fullAddress = [
       effectiveHouseNo,
       effectiveStreet,
       landmark.trim() ? `Near ${landmark.trim()}` : '',
       effectiveCity,
-      detectedState ? detectedState.trim() : '',
+      effectiveState,
       effectivePincode ? `PIN: ${effectivePincode}` : '',
     ].filter(Boolean).join(', ');
 
@@ -677,6 +751,7 @@ export default function CreateBookingScreen() {
         street: effectiveStreet,
         landmark,
         city: effectiveCity,
+        state: effectiveState,
         pincode: effectivePincode,
         instructions,
         addressType,
@@ -695,6 +770,12 @@ export default function CreateBookingScreen() {
       return;
     }
 
+    if (!hasServerPrice) {
+      setErrorMsg('We could not verify the current price. Please wait for availability and pricing to finish loading.');
+      return;
+    }
+
+    isProcessingRef.current = true;
     setErrorMsg('');
     setSubmitting(true);
     hasNavigatedRef.current = false;
@@ -711,29 +792,68 @@ export default function CreateBookingScreen() {
     console.log('[BOOKING_CREATE_START]', { workerId: effectiveWorkerId, bookingMode, startIso, endIso });
 
     try {
-      // 1. Create Booking on backend
-      const payload = {
+      const quoteRes = await api.post('/pricing/quote', {
         workerId: String(effectiveWorkerId),
         serviceCategoryId: String(effectiveCatId),
         scheduledStart: startIso,
         scheduledEnd: endIso,
+        pricingType: 'HOURLY',
+        bookingType: bookingMode,
+        serviceLocation: {
+          ...(isValidCoordinate(selectedLat, selectedLng)
+            ? { latitude: selectedLat, longitude: selectedLng }
+            : {}),
+          city: effectiveCity,
+          state: effectiveState,
+          postalCode: effectivePincode,
+        },
+      });
+      const quote = quoteRes.data;
+      const quotedTotalPaise = Number(quote?.breakdown?.totalAmountPaise);
+      if (!quote?.success || !quote?.quoteId || !Number.isSafeInteger(quotedTotalPaise) || quotedTotalPaise < 0) {
+        throw new Error('We could not verify the current price. Please check availability again.');
+      }
+
+      if (quotedTotalPaise !== totalAmountPaise) {
+        setServerPricePreview({
+          baseAmount: Number(quote.breakdown.baseAmountPaise),
+          platformFee: Number(quote.breakdown.platformFeePaise),
+          taxAmount: Number(quote.breakdown.taxAmountPaise),
+          discountAmount: Number(quote.breakdown.discountAmountPaise || 0),
+          totalAmount: quotedTotalPaise,
+        });
+        setErrorMsg('The verified price changed. Review the updated total and confirm again.');
+        return;
+      }
+
+      const quotedStart = quote.scheduledStart || startIso;
+      const quotedEnd = quote.scheduledEnd || endIso;
+
+      // Create the booking with the server-owned price quote and payment method.
+      const payload = {
+        workerId: String(effectiveWorkerId),
+        serviceCategoryId: String(effectiveCatId),
+        scheduledStart: quotedStart,
+        scheduledEnd: quotedEnd,
         bookingDate: finalDate,
         bookingTime: finalTime,
         pricingType: 'HOURLY',
         bookingType: bookingMode,
+        quoteId: quote.quoteId,
         serviceAddress: fullAddress,
         addressSnapshot: {
           houseNumber: effectiveHouseNo || '1',
-          street: effectiveStreet || 'Main Street',
-          locality: landmark.trim() || effectiveStreet || 'Area',
+          street: effectiveStreet,
+          locality: landmark.trim() || effectiveStreet,
           landmark: landmark.trim() || undefined,
-          city: effectiveCity || 'New Delhi',
-          state: (detectedState && detectedState.trim().length >= 2) ? detectedState.trim() : 'Delhi',
-          pincode: effectivePincode || '110001',
+          city: effectiveCity,
+          state: effectiveState,
+          pincode: effectivePincode,
           addressType: (addressType === 'OFFICE' || addressType === 'OTHER') ? addressType : 'HOME',
           instructions: instructions.trim() || undefined,
-          latitude: Number(selectedLat ?? customerLat ?? 28.6139),
-          longitude: Number(selectedLng ?? customerLng ?? 77.2090),
+          ...(isValidCoordinate(selectedLat, selectedLng)
+            ? { latitude: selectedLat, longitude: selectedLng }
+            : {}),
           source: locationSource === 'GPS' ? 'GPS' : 'MANUAL',
         },
         customerNotes:
@@ -743,7 +863,9 @@ export default function CreateBookingScreen() {
             : 'SHADOWMEN Mobile Service Request'),
       };
 
-      const res = await api.post('/bookings', payload);
+      const res = await api.post('/bookings', payload, {
+        headers: { 'Idempotency-Key': `booking-${quote.quoteId}` },
+      });
       const createdBooking = res.data?.booking || res.data;
       const bookingId =
         createdBooking?.id ??
@@ -761,44 +883,20 @@ export default function CreateBookingScreen() {
         status: createdBooking?.bookingStatus || createdBooking?.status,
       });
 
-      // 2. Generate Payment Order ahead of time (non-blocking)
-      try {
-        const randKey = `idemp-pay-${bookingId}-${Date.now()}`;
-        const orderRes = await api.post(
-          '/payments/orders',
-          { bookingId },
-          { headers: { 'Idempotency-Key': randKey } }
-        ).catch(() => null);
-
-        if (orderRes?.data) {
-          const orderData = orderRes.data?.data || orderRes.data;
-          await storage.setItem(
-            'SHADOWMEN_PENDING_PAYMENT',
-            JSON.stringify({
-              bookingId,
-              internalPaymentOrderId: orderData.internalPaymentOrderId || orderData.orderId,
-              razorpayOrderId: orderData.razorpayOrderId,
-            })
-          );
-        }
-      } catch (orderErr) {
-        console.warn('[BOOKING_SUBMIT] Non-fatal payment order pre-generation error:', orderErr);
-      }
-
-      // 3. For Instant Booking show confirmation with Booking ID; for Scheduled go directly to Payment
+      // Instant bookings pause here so the customer can choose cash or online payment.
       if (bookingMode === 'INSTANT') {
         const displayBookingNumber =
           createdBooking?.bookingNumber || String(bookingId);
         setInstantConfirmedBooking({
           bookingId: String(bookingId),
           bookingNumber: String(displayBookingNumber),
-          totalAmount: estimatedTotal,
+          totalAmount: Number(createdBooking?.totalAmount ?? quotedTotalPaise) / 100,
+          paymentMethod: 'ONLINE',
         });
-        setSubmitting(false);
         return;
       }
 
-      console.log('[BOOKING_SUBMIT] Transitioning cleanly to Payment Screen for booking:', bookingId);
+      console.log('[BOOKING_SUBMIT] Transitioning to payment screen for booking:', bookingId);
       hasNavigatedRef.current = true;
       router.replace({
         pathname: '/(customer)/booking/payment/[id]',
@@ -812,14 +910,46 @@ export default function CreateBookingScreen() {
       if (Array.isArray(validationList) && validationList.length > 0) {
         msg = validationList.map((v: any) => v.issue || v.message || v.field).join('. ');
       } else if (status === 409) {
-        msg = 'Selected time slot overlaps with an existing booking or buffer window. Please choose another available time.';
+        const conflictMessages: Record<string, string> = {
+          WORKER_OFFLINE: 'Worker is unavailable for instant booking. Choose a scheduled time instead.',
+          WORKER_UNAVAILABLE: 'Worker is unavailable right now. Please choose another professional.',
+          WORKER_NOT_APPROVED: 'Worker is not currently approved to accept bookings.',
+          WORKER_NOT_AVAILABLE: 'Worker is unavailable right now. Please choose another professional.',
+          WORKER_OUT_OF_SERVICE_AREA: 'This worker does not serve the selected service location.',
+          WORKER_NOT_WORKING_TODAY: 'Worker is not available on this day.',
+          OUTSIDE_WORKING_HOURS: err.response?.data?.message || "This time is outside the worker's working hours.",
+          WORKER_ON_LEAVE: 'Worker is on leave for the selected date.',
+          WORKER_BLOCKED: 'Worker is unavailable during the selected time.',
+          BOOKING_CONFLICT: bookingMode === 'INSTANT'
+            ? 'This worker is no longer available for immediate booking. Choose another available worker.'
+            : 'A booking already exists for this time. Please choose another time.',
+          INSTANT_BOOKING_WINDOW_EXPIRED: 'Instant availability expired. Please check availability again.',
+          PRICE_QUOTE_EXPIRED: 'The price quote expired. Please check availability and confirm again.',
+          PRICE_QUOTE_ALREADY_USED: 'This booking request was already used. Please request a fresh quote.',
+        };
+        const code = err.response?.data?.errorCode;
+        msg = (code && conflictMessages[code]) || err.response?.data?.message || 'The selected time is no longer available. Please choose another time.';
       } else if (status === 400) {
         msg = err.response?.data?.message || 'Please check your booking details and try again.';
       } else {
         msg = err.response?.data?.message || err.message || 'Failed to create booking. Please try again.';
       }
       setErrorMsg(msg);
+      if (status === 409 && bookingMode === 'INSTANT') {
+        Alert.alert('Worker unavailable', msg, [
+          { text: 'Stay here', style: 'cancel' },
+          {
+            text: 'Refresh workers',
+            onPress: () => router.replace({
+              pathname: '/(customer)/workers',
+              params: { bookingType: 'INSTANT', category: effectiveCatId },
+            } as any),
+          },
+        ]);
+      }
+    } finally {
       setSubmitting(false);
+      isProcessingRef.current = false;
     }
   };
 
@@ -870,7 +1000,11 @@ export default function CreateBookingScreen() {
                 <Ionicons name="star" size={13} color="#F59E0B" />
                 <Text style={styles.ratingText}>{(normalized?.rating || 4.8).toFixed(1)}</Text>
                 <Text style={styles.dot}>•</Text>
-                <Text style={styles.rateText}>₹{hourlyRate}/hr</Text>
+                <Text style={styles.rateText}>
+                  {Number.isSafeInteger(Number(previewSnapshot.hourlyRatePaise))
+                    ? `₹${(Number(previewSnapshot.hourlyRatePaise) / 100).toFixed(2)}/hr`
+                    : 'Rate confirmed with server'}
+                </Text>
               </View>
             </View>
           </View>
@@ -950,6 +1084,7 @@ export default function CreateBookingScreen() {
               onSelect={(cat) => {
                 setSelectedCategoryId(String(cat._id || cat.id));
                 setSelectedCategoryName(cat.name);
+                setServerPricePreview(null);
               }}
             />
           </View>
@@ -973,8 +1108,7 @@ export default function CreateBookingScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.instantInfoTitle}>Immediate Dispatch (Today)</Text>
                     <Text style={styles.instantInfoSub}>
-                      Starts immediately at current date & time ({getCurrentISTDateAndTime().dateStr},{' '}
-                      {getCurrentISTDateAndTime().timeStr})
+                      Starts at the current server time. No future time slot is selected.
                     </Text>
                   </View>
                 </View>
@@ -1013,19 +1147,9 @@ export default function CreateBookingScreen() {
               </View>
 
               <Text style={styles.fieldLabel}>Estimated Duration</Text>
-              <View style={styles.durationSelector}>
-                {[1, 2, 3, 4, 6].map((hrs) => (
-                  <TouchableOpacity
-                    key={hrs}
-                    style={[styles.durationChip, duration === hrs && styles.durationChipActive]}
-                    onPress={() => handleDurationChange(hrs)}
-                  >
-                    <Text style={[styles.durationChipText, duration === hrs && styles.durationChipTextActive]}>
-                      {hrs} {hrs === 1 ? 'hr' : 'hrs'}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              <Text style={styles.instantInfoSub}>
+                {duration} {duration === 1 ? 'hour' : 'hours'} based on the selected service.
+              </Text>
             </View>
           ) : (
             <View style={styles.section}>
@@ -1136,7 +1260,7 @@ export default function CreateBookingScreen() {
               </View>
 
               <Text style={styles.locationSummaryText}>
-                {houseNo ? `${houseNo}, ` : ''}{street ? `${street}, ` : ''}{city || 'New Delhi'}{pincode ? ` - ${pincode}` : ''}
+                {houseNo ? `${houseNo}, ` : ''}{street ? `${street}, ` : ''}{city || 'Set your service location'}{pincode ? ` - ${pincode}` : ''}
               </Text>
 
               <View style={styles.locationActionRow}>
@@ -1246,24 +1370,38 @@ export default function CreateBookingScreen() {
             <Text style={styles.pricingCardTitle}>Payment & Price Summary</Text>
 
             <View style={styles.priceRow}>
-              <Text style={styles.priceLabel}>Base Service ({duration} hrs @ ₹{hourlyRate}/hr)</Text>
-              <Text style={styles.priceValue}>₹{basePrice}</Text>
+              <Text style={styles.priceLabel}>Base Service ({duration} hrs)</Text>
+              <Text style={styles.priceValue}>{hasServerPrice ? `₹${basePrice?.toFixed(2)}` : 'Calculating...'}</Text>
             </View>
 
             <View style={styles.priceRow}>
               <Text style={styles.priceLabel}>Platform & Safety Fee</Text>
-              <Text style={styles.priceValue}>₹{platformFee}</Text>
+              <Text style={styles.priceValue}>{hasServerPrice ? `₹${platformFee?.toFixed(2)}` : '—'}</Text>
             </View>
+
+            {hasServerPrice && taxAmount! > 0 ? (
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLabel}>Taxes</Text>
+                <Text style={styles.priceValue}>₹{taxAmount?.toFixed(2)}</Text>
+              </View>
+            ) : null}
+
+            {hasServerPrice && discountAmount! > 0 ? (
+              <View style={styles.priceRow}>
+                <Text style={styles.priceLabel}>Discount</Text>
+                <Text style={[styles.priceValue, { color: '#16A34A' }]}>-₹{discountAmount?.toFixed(2)}</Text>
+              </View>
+            ) : null}
 
             <View style={styles.priceDivider} />
 
             <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>Estimated Total</Text>
-              <Text style={styles.totalValue}>₹{estimatedTotal}</Text>
+              <Text style={styles.totalLabel}>Total Payable</Text>
+              <Text style={styles.totalValue}>{hasServerPrice ? `₹${estimatedTotal?.toFixed(2)}` : '—'}</Text>
             </View>
-            <Text style={styles.priceHint}>
-              Pay securely via UPI / Card or Cash upon service completion.
-            </Text>
+                  <Text style={styles.priceHint}>
+                    Choose Online Payment or Cash Payment on the next step.
+                  </Text>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -1272,7 +1410,7 @@ export default function CreateBookingScreen() {
       <View style={styles.footerBar}>
         <View style={styles.footerPriceColumn}>
           <Text style={styles.footerPriceLabel}>Total Amount</Text>
-          <Text style={styles.footerPriceValue}>₹{estimatedTotal}</Text>
+          <Text style={styles.footerPriceValue}>{hasServerPrice ? `₹${estimatedTotal?.toFixed(2)}` : '—'}</Text>
         </View>
 
         <AppButton
@@ -1282,6 +1420,7 @@ export default function CreateBookingScreen() {
           loading={submitting}
           disabled={
             submitting ||
+            !hasServerPrice ||
             (bookingMode === 'SCHEDULED' && checkingAvailability) ||
             (bookingMode === 'INSTANT' && checkingInstantAvailability)
           }
@@ -1367,6 +1506,7 @@ export default function CreateBookingScreen() {
                       ]}
                       onPress={() => {
                         setStartTime(slot.time);
+                        setServerPricePreview(slot.pricePreview || null);
                         setErrorMsg('');
                         setAvailabilityWarning('');
                         setShowTimeModal(false);
@@ -1424,7 +1564,7 @@ export default function CreateBookingScreen() {
           street,
           landmark,
           city,
-          state: detectedState || 'Delhi',
+          state: serviceState,
           pincode,
           addressType,
           latitude: selectedLat,
@@ -1439,10 +1579,11 @@ export default function CreateBookingScreen() {
         animationType="fade"
         onRequestClose={() => {
           const bId = instantConfirmedBooking?.bookingId;
+          const isCash = instantConfirmedBooking?.paymentMethod === 'CASH';
           setInstantConfirmedBooking(null);
           if (bId) {
             router.replace({
-              pathname: '/(customer)/booking/payment/[id]',
+              pathname: isCash ? '/(customer)/booking/details/[id]' : '/(customer)/booking/payment/[id]',
               params: { id: bId },
             } as any);
           }
@@ -1457,9 +1598,13 @@ export default function CreateBookingScreen() {
               <Ionicons name="flash" size={12} color="#FFFFFF" />
               <Text style={styles.instantBadgeText}>INSTANT BOOKING CREATED</Text>
             </View>
-            <Text style={styles.confirmModalTitle}>Booking Confirmed!</Text>
+            <Text style={styles.confirmModalTitle}>
+              {instantConfirmedBooking?.paymentMethod === 'CASH' ? 'Booking Request Created' : 'Booking Created'}
+            </Text>
             <Text style={styles.confirmModalSub}>
-              Your instant service request with {workerName} has been created.
+              {instantConfirmedBooking?.paymentMethod === 'CASH'
+                ? `Your cash booking request with ${workerName} has been created. Cash is due after the service.`
+                : `Your instant booking with ${workerName} is ready. Choose a payment method to continue.`}
             </Text>
 
             <View style={styles.confirmIdBox}>
@@ -1468,20 +1613,21 @@ export default function CreateBookingScreen() {
                 {instantConfirmedBooking?.bookingNumber}
               </Text>
               <Text style={styles.confirmAmountText}>
-                Total Amount: ₹{instantConfirmedBooking?.totalAmount}
+                Total Amount: ₹{instantConfirmedBooking?.totalAmount.toFixed(2)}
               </Text>
             </View>
 
             <AppButton
-              title="Proceed to Payment"
+              title={instantConfirmedBooking?.paymentMethod === 'CASH' ? 'View Booking' : 'Proceed to Payment'}
               variant="primary"
-              icon="card-outline"
+              icon={instantConfirmedBooking?.paymentMethod === 'CASH' ? 'briefcase-outline' : 'card-outline'}
               onPress={() => {
                 const bId = instantConfirmedBooking?.bookingId;
+                const isCash = instantConfirmedBooking?.paymentMethod === 'CASH';
                 setInstantConfirmedBooking(null);
                 if (bId) {
                   router.replace({
-                    pathname: '/(customer)/booking/payment/[id]',
+                    pathname: isCash ? '/(customer)/booking/details/[id]' : '/(customer)/booking/payment/[id]',
                     params: { id: bId },
                   } as any);
                 }

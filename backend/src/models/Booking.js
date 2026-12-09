@@ -4,6 +4,8 @@ const bookingSchema = new Schema(
     {
         bookingNumber: { type: String, required: true, unique: true, trim: true },
         quoteId: { type: Schema.Types.ObjectId, ref: 'PriceQuote' },
+        idempotencyKey: { type: String, select: false },
+        requestFingerprint: { type: String, select: false },
         customerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
         workerId: { type: Schema.Types.ObjectId, ref: 'User', required: false, default: null },
         serviceCategoryId: { type: Schema.Types.ObjectId, ref: 'ServiceCategory', required: true },
@@ -36,6 +38,7 @@ const bookingSchema = new Schema(
         durationMinutes: { type: Number, required: true },
         pricingType: { type: String, enum: ['HOURLY', 'DAILY'], required: true },
         bookingType: { type: String, enum: ['INSTANT', 'SCHEDULED'], default: 'SCHEDULED' },
+        paymentMethod: { type: String, enum: ['ONLINE', 'RAZORPAY', 'CASH'], default: 'ONLINE' },
         
         // Integer Paise amounts
         baseAmount: { type: Number, required: true },
@@ -149,6 +152,8 @@ const bookingSchema = new Schema(
         completedAt: { type: Date },
         cancelledAt: { type: Date },
         expiresAt: { type: Date },
+        cashCollectedAt: { type: Date },
+        cashCollectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     },
     {
         timestamps: true,
@@ -165,6 +170,10 @@ bookingSchema.index({ escrowStatus: 1 });
 bookingSchema.index({ scheduledStart: 1 });
 bookingSchema.index({ expiresAt: 1 }, { sparse: true });
 bookingSchema.index({ isCustomWork: 1, bookingStatus: 1, serviceCategoryId: 1, createdAt: -1 });
+bookingSchema.index(
+    { customerId: 1, idempotencyKey: 1 },
+    { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+);
 
 export const Booking = model('Booking', bookingSchema);
 export default Booking;
