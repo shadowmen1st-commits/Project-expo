@@ -286,10 +286,10 @@ export const UserProfileModal = ({ isOpen, onClose }) => {
                 </div>
 
                 {/* Tabs Bar */}
-                <div className="flex border-b border-[#FEF3C7] bg-[#FFFDF5] px-6 text-xs font-bold flex-shrink-0">
+                <div className="grid grid-cols-2 border-b border-[#FEF3C7] bg-[#FFFDF5] px-6 text-xs font-bold flex-shrink-0">
                     <button
                         onClick={() => setActiveTab('profile')}
-                        className={`py-3 px-4 border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
+                        className={`w-full justify-center py-3 px-4 border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
                             activeTab === 'profile'
                                 ? 'border-[#F97316] text-[#F97316]'
                                 : 'border-transparent text-[#6B7280] hover:text-[#111827]'
@@ -301,7 +301,7 @@ export const UserProfileModal = ({ isOpen, onClose }) => {
 
                     <button
                         onClick={() => setActiveTab('security')}
-                        className={`py-3 px-4 border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
+                        className={`w-full justify-center py-3 px-4 border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
                             activeTab === 'security'
                                 ? 'border-[#F97316] text-[#F97316]'
                                 : 'border-transparent text-[#6B7280] hover:text-[#111827]'
@@ -311,17 +311,19 @@ export const UserProfileModal = ({ isOpen, onClose }) => {
                         Change Password
                     </button>
 
-                    <button
-                        onClick={() => setActiveTab('preferences')}
-                        className={`py-3 px-4 border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
-                            activeTab === 'preferences'
-                                ? 'border-[#F97316] text-[#F97316]'
-                                : 'border-transparent text-[#6B7280] hover:text-[#111827]'
-                        }`}
-                    >
-                        <Settings className="w-4 h-4" />
-                        Preferences
-                    </button>
+                    <div className="hidden" aria-hidden="true">
+                        <button
+                            onClick={() => setActiveTab('preferences')}
+                            className={`py-3 px-4 border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
+                                activeTab === 'preferences'
+                                    ? 'border-[#F97316] text-[#F97316]'
+                                    : 'border-transparent text-[#6B7280] hover:text-[#111827]'
+                            }`}
+                        >
+                            <Settings className="w-4 h-4" />
+                            Preferences
+                        </button>
+                    </div>
                 </div>
 
                 {/* Tab Contents */}
@@ -649,7 +651,7 @@ export const UserProfileModal = ({ isOpen, onClose }) => {
 
                     {/* ── PREFERENCES TAB ── */}
                     {activeTab === 'preferences' && (
-                        <form onSubmit={handlePreferencesSave} className="space-y-4">
+                        <form hidden onSubmit={handlePreferencesSave} className="space-y-4">
                             {prefSaved && (
                                 <div className="bg-[#F0FDF4] border border-[#86EFAC] p-3 rounded-xl text-xs text-[#16A34A] flex items-center gap-2">
                                     <CheckCircle2 className="w-4 h-4 flex-shrink-0" />

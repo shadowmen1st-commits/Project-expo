@@ -1,5 +1,16 @@
 import React, { useState, useEffect } from 'react';
 
+let oauthProvidersRequest = null;
+
+const fetchOAuthProviders = (url) => {
+    if (!oauthProvidersRequest) {
+        oauthProvidersRequest = fetch(url)
+            .then(res => res.ok ? res.json() : null)
+            .finally(() => { oauthProvidersRequest = null; });
+    }
+    return oauthProvidersRequest;
+};
+
 const GoogleIcon = () => (
     <svg viewBox="0 0 24 24" className="w-5 h-5 flex-shrink-0" aria-hidden="true">
         <path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.4-.18-2.07H12v3.92h5.38a4.6 4.6 0 0 1-2 3.02v2.54h3.24c1.9-1.75 2.98-4.33 2.98-7.41Z"/>
@@ -35,11 +46,8 @@ export default function SocialAuthButtons({ mode = 'login', role = 'CUSTOMER', o
         let mounted = true;
         const checkProviders = async () => {
             try {
-                const res = await fetch(`${apiUrl}/auth/oauth/providers`);
-                if (res.ok) {
-                    const data = await res.json();
-                    if (mounted) setProviders(data);
-                }
+                const data = await fetchOAuthProviders(`${apiUrl}/auth/oauth/providers`);
+                if (data && mounted) setProviders(data);
             } catch {
                 // Backend down — show unconfigured state
             } finally {
@@ -76,23 +84,6 @@ export default function SocialAuthButtons({ mode = 'login', role = 'CUSTOMER', o
         }
     };
 
-    if (isLoading) {
-        return (
-            <div className="space-y-3">
-                <div className="relative flex items-center">
-                    <div className="flex-grow border-t border-[#E7E0D8]"/>
-                    <span className="mx-3 text-[10px] uppercase tracking-wider text-[#A8A29E]">or continue with</span>
-                    <div className="flex-grow border-t border-[#E7E0D8]"/>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                    {['Google', 'Apple'].map(p => (
-                        <div key={p} className="h-12 bg-[#F5F0E8] rounded-xl animate-pulse"/>
-                    ))}
-                </div>
-            </div>
-        );
-    }
-
     const googleEnabled = providers.google?.enabled;
     const appleEnabled  = providers.apple?.enabled;
 
@@ -111,7 +102,7 @@ export default function SocialAuthButtons({ mode = 'login', role = 'CUSTOMER', o
                 <div className="relative">
                     <button
                         type="button"
-                        disabled={isRedirecting !== null}
+                        disabled={isLoading || isRedirecting !== null}
                         onClick={() => start('google')}
                         aria-label="Sign in with Google"
                         title={googleEnabled ? 'Continue with Google' : 'Google login — credentials not configured'}
@@ -151,7 +142,7 @@ export default function SocialAuthButtons({ mode = 'login', role = 'CUSTOMER', o
                 <div className="relative">
                     <button
                         type="button"
-                        disabled={isRedirecting !== null}
+                        disabled={isLoading || isRedirecting !== null}
                         onClick={() => start('apple')}
                         aria-label="Sign in with Apple"
                         title={appleEnabled ? 'Continue with Apple' : 'Apple login — credentials not configured'}
@@ -193,7 +184,9 @@ export default function SocialAuthButtons({ mode = 'login', role = 'CUSTOMER', o
             {/* Status hint */}
             {(!googleEnabled || !appleEnabled) && (
                 <p className="text-[10px] text-center text-[#A8A29E]">
-                    {googleEnabled || appleEnabled
+                    {isLoading
+                        ? 'Checking available social login providers…'
+                        : googleEnabled || appleEnabled
                         ? 'Some providers are not yet configured. Click a greyed button for setup instructions.'
                         : isDev
                             ? '🔒 Social login visible but requires OAuth credentials. Click any button for setup guide.'

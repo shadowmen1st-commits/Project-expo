@@ -1,29 +1,39 @@
-import React, { createContext, useState, useEffect, useContext, useCallback } from 'react';
+import React, { createContext, useState, useEffect, useContext, useCallback, useRef } from 'react';
 import api from '../config/api';
 const AuthContext=createContext(undefined);
 export const AuthProvider=({children})=>{
  const [user,setUser]=useState(null);const [loading,setLoading]=useState(true);
+  const sessionRestoreRef = useRef(null);
   const restoreSession = useCallback(async () => {
-    const token = localStorage.getItem('accessToken');
-    if (!token || token === 'null' || token === 'undefined' || token.trim() === '') {
-      setUser(null);
-      setLoading(false);
-      return null;
-    }
-    try {
-      const response = await api.get('/auth/me');
-      if (response.data?.user) {
-        setUser(response.data.user);
-        return response.data.user;
+    if (sessionRestoreRef.current) return sessionRestoreRef.current;
+    const request = (async () => {
+      const token = localStorage.getItem('accessToken');
+      if (!token || token === 'null' || token === 'undefined' || token.trim() === '') {
+        setUser(null);
+        setLoading(false);
+        return null;
       }
-      setUser(null);
-      return null;
-    } catch {
-      localStorage.removeItem('accessToken');
-      setUser(null);
-      return null;
+      try {
+        const response = await api.get('/auth/me');
+        if (response.data?.user) {
+          setUser(response.data.user);
+          return response.data.user;
+        }
+        setUser(null);
+        return null;
+      } catch {
+        localStorage.removeItem('accessToken');
+        setUser(null);
+        return null;
+      } finally {
+        setLoading(false);
+      }
+    })();
+    sessionRestoreRef.current = request;
+    try {
+      return await request;
     } finally {
-      setLoading(false);
+      if (sessionRestoreRef.current === request) sessionRestoreRef.current = null;
     }
   }, []);
   useEffect(() => {

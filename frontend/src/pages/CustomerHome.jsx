@@ -97,7 +97,7 @@ export const CustomerHome = () => {
     const [bookingDate, setBookingDate] = useState('');
     const [bookingTime, setBookingTime] = useState('');
     const [bookingDuration, setBookingDuration] = useState(2);
-    const [pricingType] = useState('HOURLY');
+    const [pricingType, setPricingType] = useState('HOURLY');
     const [notes, setNotes] = useState('');
     const [selectedBookingCategory, setSelectedBookingCategory] = useState('');
     // Service Address fields & Booking Step
@@ -110,6 +110,10 @@ export const CustomerHome = () => {
     const [addressType, setAddressType] = useState('HOME');
     const [addressInstructions, setAddressInstructions] = useState('');
     const [bookingStep, setBookingStep] = useState(1); // 1 = Details & Address, 2 = Review & Confirm
+    const [paymentMethod, setPaymentMethod] = useState('RAZORPAY');
+    const bookingSubmissionRef = useRef(false);
+    const paymentOrderInFlightRef = useRef(false);
+    const paymentOrderAttemptRef = useRef(0);
 
     // Availability & Server Quote State
     const [isCheckingSlot, setIsCheckingSlot] = useState(false);
@@ -156,7 +160,11 @@ export const CustomerHome = () => {
                     if (p.addressInstructions) setAddressInstructions(p.addressInstructions);
                     if (p.notes) setNotes(p.notes);
                     if (p.pricingType) setPricingType(p.pricingType);
-                    if (p.activeQuote) setActiveQuote(p.activeQuote);
+                    if (p.activeQuote) {
+                        setActiveQuote(p.activeQuote);
+                        setQuoteTimeLeft(Math.max(0, Math.floor((new Date(p.activeQuote.expiresAt).getTime() - Date.now()) / 1000)));
+                    }
+                    if (p.paymentMethod === 'RAZORPAY' || p.paymentMethod === 'CASH') setPaymentMethod(p.paymentMethod);
                     setBookingStep(2);
                     sessionStorage.removeItem('jobnest_guest_pending_booking');
                     localStorage.removeItem('jobnest_guest_pending_booking');
@@ -269,6 +277,7 @@ export const CustomerHome = () => {
         setSlotError('');
         setActiveQuote(null);
         setCreatedBooking(null);
+        setPaymentMethod('RAZORPAY');
         // Auto-select the worker's first category, falling back to global filter
         const workerCatIds = worker.serviceCategoryIds || [];
         const firstWorkerCat = workerCatIds[0];
@@ -320,6 +329,7 @@ export const CustomerHome = () => {
                 scheduledStart: start.toISOString(),
                 scheduledEnd: end.toISOString(),
                 pricingType,
+                bookingType: 'SCHEDULED',
             });
 
             if (availRes.data.success && availRes.data.available) {
@@ -343,18 +353,34 @@ export const CustomerHome = () => {
                             setBookingStep(2); // Advance to Booking Review Step
                             return;
                         }
+                        setSlotAvailable(false);
+                        setSlotError(quoteRes.data?.message || 'We could not verify the price. Please retry availability before booking.');
+                        return;
                     } catch (qErr) {
-                        console.warn('Quote fetch fallback to preview:', qErr);
+                        setSlotAvailable(false);
+                        setSlotError(qErr.response?.data?.message || 'We could not verify the price. Please retry availability before booking.');
+                        return;
                     }
                 }
 
                 // Guest / Fallback Price Preview Quote
                 const pricePreview = availRes.data.pricePreview;
-                const hourlyRate = selectedWorker.hourlyRate || (selectedWorker.hourlyRatePaise ? selectedWorker.hourlyRatePaise / 100 : 350);
-                const baseRupees = pricePreview?.pricingSnapshot?.basePriceRupees || (hourlyRate * bookingDuration);
-                const platformFeeRupees = pricePreview?.pricingSnapshot?.platformFeeRupees || 49;
-                const taxRupees = pricePreview?.pricingSnapshot?.taxesRupees || 0;
-                const estimatedTotal = pricePreview?.pricingSnapshot?.finalPriceRupees || (baseRupees + platformFeeRupees + taxRupees);
+                const snapshot = pricePreview?.pricingSnapshot || {};
+                const basePaise = pricePreview?.baseAmount ?? snapshot.baseAmountPaise;
+                const platformFeePaise = pricePreview?.platformFee ?? snapshot.platformFeeAmountPaise;
+                const taxPaise = pricePreview?.taxAmount ?? snapshot.taxAmountPaise;
+                const discountPaise = pricePreview?.discountAmount ?? snapshot.discountAmountPaise ?? 0;
+                const totalPaise = pricePreview?.totalAmount ?? snapshot.customerTotalPaise;
+                if (![basePaise, platformFeePaise, taxPaise, discountPaise, totalPaise].every((amount) => Number.isSafeInteger(Number(amount)) && Number(amount) >= 0)) {
+                    setSlotAvailable(false);
+                    setSlotError('We could not verify the price. Please retry availability before booking.');
+                    return;
+                }
+                const baseRupees = Number(basePaise) / 100;
+                const platformFeeRupees = Number(platformFeePaise) / 100;
+                const taxRupees = Number(taxPaise) / 100;
+                const discountRupees = Number(discountPaise) / 100;
+                const estimatedTotal = Number(totalPaise) / 100;
                 const previewQuote = {
                     quoteId: `GUEST_QUOTE_${Date.now()}`,
                     expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
@@ -362,20 +388,26 @@ export const CustomerHome = () => {
                     pricingType,
                     durationMinutes: bookingDuration * 60,
                     breakdown: {
+                        baseAmountPaise: Number(basePaise),
                         baseAmountRupees: baseRupees,
+                        platformFeePaise: Number(platformFeePaise),
                         platformFeeRupees: platformFeeRupees,
+                        taxAmountPaise: Number(taxPaise),
                         taxAmountRupees: taxRupees,
-                        discountAmountRupees: 0,
+                        discountAmountPaise: Number(discountPaise),
+                        discountAmountRupees: discountRupees,
+                        totalAmountPaise: Number(totalPaise),
                         totalAmountRupees: estimatedTotal
                     },
-                    pricingSnapshot: pricePreview?.pricingSnapshot || {
+                    pricingSnapshot: {
+                        ...snapshot,
                         currency: 'INR',
                         pricingType,
                         finalPriceRupees: estimatedTotal,
                         basePriceRupees: baseRupees,
                         platformFeeRupees: platformFeeRupees,
                         surgeFeeRupees: 0,
-                        discountRupees: 0,
+                        discountRupees,
                         taxesRupees: taxRupees,
                     }
                 };
@@ -392,7 +424,7 @@ export const CustomerHome = () => {
     };
 
     const handleCreateBooking = async () => {
-        if (!selectedWorker || !activeQuote) return;
+        if (!selectedWorker || !activeQuote || bookingSubmissionRef.current) return;
         if (quoteTimeLeft <= 0) {
             setError('Price quote has expired. Please recalculate quote.');
             return;
@@ -421,6 +453,7 @@ export const CustomerHome = () => {
                 notes,
                 pricingType,
                 activeQuote,
+                paymentMethod,
             };
             sessionStorage.setItem('jobnest_guest_pending_booking', JSON.stringify(guestPendingBooking));
             localStorage.setItem('jobnest_guest_pending_booking', JSON.stringify(guestPendingBooking));
@@ -428,26 +461,40 @@ export const CustomerHome = () => {
             return;
         }
 
+        bookingSubmissionRef.current = true;
         setLoading(true);
         setError('');
         try {
-            const start = new Date(`${bookingDate}T${bookingTime}:00`);
-            const end = new Date(start.getTime() + bookingDuration * 60 * 60 * 1000);
+            let start = new Date(`${bookingDate}T${bookingTime}:00`);
+            let end = new Date(start.getTime() + bookingDuration * 60 * 60 * 1000);
 
             let effectiveQuoteId = activeQuote.quoteId;
             if (effectiveQuoteId && effectiveQuoteId.startsWith('GUEST_QUOTE_')) {
-                try {
-                    const qRes = await api.post('/v1/pricing/quote', {
-                        workerId: selectedWorker.workerId,
-                        serviceCategoryId: selectedBookingCategory,
-                        scheduledStart: start.toISOString(),
-                        scheduledEnd: end.toISOString(),
-                        pricingType,
-                    });
-                    if (qRes.data?.success && qRes.data?.quoteId) {
-                        effectiveQuoteId = qRes.data.quoteId;
-                    }
-                } catch {}
+                const qRes = await api.post('/v1/pricing/quote', {
+                    workerId: selectedWorker.workerId,
+                    serviceCategoryId: selectedBookingCategory,
+                    scheduledStart: start.toISOString(),
+                    scheduledEnd: end.toISOString(),
+                    pricingType,
+                    bookingType: 'SCHEDULED',
+                });
+                if (!qRes.data?.success || !qRes.data?.quoteId) {
+                    throw new Error('We could not verify the current price. Please check availability again.');
+                }
+                const quotedTotalPaise = Number(qRes.data.breakdown?.totalAmountPaise);
+                const displayedTotalPaise = Number(activeQuote.breakdown?.totalAmountPaise);
+                if (Number.isFinite(displayedTotalPaise) && quotedTotalPaise !== displayedTotalPaise) {
+                    setActiveQuote(qRes.data);
+                    setQuoteTimeLeft(Math.max(0, Math.floor((new Date(qRes.data.expiresAt).getTime() - Date.now()) / 1000)));
+                    setError('The verified price changed. Review the updated total and confirm again.');
+                    return;
+                }
+                effectiveQuoteId = qRes.data.quoteId;
+                start = new Date(qRes.data.scheduledStart || start);
+                end = new Date(qRes.data.scheduledEnd || end);
+            }
+            if (!effectiveQuoteId || effectiveQuoteId.startsWith('GUEST_QUOTE_')) {
+                throw new Error('A verified server price quote is required before booking.');
             }
 
             const payload = {
@@ -467,13 +514,15 @@ export const CustomerHome = () => {
                 scheduledStart: start.toISOString(),
                 scheduledEnd: end.toISOString(),
                 pricingType,
+                bookingType: 'SCHEDULED',
+                paymentMethod,
                 customerNotes: notes,
+                quoteId: effectiveQuoteId,
             };
-            if (effectiveQuoteId && !effectiveQuoteId.startsWith('GUEST_QUOTE_')) {
-                payload.quoteId = effectiveQuoteId;
-            }
 
-            const res = await api.post('/v1/bookings', payload);
+            const res = await api.post('/v1/bookings', payload, {
+                headers: { 'Idempotency-Key': `booking-${effectiveQuoteId}` },
+            });
 
             if (res.data.success) {
                 const b = res.data.booking;
@@ -483,15 +532,24 @@ export const CustomerHome = () => {
                     status: b?.bookingStatus,
                 });
                 setCreatedBooking(b);
-                setSuccess(res.data.message || 'Booking created successfully. Launching payment...');
+                setSuccess(paymentMethod === 'CASH'
+                    ? 'Booking created. Cash payment is due to the worker after the service.'
+                    : res.data.message || 'Booking created successfully. Launching payment...');
                 fetchBookings();
-                // Directly launch Razorpay Checkout
-                handleInitiatePayment(b);
+                if (paymentMethod === 'RAZORPAY') {
+                    handleInitiatePayment(b);
+                }
             }
         } catch (err) {
-            setError(err.response?.data?.message || 'Failed to create booking.');
+            const code = err.response?.data?.errorCode;
+            if (code === 'PAYMENT_PROVIDER_AUTHENTICATION_FAILED') {
+                setError('Online payment is temporarily unavailable because the payment gateway rejected its credentials. Choose cash or try again later.');
+            } else {
+                setError(err.response?.data?.message || err.message || 'Failed to create booking.');
+            }
         } finally {
             setLoading(false);
+            bookingSubmissionRef.current = false;
         }
     };
 
@@ -500,6 +558,8 @@ export const CustomerHome = () => {
             setError('Booking ID is missing. Cannot initiate payment.');
             return;
         }
+        if (bookingItem.paymentMethod === 'CASH' || paymentOrderInFlightRef.current) return;
+        paymentOrderInFlightRef.current = true;
         const bId = bookingItem.id || bookingItem._id;
         console.log('[PAYMENT:ORDER_CREATE_START]', { bookingId: bId });
         setError('');
@@ -507,7 +567,7 @@ export const CustomerHome = () => {
         setLoading(true);
         try {
             // 1. Get payment order from backend
-            const randKey = `idemp-${bId}-${Date.now()}`;
+            const randKey = `payment-order-${bId}-${paymentOrderAttemptRef.current}`;
             const res = await api.post('/v1/payments/orders', 
                 { bookingId: bId },
                 { headers: { 'Idempotency-Key': randKey } }
@@ -629,8 +689,21 @@ export const CustomerHome = () => {
             console.error('[PAYMENT:VERIFY_FAILED]', {
                 error: err.response?.data?.message || err.message
             });
-            setError(err.response?.data?.message || err.message || 'Payment initiation failed.');
+            const status = err.response?.status;
+            const code = err.response?.data?.errorCode;
+            if (code === 'PAYMENT_PROVIDER_AUTHENTICATION_FAILED') {
+                setError('Online payment is temporarily unavailable because the payment gateway rejected its credentials. Choose cash or try again later.');
+            } else if (status === 401) {
+                setError('Your session has expired. Sign in again before trying to pay.');
+            } else if (status >= 500) {
+                setError('The payment service is temporarily unavailable. Your booking has not been marked as paid. Please retry later.');
+            } else {
+                setError(err.response?.data?.message || err.message || 'Payment initiation failed.');
+            }
+            paymentOrderAttemptRef.current += 1;
             setLoading(false);
+        } finally {
+            paymentOrderInFlightRef.current = false;
         }
     };
 
@@ -1233,11 +1306,11 @@ export const CustomerHome = () => {
                                         </div>
 
                                         {activeQuote && (() => {
-                                            const hourlyRate = selectedWorker?.hourlyRate || (selectedWorker?.hourlyRatePaise ? selectedWorker.hourlyRatePaise / 100 : 350);
-                                            const baseVal = Number(activeQuote.breakdown?.baseAmountRupees ?? activeQuote.pricingSnapshot?.basePriceRupees ?? (hourlyRate * bookingDuration));
-                                            const feeVal = Number(activeQuote.breakdown?.platformFeeRupees ?? activeQuote.pricingSnapshot?.platformFeeRupees ?? 49);
-                                            const taxVal = Number(activeQuote.breakdown?.taxAmountRupees ?? activeQuote.pricingSnapshot?.taxesRupees ?? 0);
-                                            const totalVal = Number(activeQuote.breakdown?.totalAmountRupees ?? activeQuote.pricingSnapshot?.finalPriceRupees ?? (baseVal + feeVal + taxVal));
+                                            const baseVal = Number(activeQuote.breakdown?.baseAmountRupees ?? (activeQuote.breakdown?.baseAmountPaise ?? 0) / 100);
+                                            const feeVal = Number(activeQuote.breakdown?.platformFeeRupees ?? (activeQuote.breakdown?.platformFeePaise ?? 0) / 100);
+                                            const taxVal = Number(activeQuote.breakdown?.taxAmountRupees ?? (activeQuote.breakdown?.taxAmountPaise ?? 0) / 100);
+                                            const discountVal = Number(activeQuote.breakdown?.discountAmountRupees ?? (activeQuote.breakdown?.discountAmountPaise ?? 0) / 100);
+                                            const totalVal = Number(activeQuote.breakdown?.totalAmountRupees ?? (activeQuote.breakdown?.totalAmountPaise ?? 0) / 100);
 
                                             return (
                                                 <div className="bg-[#16A34A]/10 border border-[#16A34A]/30 p-3 rounded-xl text-xs space-y-1.5">
@@ -1254,6 +1327,12 @@ export const CustomerHome = () => {
                                                             <span>Platform Fee:</span>
                                                             <span>₹{feeVal.toFixed(2)}</span>
                                                         </div>
+                                                        {discountVal > 0 && (
+                                                            <div className="flex justify-between text-[#16A34A]">
+                                                                <span>Discount:</span>
+                                                                <span>-₹{discountVal.toFixed(2)}</span>
+                                                            </div>
+                                                        )}
                                                         {taxVal > 0 && (
                                                             <div className="flex justify-between">
                                                                 <span>GST (18%):</span>
@@ -1270,14 +1349,45 @@ export const CustomerHome = () => {
                                         })()}
                                     </div>
 
+                                    {!createdBooking && (
+                                        <section aria-label="Payment method" className="space-y-2">
+                                            <h4 className="text-xs font-bold text-[#111827]">Choose payment method</h4>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <button
+                                                    type="button"
+                                                    aria-pressed={paymentMethod === 'RAZORPAY'}
+                                                    onClick={() => setPaymentMethod('RAZORPAY')}
+                                                    className={`rounded-xl border p-3 text-left transition-colors ${paymentMethod === 'RAZORPAY' ? 'border-[#F97316] bg-[#FFF7ED]' : 'border-[#E7E0D8] bg-white'}`}
+                                                >
+                                                    <span className="block text-xs font-bold text-[#111827]">Online Payment</span>
+                                                    <span className="mt-1 block text-[10px] text-[#78716C]">Pay securely with Razorpay</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    aria-pressed={paymentMethod === 'CASH'}
+                                                    onClick={() => setPaymentMethod('CASH')}
+                                                    className={`rounded-xl border p-3 text-left transition-colors ${paymentMethod === 'CASH' ? 'border-[#F97316] bg-[#FFF7ED]' : 'border-[#E7E0D8] bg-white'}`}
+                                                >
+                                                    <span className="block text-xs font-bold text-[#111827]">Cash Payment</span>
+                                                    <span className="mt-1 block text-[10px] text-[#78716C]">Pay the worker after service</span>
+                                                </button>
+                                            </div>
+                                        </section>
+                                    )}
+
                                     {createdBooking ? (
                                         <div className="bg-[#FFEDD5] border border-[#FED7AA] p-5 rounded-2xl text-center space-y-3">
                                             <Clock className="w-8 h-8 text-[#F97316] mx-auto animate-pulse"/>
                                             <div>
                                                 <h4 className="font-bold text-sm text-[#111827]">Booking Created Successfully!</h4>
-                                                <p className="text-xs text-[#4B5563] mt-1">Booking number <span className="font-mono font-bold text-[#1C1917]">{createdBooking.bookingNumber}</span> is pending secure payment.</p>
+                                                <p className="text-xs text-[#4B5563] mt-1">
+                                                    Booking number <span className="font-mono font-bold text-[#1C1917]">{createdBooking.bookingNumber}</span>
+                                                    {createdBooking.paymentMethod === 'CASH'
+                                                        ? ' — cash payment is due to the worker after service.'
+                                                        : ' is pending secure payment.'}
+                                                </p>
                                             </div>
-                                            {import.meta.env.DEV && (
+                                            {createdBooking.paymentMethod !== 'CASH' && import.meta.env.DEV && (
                                                 <div className="bg-slate-900 text-slate-200 text-[10px] p-2.5 rounded-xl border border-slate-700 text-left space-y-1">
                                                     <div className="font-bold text-amber-400 flex items-center gap-1">
                                                         <CreditCard className="w-3.5 h-3.5" />
@@ -1290,26 +1400,39 @@ export const CustomerHome = () => {
                                                     </p>
                                                 </div>
                                             )}
-                                            <div className="flex gap-2 pt-2">
+                                            {createdBooking.paymentMethod === 'CASH' ? (
                                                 <button
                                                     type="button"
                                                     onClick={() => {
                                                         setCreatedBooking(null);
                                                         setSelectedWorker(null);
                                                     }}
-                                                    className="w-1/3 bg-white border border-[#E7E0D8] text-[#44403C] hover:bg-[#FEFCE8] font-bold text-xs py-2.5 rounded-xl cursor-pointer"
+                                                    className="w-full bg-white border border-[#E7E0D8] text-[#44403C] hover:bg-[#FEFCE8] font-bold text-xs py-2.5 rounded-xl cursor-pointer"
                                                 >
-                                                    Pay Later
+                                                    Done
                                                 </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleInitiatePayment(createdBooking)}
-                                                    disabled={loading}
-                                                    className="w-2/3 btn-primary-gradient font-bold text-xs py-2.5 rounded-xl cursor-pointer shadow-md flex items-center justify-center gap-1.5"
-                                                >
-                                                    <span>{loading ? 'Opening Payment...' : 'Pay Now via Razorpay'}</span>
-                                                </button>
-                                            </div>
+                                            ) : (
+                                                <div className="flex gap-2 pt-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setCreatedBooking(null);
+                                                            setSelectedWorker(null);
+                                                        }}
+                                                        className="w-1/3 bg-white border border-[#E7E0D8] text-[#44403C] hover:bg-[#FEFCE8] font-bold text-xs py-2.5 rounded-xl cursor-pointer"
+                                                    >
+                                                        Pay Later
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleInitiatePayment(createdBooking)}
+                                                        disabled={loading}
+                                                        className="w-2/3 btn-primary-gradient font-bold text-xs py-2.5 rounded-xl cursor-pointer shadow-md flex items-center justify-center gap-1.5"
+                                                    >
+                                                        <span>{loading ? 'Opening Payment...' : 'Pay Now via Razorpay'}</span>
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
                                     ) : (
                                         <div className="flex gap-2">

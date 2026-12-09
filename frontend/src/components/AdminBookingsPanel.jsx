@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import api from '../utils/api';
 import {
     Calendar, Search, Filter, RefreshCw, Navigation, MapPin,
-    User, Briefcase, DollarSign, Clock, ShieldCheck, ChevronLeft, ChevronRight, CheckCircle2, AlertCircle
+    User, Briefcase, DollarSign, Clock, ShieldCheck, ChevronLeft, ChevronRight, CheckCircle2, AlertCircle, FileText
 } from 'lucide-react';
+import AdminBookingDetailsModal from './AdminBookingDetailsModal';
 import {
     formatBookingDateIST,
     formatBookingDateTimeIST,
@@ -57,6 +58,7 @@ export const AdminBookingsPanel = () => {
     const [limit] = useState(15);
     const [error, setError] = useState('');
     const [updatingId, setUpdatingId] = useState(null);
+    const [selectedBookingId, setSelectedBookingId] = useState(null);
 
     const searchTimerRef = useRef(null);
 
@@ -393,7 +395,17 @@ export const AdminBookingsPanel = () => {
 
                                             {/* Actions */}
                                             <td className="py-3 px-4 text-right">
-                                                <div className="flex items-center justify-end gap-2">
+                                                <div className="flex flex-wrap items-center justify-end gap-2">
+                                                    <button
+                                                        type="button"
+                                                        aria-label={`View details for booking ${b.bookingNumber || bId}`}
+                                                        disabled={!bookingId}
+                                                        onClick={() => setSelectedBookingId(bookingId)}
+                                                        className="inline-flex items-center gap-1 rounded-lg border border-[#FED7AA] bg-white px-2.5 py-1.5 text-[10px] font-bold text-[#C2410C] transition hover:bg-[#FFF7ED] disabled:cursor-not-allowed disabled:opacity-50"
+                                                    >
+                                                        <FileText className="h-3 w-3" />
+                                                        Details
+                                                    </button>
                                                     {isTrackable && bookingId && (
                                                         <button
                                                             type="button"
@@ -456,6 +468,12 @@ export const AdminBookingsPanel = () => {
                     </div>
                 )}
             </div>
+            {selectedBookingId && (
+                <AdminBookingDetailsModal
+                    bookingId={selectedBookingId}
+                    onClose={() => setSelectedBookingId(null)}
+                />
+            )}
         </div>
     );
 };

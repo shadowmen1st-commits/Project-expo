@@ -322,9 +322,14 @@ export const WorkerDashboard = () => {
                                             {['ACCEPTED','CONFIRMED','WORKER_EN_ROUTE','STARTED','COMPLETION_REQUESTED','COMPLETED','DISPUTED'].includes(booking.bookingStatus)&&<button onClick={()=>setChatBooking(booking)} className="w-full bg-white border border-[#EAB308] text-[#EAB308] font-bold text-xs py-2 rounded-xl">Chat with customer</button>}
                                             {['PAYMENT_PENDING', 'PAID', 'REQUESTED'].includes(booking.bookingStatus) && (
                                                 <div className="space-y-2">
-                                                    {booking.paymentStatus !== 'PAID' && (
+                                                    {booking.paymentStatus !== 'PAID' && booking.paymentMethod !== 'CASH' && (
                                                         <div className="bg-[#FEFCE8] border border-[#FEF08A] text-[#EAB308] text-[10px] p-2 rounded-xl text-center font-bold">
                                                             Customer payment pending. Action disabled.
+                                                        </div>
+                                                    )}
+                                                    {booking.paymentMethod === 'CASH' && (
+                                                        <div className="bg-[#FFF7ED] border border-[#FED7AA] text-[#C2410C] text-[10px] p-2 rounded-xl text-center font-bold">
+                                                            Cash payment is due to the worker after service.
                                                         </div>
                                                     )}
                                                     {booking.paymentStatus === 'PAID' && (
@@ -335,7 +340,7 @@ export const WorkerDashboard = () => {
                                                     <div className="flex gap-2">
                                                         <button
                                                             onClick={() => handleIntentionAction(booking.id, 'accept')}
-                                                            disabled={!isWorkerApproved || booking.paymentStatus !== 'PAID' || actionLoading === booking.id}
+                                                            disabled={!isWorkerApproved || (booking.paymentStatus !== 'PAID' && booking.paymentMethod !== 'CASH') || actionLoading === booking.id}
                                                             className="w-1/2 btn-primary-gradient font-bold text-xs py-2 rounded-xl cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                                         >
                                                             Accept Request
@@ -391,9 +396,19 @@ export const WorkerDashboard = () => {
                                             )}
 
                                             {booking.bookingStatus === 'COMPLETION_REQUESTED' && (
-                                                <div className="bg-[#FEFCE8] border border-[#FEF08A] p-2 rounded-xl text-[10px] text-[#EAB308] text-center font-bold">
-                                                    Awaiting Customer Confirmation
-                                                </div>
+                                                booking.paymentMethod === 'CASH' && booking.paymentStatus !== 'PAID' ? (
+                                                    <button
+                                                        onClick={() => handleIntentionAction(booking.id, 'cash-payment/collect')}
+                                                        disabled={!isWorkerApproved || actionLoading === booking.id}
+                                                        className="w-full btn-primary-gradient font-bold text-xs py-2 rounded-xl cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                                    >
+                                                        Record Cash Collected
+                                                    </button>
+                                                ) : (
+                                                    <div className="bg-[#FEFCE8] border border-[#FEF08A] p-2 rounded-xl text-[10px] text-[#EAB308] text-center font-bold">
+                                                        Awaiting Customer Confirmation
+                                                    </div>
+                                                )
                                             )}
                                         </div>
                                     </div>

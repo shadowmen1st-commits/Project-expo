@@ -1,25 +1,34 @@
-import React, { useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect } from 'react';
 import BrandLogo from '../components/BrandLogo';
 import api from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { ShieldCheck, UserCheck, Settings, BarChart3, ListFilter, Users, ShoppingBag, DollarSign, ZoomIn, ZoomOut, RotateCw, Check, X, ShieldAlert, ArrowUpRight, Clock, FileText, Building2, Trash2, User } from 'lucide-react';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, BarChart, Bar } from 'recharts';
 import { UserCategoryBanner } from '../components/UserCategoryBanner';
-import AdminReviewsPanel from '../components/AdminReviewsPanel';
-import AdminSupportPanel from '../components/AdminSupportPanel';
-import AdminChatModerationPanel from '../components/AdminChatModerationPanel';
-import AdminBookingsPanel from '../components/AdminBookingsPanel';
-import AdminLiveTrackingPanel from '../components/AdminLiveTrackingPanel';
-import AdminCompanies from './AdminCompanies';
-import UserProfileModal from '../components/UserProfileModal';
 import ProfileAvatar from '../components/ProfileAvatar';
 import { Calendar, Radio as RadioIcon } from 'lucide-react';
+
+const AdminAnalyticsChart = lazy(() => import('../components/AdminAnalyticsChart'));
+const AdminReviewsPanel = lazy(() => import('../components/AdminReviewsPanel'));
+const AdminSupportPanel = lazy(() => import('../components/AdminSupportPanel'));
+const AdminChatModerationPanel = lazy(() => import('../components/AdminChatModerationPanel'));
+const AdminBookingsPanel = lazy(() => import('../components/AdminBookingsPanel'));
+const AdminLiveTrackingPanel = lazy(() => import('../components/AdminLiveTrackingPanel'));
+const AdminCompanies = lazy(() => import('./AdminCompanies'));
+const UserProfileModal = lazy(() => import('../components/UserProfileModal'));
+
+const AdminSectionFallback = () => (
+    <div className="min-h-48 rounded-2xl border border-[#E7E0D8] bg-white p-6 animate-pulse" aria-busy="true">
+        <div className="h-5 w-48 rounded bg-[#FAF6F0]" />
+        <div className="mt-5 h-24 rounded-xl bg-[#FAF6F0]" />
+    </div>
+);
 
 export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const { user, logout } = useAuth();
     const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
     const [activeSection, setActiveSection] = useState(initialSection);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(false);
+    const [sectionDataLoading, setSectionDataLoading] = useState(false);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
 
@@ -130,6 +139,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             }
         } catch (err) {
             console.error('Failed to fetch verification queue', err);
+            setError(err.response?.data?.message || 'Failed to load the verification queue.');
         }
     };
 
@@ -143,22 +153,6 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         if (res.data.success) setCommissionRules(res.data.rules || res.data.data || []);
     };
 
-    useEffect(() => {
-        let active = true;
-        const loadDashboard = async () => {
-            setLoading(true);
-            setError('');
-            const tasks = [fetchAnalytics(), fetchVerificationQueue(), fetchCategoriesList(), fetchCommissionRulesList()];
-            const results = await Promise.allSettled(tasks);
-            if (!active) return;
-            const rejected = results.find(result => result.status === 'rejected');
-            if (rejected) setError(rejected.reason?.response?.data?.message || 'Some dashboard data could not be loaded.');
-            setLoading(false);
-        };
-        loadDashboard();
-        return () => { active = false; };
-    }, []);
-
     const fetchLedgerData = async () => {
         try {
             const resAcc = await api.get('/admin/ledger/accounts');
@@ -171,17 +165,43 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             }
         } catch (err) {
             console.error(err);
+            setError(err.response?.data?.message || 'Failed to load ledger data.');
         }
     };
 
     useEffect(() => {
-        if (activeSection === 'ledger') {
-            fetchLedgerData();
-        } else if (activeSection === 'payouts') {
-            fetchPayoutsList();
-        } else if (activeSection === 'users-mgmt') {
-            fetchUsersList();
+        let active = true;
+        const needsDashboardData = ['analytics', 'queue', 'categories', 'commissions', 'ledger', 'payouts', 'users-mgmt'].includes(activeSection);
+        if (!needsDashboardData) {
+            setSectionDataLoading(false);
+            return undefined;
         }
+
+        setSectionDataLoading(true);
+        const loadSection = async () => {
+            setError('');
+            try {
+                if (activeSection === 'analytics') await fetchAnalytics();
+                else if (activeSection === 'queue') await fetchVerificationQueue();
+                else if (activeSection === 'categories') await fetchCategoriesList();
+                else if (activeSection === 'commissions') await fetchCommissionRulesList();
+                else if (activeSection === 'ledger') await fetchLedgerData();
+                else if (activeSection === 'payouts') await fetchPayoutsList();
+                else if (activeSection === 'users-mgmt') await fetchUsersList();
+            } catch (err) {
+                setError(err.response?.data?.message || 'Failed to load dashboard data.');
+            } finally {
+                if (active) setSectionDataLoading(false);
+            }
+        };
+        loadSection();
+        return () => { active = false; };
+    }, [activeSection]);
+
+    useEffect(() => {
+        if (activeSection === 'queue') return undefined;
+        const timeoutId = window.setTimeout(() => fetchVerificationQueue(), 1000);
+        return () => window.clearTimeout(timeoutId);
     }, [activeSection]);
 
 
@@ -193,6 +213,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             }
         } catch (err) {
             console.error('fetchUsersList error:', err);
+            setError(err.response?.data?.message || 'Failed to load users.');
         }
     };
 
@@ -204,6 +225,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             }
         } catch (err) {
             console.error(err);
+            setError(err.response?.data?.message || 'Failed to load payout requests.');
         }
     };
 
@@ -467,16 +489,6 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         }
     };
 
-    const chartData = [
-        { name: 'Mon', Revenue: 4000, Commission: 400 },
-        { name: 'Tue', Revenue: 5500, Commission: 550 },
-        { name: 'Wed', Revenue: 6200, Commission: 620 },
-        { name: 'Thu', Revenue: 7800, Commission: 780 },
-        { name: 'Fri', Revenue: 9500, Commission: 950 },
-        { name: 'Sat', Revenue: 11000, Commission: 1100 },
-        { name: 'Sun', Revenue: 14000, Commission: 1400 },
-    ];
-
     return (
         <div className="min-h-screen bg-[#FAF6F0] text-[#1C1917] flex flex-col lg:flex-row font-sans">
             {/* Sidebar Navigation */}
@@ -532,7 +544,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                 </span>
                             )}
                         </button>
-                        <button onClick={() => { setActiveSection('users-mgmt'); setError(''); setSuccess(''); fetchUsersList(); }} className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${activeSection === 'users-mgmt' ? 'bg-[#EAB308] text-white shadow-sm' : 'text-[#78716C] hover:bg-[#FEFCE8] hover:text-[#1C1917]'}`}>
+                        <button onClick={() => { setActiveSection('users-mgmt'); setError(''); setSuccess(''); }} className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors ${activeSection === 'users-mgmt' ? 'bg-[#EAB308] text-white shadow-sm' : 'text-[#78716C] hover:bg-[#FEFCE8] hover:text-[#1C1917]'}`}>
                             <Users className="w-4 h-4"/>
                             User Management
                         </button>
@@ -579,11 +591,11 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                     )}
 
                     {/* Analytics Section */}
-                    {activeSection === 'analytics' && metrics && (
+                    {activeSection === 'analytics' && (
                         <div className="space-y-6">
                             <h1 className="text-xl font-extrabold text-[#1C1917]">Platform Metrics Dashboard</h1>
 
-                            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                            {metrics ? <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                                 <div className="bg-white border border-[#E7E0D8] rounded-2xl p-5 flex items-center gap-4 shadow-sm">
                                     <div className="p-3 rounded-xl bg-[#FEFCE8] text-[#EAB308]"><Users className="w-5 h-5"/></div>
                                     <div>
@@ -619,22 +631,24 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                         <span className="text-lg font-black text-[#1C1917]">{metrics.pendingApprovals || 0}</span>
                                     </div>
                                 </div>
-                            </div>
+                            </div> : (
+                                <div className="grid grid-cols-2 md:grid-cols-5 gap-4" aria-label="Loading platform metrics" aria-busy="true">
+                                    {Array.from({ length: 5 }, (_, index) => (
+                                        <div key={index} className="h-24 rounded-2xl border border-[#E7E0D8] bg-white animate-pulse" />
+                                    ))}
+                                </div>
+                            )}
 
                             <div className="bg-white border border-[#E7E0D8] rounded-3xl p-6 shadow-sm">
                                 <h3 className="font-bold text-[#1C1917] text-sm mb-4">Revenue & Commissions Growth Trend</h3>
                                 <div className="h-64">
-                                    <ResponsiveContainer width="100%" height="100%">
-                                        <LineChart data={chartData}>
-                                            <CartesianGrid strokeDasharray="3 3" stroke="#E7E0D8"/>
-                                            <XAxis dataKey="name" stroke="#78716C" fontSize={11}/>
-                                            <YAxis stroke="#78716C" fontSize={11}/>
-                                            <Tooltip contentStyle={{ backgroundColor: '#FFFFFF', borderColor: '#E7E0D8' }}/>
-                                            <Legend />
-                                            <Line type="monotone" dataKey="Revenue" stroke="#EAB308" activeDot={{ r: 8 }}/>
-                                            <Line type="monotone" dataKey="Commission" stroke="#D97706"/>
-                                        </LineChart>
-                                    </ResponsiveContainer>
+                                    {metrics ? (
+                                        <Suspense fallback={<div className="h-full rounded-xl bg-[#FAF6F0] animate-pulse" aria-label="Loading analytics chart" />}>
+                                            <AdminAnalyticsChart />
+                                        </Suspense>
+                                    ) : (
+                                        <div className="h-full rounded-xl bg-[#FAF6F0] animate-pulse" aria-hidden="true" />
+                                    )}
                                 </div>
                             </div>
                         </div>
@@ -662,7 +676,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                 </div>
                             </div>
                             
-                            {pendingWorkers.length === 0 ? (
+                            {sectionDataLoading ? <AdminSectionFallback /> : pendingWorkers.length === 0 ? (
                                 <div className="bg-white border border-[#E7E0D8] rounded-3xl p-8 text-center text-[#78716C] text-sm shadow-sm">
                                     No submissions found for status '{queueFilter.replace('_', ' ')}'.
                                 </div>
@@ -950,6 +964,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                             <div className="lg:col-span-2 space-y-4">
                                 <h1 className="text-xl font-extrabold text-[#1C1917]">Service Catalog & Admin Controls</h1>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    {sectionDataLoading && <AdminSectionFallback />}
                                     {categories.map((cat) => (
                                         <div key={cat._id} className="bg-white border border-[#E7E0D8] rounded-2xl p-5 flex flex-col justify-between gap-3 shadow-sm">
                                             <div>
@@ -1083,7 +1098,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                     </div>
 
                                     <div className="space-y-3">
-                                        {commissionRules.length === 0 ? (
+                                        {sectionDataLoading ? <AdminSectionFallback /> : commissionRules.length === 0 ? (
                                             <div className="bg-white border border-[#E7E0D8] rounded-2xl p-6 text-center text-[#78716C] text-xs shadow-sm">
                                                 No active commission rules configured. Using system fallback default.
                                             </div>
@@ -1239,7 +1254,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
 
                             {/* Accounts Grid */}
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                                {ledgerAccounts.map((acc) => (
+                                {sectionDataLoading ? <AdminSectionFallback /> : ledgerAccounts.map((acc) => (
                                     <div key={acc._id} className="bg-white border border-[#E7E0D8] rounded-2xl p-5 shadow-sm space-y-2">
                                         <div className="flex justify-between items-start">
                                             <div>
@@ -1326,7 +1341,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                         <div className="space-y-6">
                             <h1 className="text-xl font-extrabold text-[#1C1917]">Worker Payout Requests</h1>
 
-                            {payoutRequests.length === 0 ? (
+                            {sectionDataLoading ? <AdminSectionFallback /> : payoutRequests.length === 0 ? (
                                 <div className="bg-white border border-[#E7E0D8] rounded-3xl p-8 text-center text-[#78716C] text-sm shadow-sm">
                                     No pending payout withdrawal requests.
                                 </div>
@@ -1359,14 +1374,14 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                     )}
 
                     {/* Bookings & Live Field Tracking Panels */}
-                    {activeSection === 'bookings' && <AdminBookingsPanel />}
-                    {activeSection === 'live-tracking' && <AdminLiveTrackingPanel />}
+                    {activeSection === 'bookings' && <Suspense fallback={<AdminSectionFallback />}><AdminBookingsPanel /></Suspense>}
+                    {activeSection === 'live-tracking' && <Suspense fallback={<AdminSectionFallback />}><AdminLiveTrackingPanel /></Suspense>}
 
                     {/* Audit Logs Section */}
-                    {activeSection === 'reviews' && <AdminReviewsPanel />}
-                    {activeSection === 'support' && <AdminSupportPanel />}
-                    {activeSection === 'chat-moderation' && <AdminChatModerationPanel />}
-                    {activeSection === 'companies' && <AdminCompanies />}
+                    {activeSection === 'reviews' && <Suspense fallback={<AdminSectionFallback />}><AdminReviewsPanel /></Suspense>}
+                    {activeSection === 'support' && <Suspense fallback={<AdminSectionFallback />}><AdminSupportPanel /></Suspense>}
+                    {activeSection === 'chat-moderation' && <Suspense fallback={<AdminSectionFallback />}><AdminChatModerationPanel /></Suspense>}
+                    {activeSection === 'companies' && <Suspense fallback={<AdminSectionFallback />}><AdminCompanies /></Suspense>}
 
 
                     {/* User Management Section */}
@@ -1485,7 +1500,9 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                         }
                                     </tbody>
                                 </table>
-                                {managedUsers.filter(u => userMgmtFilter === 'ALL' || u.role === userMgmtFilter).length === 0 && (
+                                {sectionDataLoading ? (
+                                    <div className="p-8 text-center text-sm text-[#9CA3AF]" aria-busy="true">Loading users...</div>
+                                ) : managedUsers.filter(u => userMgmtFilter === 'ALL' || u.role === userMgmtFilter).length === 0 && (
                                     <div className="p-8 text-center text-sm text-[#9CA3AF]">No users found for this filter.</div>
                                 )}
                             </div>
@@ -1597,7 +1614,11 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                     {toast.message}
                 </div>
             )}
-            <UserProfileModal isOpen={isProfileModalOpen} onClose={() => setIsProfileModalOpen(false)} />
+            {isProfileModalOpen && (
+                <Suspense fallback={<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"><div className="rounded-xl bg-white px-6 py-4 text-sm font-semibold">Loading profile settings...</div></div>}>
+                    <UserProfileModal isOpen onClose={() => setIsProfileModalOpen(false)} />
+                </Suspense>
+            )}
         </div>
     );
 };
