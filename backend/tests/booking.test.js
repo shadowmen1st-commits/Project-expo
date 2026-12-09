@@ -597,6 +597,7 @@ async function main(){
     assert.equal(instantBookingRes.status, 201, JSON.stringify(instantBookingRes.body));
     assert.equal(instantBookingRes.body.booking.bookingType, 'INSTANT');
     assert.equal(instantBookingRes.body.booking.paymentMethod, 'CASH');
+    assert.equal(instantBookingRes.body.booking.paymentMethodSelected, true);
     assert.equal(instantBookingRes.body.booking.bookingStatus, 'REQUESTED');
     assert.equal(instantBookingRes.body.booking.paymentStatus, 'PENDING');
     assert.equal(instantBookingRes.body.booking.totalAmount, instantQuoteRes.body.breakdown.totalAmountPaise);
@@ -622,32 +623,93 @@ async function main(){
       scheduledEnd: onlineQuote.body.scheduledEnd,
       bookingType: 'SCHEDULED',
       pricingType: 'HOURLY',
-      paymentMethod: 'ONLINE',
       quoteId: onlineQuote.body.quoteId,
     });
   await test('online booking stays unpaid until Razorpay verification', () => {
     assert.equal(onlineBooking.status, 201, JSON.stringify(onlineBooking.body));
     assert.equal(onlineBooking.body.booking.paymentMethod, 'ONLINE');
+    assert.equal(onlineBooking.body.booking.paymentMethodSelected, false);
     assert.equal(onlineBooking.body.booking.bookingStatus, 'PAYMENT_PENDING');
     assert.equal(onlineBooking.body.booking.paymentStatus, 'PENDING');
+  });
+  const unauthenticatedPaymentMethodChange = await request(app)
+    .patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
+    .send({ paymentMethod: 'CASH' });
+  await test('payment-method route requires customer authentication', () => {
+    assert.equal(unauthenticatedPaymentMethodChange.status, 401);
+  });
+  const otherCustomerPaymentMethodChange = await request(app)
+    .patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
+    .set(authHeaderFor(otherCustomer))
+    .send({ paymentMethod: 'CASH' });
+  await test('payment-method route enforces booking ownership', () => {
+    assert.equal(otherCustomerPaymentMethodChange.status, 403);
+    assert.equal(otherCustomerPaymentMethodChange.body.errorCode, 'BOOKING_OWNERSHIP_ERROR');
   });
   const methodChangeToCash = await request(app).patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
     .set(authHeaderFor(customer))
     .send({ paymentMethod: 'CASH' });
-  await test('customer can choose cash before an online order exists', () => {
+  await test('mounted PATCH /api/v1/bookings/:bookingId/payment-method accepts an authorized Cash choice', () => {
     assert.equal(methodChangeToCash.status, 200, JSON.stringify(methodChangeToCash.body));
     assert.equal(methodChangeToCash.body.booking.paymentMethod, 'CASH');
+    assert.equal(methodChangeToCash.body.booking.paymentMethodSelected, true);
     assert.equal(methodChangeToCash.body.booking.bookingStatus, 'REQUESTED');
     assert.equal(methodChangeToCash.body.booking.paymentStatus, 'PENDING');
+  });
+  const repeatedCashSelection = await request(app).patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
+    .set(authHeaderFor(customer))
+    .send({ paymentMethod: 'CASH' });
+  await test('repeated selection of the same payment method is idempotent', () => {
+    assert.equal(repeatedCashSelection.status, 200, JSON.stringify(repeatedCashSelection.body));
+    assert.equal(repeatedCashSelection.body.booking.paymentMethod, 'CASH');
   });
   const methodChangeBackOnline = await request(app).patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
     .set(authHeaderFor(customer))
     .send({ paymentMethod: 'ONLINE' });
-  await test('customer can choose online from the cash payment choice before checkout', () => {
-    assert.equal(methodChangeBackOnline.status, 200, JSON.stringify(methodChangeBackOnline.body));
-    assert.equal(methodChangeBackOnline.body.booking.paymentMethod, 'ONLINE');
-    assert.equal(methodChangeBackOnline.body.booking.bookingStatus, 'PAYMENT_PENDING');
-    assert.equal(methodChangeBackOnline.body.booking.paymentStatus, 'PENDING');
+  await test('customer cannot change the payment method after selecting cash', () => {
+    assert.equal(methodChangeBackOnline.status, 409);
+    assert.equal(methodChangeBackOnline.body.errorCode, 'PAYMENT_METHOD_ALREADY_SELECTED');
+  });
+
+  const onlineChoiceWorker = await createApprovedWorker({ category });
+  const onlineChoiceStart = new Date(Date.now() + 3 * 86400000);
+  onlineChoiceStart.setUTCHours(3, 30, 0, 0);
+  const onlineChoiceQuote = await request(app).post('/api/v1/pricing/quote').set(authHeaderFor(customer)).send({
+    workerId: onlineChoiceWorker._id.toString(),
+    serviceCategoryId: category._id.toString(),
+    scheduledStart: onlineChoiceStart.toISOString(),
+    scheduledEnd: new Date(onlineChoiceStart.getTime() + 3600000).toISOString(),
+    pricingType: 'HOURLY',
+    bookingType: 'SCHEDULED',
+  });
+  const onlineChoiceBooking = await request(app).post('/api/v1/bookings').set(authHeaderFor(customer))
+    .set('Idempotency-Key', `booking-online-choice-${onlineChoiceQuote.body.quoteId}`)
+    .send({
+      workerId: onlineChoiceWorker._id.toString(),
+      serviceCategoryId: category._id.toString(),
+      serviceAddress: '123 Online Choice Test Street',
+      scheduledStart: onlineChoiceQuote.body.scheduledStart,
+      scheduledEnd: onlineChoiceQuote.body.scheduledEnd,
+      bookingType: 'SCHEDULED',
+      pricingType: 'HOURLY',
+      quoteId: onlineChoiceQuote.body.quoteId,
+    });
+  const methodChangeToOnline = await request(app).patch(`/api/v1/bookings/${onlineChoiceBooking.body.booking.id}/payment-method`)
+    .set(authHeaderFor(customer))
+    .send({ paymentMethod: 'ONLINE' });
+  await test('customer can confirm online payment once before checkout', () => {
+    assert.equal(methodChangeToOnline.status, 200, JSON.stringify(methodChangeToOnline.body));
+    assert.equal(methodChangeToOnline.body.booking.paymentMethod, 'ONLINE');
+    assert.equal(methodChangeToOnline.body.booking.paymentMethodSelected, true);
+    assert.equal(methodChangeToOnline.body.booking.bookingStatus, 'PAYMENT_PENDING');
+    assert.equal(methodChangeToOnline.body.booking.paymentStatus, 'PENDING');
+  });
+  const repeatedOnlineSelection = await request(app).patch(`/api/v1/bookings/${onlineChoiceBooking.body.booking.id}/payment-method`)
+    .set(authHeaderFor(customer))
+    .send({ paymentMethod: 'ONLINE' });
+  await test('repeated online selection is idempotent', () => {
+    assert.equal(repeatedOnlineSelection.status, 200, JSON.stringify(repeatedOnlineSelection.body));
+    assert.equal(repeatedOnlineSelection.body.booking.paymentMethod, 'ONLINE');
   });
   setRazorpayInstance({
     orders: {
@@ -661,17 +723,17 @@ async function main(){
   });
   const startedOnlineOrder = await request(app).post('/api/v1/payments/orders')
     .set(authHeaderFor(customer))
-    .set('Idempotency-Key', `online-order-${onlineBooking.body.booking.id}`)
-    .send({ bookingId: onlineBooking.body.booking.id });
+    .set('Idempotency-Key', `online-order-${onlineChoiceBooking.body.booking.id}`)
+    .send({ bookingId: onlineChoiceBooking.body.booking.id });
   assert.equal(startedOnlineOrder.status, 201, JSON.stringify(startedOnlineOrder.body));
-  const methodChangeAfterOrder = await request(app).patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
+  const methodChangeAfterOrder = await request(app).patch(`/api/v1/bookings/${onlineChoiceBooking.body.booking.id}/payment-method`)
     .set(authHeaderFor(customer))
     .send({ paymentMethod: 'CASH' });
-  await test('payment method is locked after Razorpay order creation', () => {
+  await test('selected online method cannot change after Razorpay order creation', () => {
     assert.equal(methodChangeAfterOrder.status, 409);
-    assert.equal(methodChangeAfterOrder.body.errorCode, 'PAYMENT_ORDER_ALREADY_STARTED');
+    assert.equal(methodChangeAfterOrder.body.errorCode, 'PAYMENT_METHOD_ALREADY_SELECTED');
   });
-  const invalidMethodChange = await request(app).patch(`/api/v1/bookings/${onlineBooking.body.booking.id}/payment-method`)
+  const invalidMethodChange = await request(app).patch(`/api/v1/bookings/${onlineChoiceBooking.body.booking.id}/payment-method`)
     .set(authHeaderFor(customer))
     .send({ paymentMethod: 'BITCOIN' });
   await test('payment method update rejects unknown methods', () => {

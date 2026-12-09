@@ -134,6 +134,12 @@ export default function BookingDetailsScreen() {
 
   const currentStatus = booking.bookingStatus || booking.status || 'PENDING';
   const paymentStatus = booking.paymentStatus || 'PENDING';
+  const isCashBooking = booking.paymentMethod === 'CASH';
+  const paymentMethodLabel = !booking.paymentMethodSelected && !isCashBooking
+    ? 'Not selected'
+    : isCashBooking
+      ? 'Cash on Service'
+      : 'Online Payment';
   const isPaid = paymentStatus === 'PAID' || ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'IN_PROGRESS', 'STARTED'].includes(currentStatus);
   const canCancel = ['PENDING', 'PAYMENT_PENDING', 'ASSIGNED', 'CONFIRMED'].includes(currentStatus);
 
@@ -252,6 +258,11 @@ export default function BookingDetailsScreen() {
           )}
 
           <View style={styles.priceRow}>
+            <Text style={styles.priceLabel}>Payment Method</Text>
+            <Text style={styles.priceVal}>{paymentMethodLabel}</Text>
+          </View>
+
+          <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>Payment Status</Text>
             <Text style={[styles.priceVal, isPaid ? styles.paidText : styles.pendingText]}>
               {paymentStatus}
@@ -276,7 +287,7 @@ export default function BookingDetailsScreen() {
         </View>
 
         {/* If payment is pending: allow customer to complete payment directly */}
-        {!isPaid && currentStatus !== 'CANCELLED' && currentStatus !== 'REJECTED' && (
+        {!isPaid && !isCashBooking && currentStatus !== 'CANCELLED' && currentStatus !== 'REJECTED' && (
           <AppButton
             title={`Pay Now • ₹${formatBookingAmount(booking)}`}
             variant="primary"

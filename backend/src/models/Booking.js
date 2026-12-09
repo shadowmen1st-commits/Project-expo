@@ -39,6 +39,7 @@ const bookingSchema = new Schema(
         pricingType: { type: String, enum: ['HOURLY', 'DAILY'], required: true },
         bookingType: { type: String, enum: ['INSTANT', 'SCHEDULED'], default: 'SCHEDULED' },
         paymentMethod: { type: String, enum: ['ONLINE', 'RAZORPAY', 'CASH'], default: 'ONLINE' },
+        paymentMethodSelected: { type: Boolean, default: false },
         
         // Integer Paise amounts
         baseAmount: { type: Number, required: true },

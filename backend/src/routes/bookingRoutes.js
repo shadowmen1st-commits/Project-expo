@@ -42,7 +42,7 @@ router.use(authMiddleware);
 router.post('/custom-work', createCustomWork);
 router.post('/create', createBooking);
 router.post('/', createBooking);
-router.patch('/:id/payment-method', requireRole('CUSTOMER'), updateBookingPaymentMethod);
+router.patch('/:bookingId/payment-method', requireRole('CUSTOMER'), updateBookingPaymentMethod);
 
 // Admin Routes (Placed before :id parameters)
 router.get('/admin/live-tracking', getAdminLiveTracking);

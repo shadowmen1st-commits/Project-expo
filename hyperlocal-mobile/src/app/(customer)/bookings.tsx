@@ -192,6 +192,12 @@ export default function CustomerBookingsScreen() {
             const bookingId = String(item._id || item.id);
             const currentStatus = item.bookingStatus || item.status || 'PENDING';
             const isPaid = item.paymentStatus === 'PAID' || ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'ARRIVED', 'IN_PROGRESS', 'STARTED'].includes(currentStatus);
+            const isCashBooking = item.paymentMethod === 'CASH';
+            const paymentMethodLabel = !item.paymentMethodSelected && !isCashBooking
+              ? 'Payment method not selected'
+              : isCashBooking
+                ? 'Cash on Service'
+                : 'Online Payment';
             const categoryName = item.category?.name || item.serviceCategoryId?.name || item.serviceCategoryName || item.categoryName || 'Service Booking';
             const isCustomWork = Boolean(item.isCustomWork);
             const hasWorker = Boolean(item.worker?.name || item.workerId?.name || item.workerName);
@@ -255,6 +261,15 @@ export default function CustomerBookingsScreen() {
                   <Text style={styles.detailText}>
                     {dateStr}{timeStr ? ` at ${timeStr}` : ''}{isCustomWork ? '' : ` (${durationStr})`}
                   </Text>
+                </View>
+
+                <View style={styles.detailsRow}>
+                  <Ionicons
+                    name={isCashBooking ? 'cash-outline' : 'card-outline'}
+                    size={16}
+                    color={colors.textSecondary}
+                  />
+                  <Text style={styles.detailText}>{paymentMethodLabel}</Text>
                 </View>
 
                 <View style={styles.cardFooter}>

@@ -179,6 +179,7 @@ export const createBooking = async (req, res, next) => {
             customerNotes,
             couponCode,
         } = validatedData;
+        const paymentMethodSelected = Object.prototype.hasOwnProperty.call(req.body, 'paymentMethod');
 
         const serviceCategoryId = effectiveCategoryId;
         const serviceAddress = effectiveServiceAddress;
@@ -538,6 +539,7 @@ export const createBooking = async (req, res, next) => {
             pricingType,
             bookingType: bookingType || 'SCHEDULED',
             paymentMethod,
+            paymentMethodSelected,
             baseAmount: priceDetails.baseAmount,
             platformFee: priceDetails.platformFee,
             taxAmount: priceDetails.taxAmount,
@@ -717,6 +719,7 @@ export const createBooking = async (req, res, next) => {
 export const updateBookingPaymentMethod = async (req, res, next) => {
     try {
         const user = req.user;
+        const bookingId = req.params.bookingId;
         if (!user || user.role !== 'CUSTOMER') {
             return res.status(403).json({
                 success: false,
@@ -725,7 +728,7 @@ export const updateBookingPaymentMethod = async (req, res, next) => {
                 message: 'Only customers can change the payment method.',
             });
         }
-        if (!/^[0-9a-fA-F]{24}$/.test(req.params.id || '')) {
+        if (!/^[0-9a-fA-F]{24}$/.test(bookingId || '')) {
             return res.status(400).json({
                 success: false,
                 statusCode: 400,
@@ -735,7 +738,7 @@ export const updateBookingPaymentMethod = async (req, res, next) => {
         }
 
         const { paymentMethod } = bookingPaymentMethodSchema.parse(req.body);
-        const booking = await Booking.findById(req.params.id);
+        const booking = await Booking.findById(bookingId);
         if (!booking) {
             return res.status(404).json({
                 success: false,
@@ -753,13 +756,21 @@ export const updateBookingPaymentMethod = async (req, res, next) => {
             });
         }
         const desiredStatus = paymentMethod === 'CASH' ? 'REQUESTED' : 'PAYMENT_PENDING';
-        if (
-            booking.paymentMethod === paymentMethod &&
-            booking.bookingStatus === desiredStatus &&
-            booking.paymentStatus === 'PENDING' &&
-            booking.escrowStatus === 'NOT_FUNDED'
-        ) {
-            return res.status(200).json({ success: true, booking: toSafeBookingDTO(booking) });
+        if (booking.paymentMethodSelected || booking.paymentMethod === 'CASH') {
+            if (
+                booking.paymentMethod === paymentMethod &&
+                booking.bookingStatus === desiredStatus &&
+                booking.paymentStatus === 'PENDING' &&
+                booking.escrowStatus === 'NOT_FUNDED'
+            ) {
+                return res.status(200).json({ success: true, booking: toSafeBookingDTO(booking) });
+            }
+            return res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'PAYMENT_METHOD_ALREADY_SELECTED',
+                message: 'A payment method has already been selected for this booking.',
+            });
         }
         if (
             !['PAYMENT_PENDING', 'REQUESTED'].includes(booking.bookingStatus) ||
@@ -795,16 +806,31 @@ export const updateBookingPaymentMethod = async (req, res, next) => {
                 paymentMethod: booking.paymentMethod,
                 paymentStatus: 'PENDING',
                 escrowStatus: 'NOT_FUNDED',
+                paymentMethodSelected: { $ne: true },
             },
-            { $set: { paymentMethod, bookingStatus: desiredStatus } },
+            { $set: { paymentMethod, paymentMethodSelected: true, bookingStatus: desiredStatus } },
             { new: true, runValidators: true }
         );
         if (!updatedBooking) {
+            const latestBooking = await Booking.findById(booking._id);
+            if (
+                latestBooking?.paymentMethodSelected &&
+                latestBooking.paymentMethod === paymentMethod &&
+                latestBooking.bookingStatus === desiredStatus &&
+                latestBooking.paymentStatus === 'PENDING' &&
+                latestBooking.escrowStatus === 'NOT_FUNDED'
+            ) {
+                return res.status(200).json({ success: true, booking: toSafeBookingDTO(latestBooking) });
+            }
             return res.status(409).json({
                 success: false,
                 statusCode: 409,
-                errorCode: 'BOOKING_PAYMENT_METHOD_LOCKED',
-                message: 'Booking state changed. Refresh the booking before choosing a payment method.',
+                errorCode: latestBooking?.paymentMethodSelected
+                    ? 'PAYMENT_METHOD_ALREADY_SELECTED'
+                    : 'BOOKING_PAYMENT_METHOD_LOCKED',
+                message: latestBooking?.paymentMethodSelected
+                    ? 'A payment method has already been selected for this booking.'
+                    : 'Booking state changed. Refresh the booking before choosing a payment method.',
             });
         }
 
@@ -813,8 +839,16 @@ export const updateBookingPaymentMethod = async (req, res, next) => {
             action: 'BOOKING_PAYMENT_METHOD_CHANGED',
             resourceType: 'Booking',
             resourceId: updatedBooking._id.toString(),
-            beforeSnapshot: { paymentMethod: booking.paymentMethod, bookingStatus: booking.bookingStatus },
-            afterSnapshot: { paymentMethod: updatedBooking.paymentMethod, bookingStatus: updatedBooking.bookingStatus },
+            beforeSnapshot: {
+                paymentMethod: booking.paymentMethod,
+                paymentMethodSelected: Boolean(booking.paymentMethodSelected),
+                bookingStatus: booking.bookingStatus,
+            },
+            afterSnapshot: {
+                paymentMethod: updatedBooking.paymentMethod,
+                paymentMethodSelected: Boolean(updatedBooking.paymentMethodSelected),
+                bookingStatus: updatedBooking.bookingStatus,
+            },
             ipAddress: req.ip,
             userAgent: req.headers['user-agent'],
             requestId: req.requestId,

@@ -11,7 +11,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { MobileHeader } from '../../../components/MobileHeader';
 import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
@@ -27,7 +27,6 @@ import { LocationPickerModal, CustomerAddressData } from '../../../components/Lo
 import { colors, spacing, typography, radius, shadows } from '../../../theme';
 import { getCanonicalWorkerId, isValidObjectId, normalizeWorkerData } from '../../../utils/workerUtils';
 import { resolveWorkerImage } from '../../../utils/imageUtils';
-import * as WebBrowser from 'expo-web-browser';
 import RazorpayCheckout from 'react-native-razorpay';
 import { storage } from '../../../utils/storage';
 import { normalizeBookingStatus } from '../../../utils/formatters';
@@ -49,6 +48,35 @@ export interface SlotAvailability {
   reason?: string;
   isPast?: boolean;
   pricePreview?: any;
+}
+
+type AvailabilityServiceLocation = {
+  latitude?: number;
+  longitude?: number;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+};
+
+function getAvailabilityServiceLocation(location: {
+  selectedLat: number | null;
+  selectedLng: number | null;
+  city: string;
+  detectedCity: string | null;
+  serviceState: string;
+  detectedState: string | null;
+  pincode: string;
+  detectedPostalCode: string | null;
+}): AvailabilityServiceLocation {
+  const { selectedLat, selectedLng } = location;
+  return {
+    ...(selectedLat !== null && selectedLng !== null && isValidCoordinate(selectedLat, selectedLng)
+      ? { latitude: selectedLat, longitude: selectedLng }
+      : {}),
+    city: location.city.trim() || location.detectedCity || undefined,
+    state: location.serviceState.trim() || location.detectedState || undefined,
+    postalCode: location.pincode.trim() || location.detectedPostalCode || undefined,
+  };
 }
 
 /**
@@ -452,7 +480,8 @@ export default function CreateBookingScreen() {
       targetDate: string,
       effectiveWorkerId: string,
       effectiveCatId: string | undefined,
-      targetDuration: number
+      targetDuration: number,
+      serviceLocation: AvailabilityServiceLocation
     ): Promise<{ slots: SlotAvailability[]; unavailableReason: string | null }> => {
       try {
         const res = await api.get('/bookings/availability/slots', {
@@ -522,6 +551,7 @@ export default function CreateBookingScreen() {
                 scheduledEnd: slot.endIso,
                 pricingType: 'HOURLY',
                 bookingType: 'SCHEDULED',
+                serviceLocation,
                 ...(effectiveCatId && isValidObjectId(effectiveCatId) ? { serviceCategoryId: String(effectiveCatId) } : {}),
               });
               const isAvail = checkRes.data?.success && checkRes.data?.available !== false;
@@ -555,6 +585,7 @@ export default function CreateBookingScreen() {
 
       const currentWorker = workerRef.current;
       const currentCategories = categoriesRef.current;
+      const serviceLocation = getAvailabilityServiceLocation(locationSnapshotRef.current);
       const workerCatIds = Array.isArray(currentWorker?.serviceCategoryIds) && currentWorker.serviceCategoryIds.length > 0
         ? currentWorker.serviceCategoryIds.map((c: any) => (typeof c === 'object' ? c._id || c.id : c)).filter(Boolean)
         : [];
@@ -577,7 +608,8 @@ export default function CreateBookingScreen() {
           targetDate,
           effectiveWorkerId,
           effectiveCatId,
-          targetDuration || 3
+          targetDuration || 3,
+          serviceLocation
         );
 
         if (requestId !== slotAvailabilityRequestRef.current) return;
@@ -618,7 +650,18 @@ export default function CreateBookingScreen() {
         }
       }
     },
-    [getSelectedWorkerId, selectedCategoryId]
+    [
+      getSelectedWorkerId,
+      selectedCategoryId,
+      selectedLat,
+      selectedLng,
+      city,
+      detectedCity,
+      serviceState,
+      detectedState,
+      pincode,
+      detectedPostalCode,
+    ]
   );
 
   // Check real-time availability for Instant Booking (Book Now)
@@ -631,6 +674,16 @@ export default function CreateBookingScreen() {
       const currentWorker = workerRef.current;
       const currentCategories = categoriesRef.current;
       const loc = locationSnapshotRef.current;
+      const serviceLocation = getAvailabilityServiceLocation(loc);
+      if (!serviceLocation.city && !serviceLocation.postalCode && !(
+        serviceLocation.latitude !== undefined && serviceLocation.longitude !== undefined
+      )) {
+        setCheckingInstantAvailability(false);
+        setServerPricePreview(null);
+        setInstantAvailable(null);
+        setInstantAvailabilityMsg('Select your service location to check availability.');
+        return;
+      }
 
       const workerCatIds =
         Array.isArray(currentWorker?.serviceCategoryIds) && currentWorker.serviceCategoryIds.length > 0
@@ -661,14 +714,7 @@ export default function CreateBookingScreen() {
           scheduledEnd: endIso,
           pricingType: 'HOURLY',
           bookingType: 'INSTANT',
-          serviceLocation: {
-            ...(isValidCoordinate(loc.selectedLat, loc.selectedLng)
-              ? { latitude: loc.selectedLat, longitude: loc.selectedLng }
-              : {}),
-            city: loc.city.trim() || loc.detectedCity || undefined,
-            state: loc.serviceState.trim() || loc.detectedState || undefined,
-            postalCode: loc.pincode.trim() || loc.detectedPostalCode || undefined,
-          },
+          serviceLocation,
         };
         if (effectiveCatId && isValidObjectId(effectiveCatId)) {
           reqBody.serviceCategoryId = String(effectiveCatId);
@@ -703,35 +749,46 @@ export default function CreateBookingScreen() {
         }
       }
     },
-    [getSelectedWorkerId, selectedCategoryId]
+    [
+      getSelectedWorkerId,
+      selectedCategoryId,
+      selectedLat,
+      selectedLng,
+      city,
+      detectedCity,
+      serviceState,
+      detectedState,
+      pincode,
+      detectedPostalCode,
+    ]
   );
 
   const loadedWorkerKey = String(worker?._id || worker?.userId || '');
 
-  // Refresh live Instant availability when returning to screen (after completion/cancellation)
-  useFocusEffect(
-    useCallback(() => {
-      if (!loadingWorker && canonicalParamId && loadedWorkerKey && bookingMode === 'INSTANT' && instantEstimatedDuration) {
-        checkInstantAvailability(instantEstimatedDuration);
-      }
-    }, [loadingWorker, canonicalParamId, loadedWorkerKey, bookingMode, instantEstimatedDuration, checkInstantAvailability])
-  );
+  const activeInstantDuration = bookingMode === 'INSTANT' ? instantEstimatedDuration : 0;
+  const activeScheduledDate = bookingMode === 'SCHEDULED' ? date : '';
+  const activeScheduledDuration = bookingMode === 'SCHEDULED' ? duration : 0;
+
   useEffect(() => {
     if (loadingWorker || !canonicalParamId || !loadedWorkerKey) return;
     if (bookingMode === 'INSTANT') {
-      if (!instantEstimatedDuration) return;
-      checkInstantAvailability(instantEstimatedDuration);
-    } else if (date) {
-      checkSlotAvailability(date, duration || 3);
+      if (!activeInstantDuration) return;
+      void checkInstantAvailability(activeInstantDuration);
+    } else if (activeScheduledDate) {
+      void checkSlotAvailability(activeScheduledDate, activeScheduledDuration || 3);
     }
+
+    return () => {
+      instantAvailabilityRequestRef.current += 1;
+      slotAvailabilityRequestRef.current += 1;
+    };
   }, [
     loadingWorker,
     bookingMode,
-    date,
-    duration,
-    instantEstimatedDuration,
+    activeInstantDuration,
+    activeScheduledDate,
+    activeScheduledDuration,
     canonicalParamId,
-    selectedCategoryId,
     loadedWorkerKey,
     checkInstantAvailability,
     checkSlotAvailability,

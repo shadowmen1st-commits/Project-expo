@@ -39,15 +39,20 @@ export default function BookingPaymentScreen() {
   const [errorMessage, setErrorMessage] = useState('');
   const [isSuccess, setIsSuccess] = useState(false);
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'ONLINE' | 'CASH'>('ONLINE');
-  const [cashPaymentChoiceOpen, setCashPaymentChoiceOpen] = useState(false);
+  const [paymentMethodLocked, setPaymentMethodLocked] = useState(false);
 
   const isProcessingRef = useRef(false);
+  const paymentChoiceInFlightRef = useRef(false);
+  const paymentMethodLockedRef = useRef(false);
   const paymentOrderAttemptRef = useRef(0);
 
   const fetchBooking = useCallback(async () => {
     if (!rawId) return;
     setLoading(true);
     setErrorMessage('');
+    paymentChoiceInFlightRef.current = false;
+    paymentMethodLockedRef.current = false;
+    setPaymentMethodLocked(false);
     try {
       const res = await api.get(`/bookings/${rawId}`);
       const b = res.data?.booking || res.data;
@@ -56,7 +61,11 @@ export default function BookingPaymentScreen() {
       const paymentStatus = normalizeBookingStatus(b.paymentStatus);
       const isCashBooking = b.paymentMethod === 'CASH';
       setSelectedPaymentMethod(isCashBooking ? 'CASH' : 'ONLINE');
-      setCashPaymentChoiceOpen(isCashBooking);
+      paymentMethodLockedRef.current = Boolean(b.paymentMethodSelected);
+      setPaymentMethodLocked(paymentMethodLockedRef.current);
+      if (isCashBooking && paymentStatus !== 'PAID') {
+        router.replace({ pathname: '/(customer)/booking/details/[id]', params: { id: rawId } } as any);
+      }
       if (paymentStatus === 'PAID') {
         setIsSuccess(true);
         setTimeout(() => {
@@ -80,9 +89,13 @@ export default function BookingPaymentScreen() {
     if (!booking) return false;
     const bId = resolveBookingId(booking) || rawId;
     const currentMethod = booking.paymentMethod === 'CASH' ? 'CASH' : 'ONLINE';
-    if (currentMethod === paymentMethod) {
+    if (booking.paymentMethodSelected && currentMethod === paymentMethod) {
       setSelectedPaymentMethod(paymentMethod);
       return true;
+    }
+    if (booking.paymentMethodSelected) {
+      setErrorMessage('A payment method has already been selected for this booking.');
+      return false;
     }
 
     setIsProcessingPayment(true);
@@ -93,6 +106,8 @@ export default function BookingPaymentScreen() {
       const updatedBooking = response.data?.booking || response.data;
       setBooking(updatedBooking);
       setSelectedPaymentMethod(paymentMethod);
+      paymentMethodLockedRef.current = true;
+      setPaymentMethodLocked(true);
       return true;
     } catch (err: any) {
       setErrorMessage(
@@ -107,18 +122,37 @@ export default function BookingPaymentScreen() {
   };
 
   const handleChooseOnlinePayment = async () => {
-    const updated = await updatePaymentMethod('ONLINE');
-    if (updated) {
-      setCashPaymentChoiceOpen(false);
-      await handleLaunchRazorpay();
+    if (paymentChoiceInFlightRef.current || isProcessingRef.current) return;
+    if (paymentMethodLockedRef.current) {
+      if (selectedPaymentMethod === 'ONLINE') await handleLaunchRazorpay();
+      return;
+    }
+    paymentChoiceInFlightRef.current = true;
+    try {
+      const updated = await updatePaymentMethod('ONLINE');
+      if (updated) await handleLaunchRazorpay();
+    } finally {
+      paymentChoiceInFlightRef.current = false;
     }
   };
 
   const handleChooseCashPayment = async () => {
-    const updated = await updatePaymentMethod('CASH');
-    if (!updated) return;
-    setCashPaymentChoiceOpen(false);
-    router.replace({ pathname: '/(customer)/booking/details/[id]', params: { id: String(rawId) } } as any);
+    if (paymentChoiceInFlightRef.current || isProcessingRef.current) return;
+    if (paymentMethodLockedRef.current) {
+      if (selectedPaymentMethod === 'CASH') {
+        router.replace({ pathname: '/(customer)/booking/details/[id]', params: { id: String(rawId) } } as any);
+      }
+      return;
+    }
+    paymentChoiceInFlightRef.current = true;
+    try {
+      const updated = await updatePaymentMethod('CASH');
+      if (updated) {
+        router.replace({ pathname: '/(customer)/booking/details/[id]', params: { id: String(rawId) } } as any);
+      }
+    } finally {
+      paymentChoiceInFlightRef.current = false;
+    }
   };
 
   // Launch official Razorpay Checkout session directly
@@ -419,71 +453,41 @@ export default function BookingPaymentScreen() {
               ) : (
                 <>
                   <View style={styles.paymentMethodCard}>
-                    <Text style={styles.paymentMethodHeading}>Choose a payment method</Text>
-                    {cashPaymentChoiceOpen ? (
-                      <>
-                        <TouchableOpacity
-                          accessibilityRole="button"
-                          style={styles.paymentMethodBack}
-                          onPress={() => setCashPaymentChoiceOpen(false)}
-                        >
-                          <Ionicons name="arrow-back" size={16} color={colors.textSecondary} />
-                          <Text style={styles.paymentMethodCaption}>Back to payment methods</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: selectedPaymentMethod === 'CASH' }}
-                          style={[styles.paymentMethodOption, selectedPaymentMethod === 'CASH' && styles.paymentMethodOptionSelected]}
-                          onPress={handleChooseCashPayment}
-                        >
-                          <Ionicons name="cash-outline" size={20} color="#EA580C" />
-                          <View style={styles.paymentMethodTextWrap}>
-                            <Text style={styles.paymentMethodTitle}>Cash</Text>
-                            <Text style={styles.paymentMethodCaption}>Pay the worker after the service</Text>
-                          </View>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          accessibilityRole="button"
-                          style={styles.paymentMethodOption}
-                          onPress={handleChooseOnlinePayment}
-                        >
-                          <Ionicons name="card-outline" size={20} color={colors.textSecondary} />
-                          <View style={styles.paymentMethodTextWrap}>
-                            <Text style={styles.paymentMethodTitle}>Online</Text>
-                            <Text style={styles.paymentMethodCaption}>Continue to Razorpay checkout</Text>
-                          </View>
-                        </TouchableOpacity>
-                      </>
-                    ) : (
-                      <>
-                        <TouchableOpacity
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: selectedPaymentMethod === 'ONLINE' }}
-                          style={[styles.paymentMethodOption, selectedPaymentMethod === 'ONLINE' && styles.paymentMethodOptionSelected]}
-                          onPress={handleChooseOnlinePayment}
-                        >
-                          <Ionicons name="card-outline" size={20} color="#EA580C" />
-                          <View style={styles.paymentMethodTextWrap}>
-                            <Text style={styles.paymentMethodTitle}>Online Payment</Text>
-                            <Text style={styles.paymentMethodCaption}>Pay securely with Razorpay</Text>
-                          </View>
-                          <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          accessibilityRole="button"
-                          accessibilityState={{ expanded: false }}
-                          style={[styles.paymentMethodOption, selectedPaymentMethod === 'CASH' && styles.paymentMethodOptionSelected]}
-                          onPress={() => setCashPaymentChoiceOpen(true)}
-                        >
-                          <Ionicons name="cash-outline" size={20} color={selectedPaymentMethod === 'CASH' ? '#EA580C' : colors.textSecondary} />
-                          <View style={styles.paymentMethodTextWrap}>
-                            <Text style={styles.paymentMethodTitle}>Cash Payment</Text>
-                            <Text style={styles.paymentMethodCaption}>Choose Cash or Online to settle</Text>
-                          </View>
-                          <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
-                        </TouchableOpacity>
-                      </>
-                    )}
+                    <Text style={styles.paymentMethodHeading}>
+                      {paymentMethodLocked ? 'Payment method selected' : 'Choose a payment method'}
+                    </Text>
+                    {!paymentMethodLocked || selectedPaymentMethod === 'CASH' ? (
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: selectedPaymentMethod === 'CASH' }}
+                        style={[styles.paymentMethodOption, selectedPaymentMethod === 'CASH' && styles.paymentMethodOptionSelected]}
+                        onPress={handleChooseCashPayment}
+                      >
+                        <Ionicons name="cash-outline" size={20} color="#EA580C" />
+                        <View style={styles.paymentMethodTextWrap}>
+                          <Text style={styles.paymentMethodTitle}>Cash</Text>
+                          <Text style={styles.paymentMethodCaption}>Cash on service; pay the worker after completion</Text>
+                        </View>
+                        {!paymentMethodLocked ? <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} /> : null}
+                      </TouchableOpacity>
+                    ) : null}
+                    {!paymentMethodLocked || selectedPaymentMethod === 'ONLINE' ? (
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: selectedPaymentMethod === 'ONLINE' }}
+                        style={[styles.paymentMethodOption, selectedPaymentMethod === 'ONLINE' && styles.paymentMethodOptionSelected]}
+                        onPress={handleChooseOnlinePayment}
+                      >
+                        <Ionicons name="card-outline" size={20} color="#EA580C" />
+                        <View style={styles.paymentMethodTextWrap}>
+                          <Text style={styles.paymentMethodTitle}>
+                            {paymentMethodLocked ? 'Continue with Online Payment' : 'Online Payment'}
+                          </Text>
+                          <Text style={styles.paymentMethodCaption}>Pay securely with Razorpay</Text>
+                        </View>
+                        <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
 
                   <TouchableOpacity
@@ -567,12 +571,6 @@ const styles = StyleSheet.create({
     fontSize: typography.sizes.xs,
     color: colors.textMuted,
     marginTop: 2,
-  },
-  paymentMethodBack: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    minHeight: 32,
   },
   orderHeader: {
     flexDirection: 'row',
