@@ -17,6 +17,8 @@ const NODE_ENV = isRenderRuntime && (!process.env.NODE_ENV || process.env.NODE_E
     ? 'production'
     : (process.env.NODE_ENV || 'development');
 process.env.NODE_ENV = NODE_ENV;
+const APP_ENV = String(process.env.APP_ENV || (NODE_ENV === 'production' ? 'production' : NODE_ENV)).trim().toLowerCase();
+process.env.APP_ENV = APP_ENV;
 const PORT = parseInt(process.env.PORT || '5001', 10);
 const MONGODB_URI = process.env.MONGODB_URI;
 const CUSTOMER_APP_URL = process.env.CUSTOMER_APP_URL;
@@ -43,11 +45,14 @@ const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || '';
 const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
 const RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || '';
 
+const BACKEND_URL = (process.env.BACKEND_URL || process.env.RENDER_EXTERNAL_URL || (NODE_ENV === 'production' ? 'https://project-expo-md7o.onrender.com' : `http://localhost:${PORT}`)).replace(/\/+$/, '');
+const PAYMENT_CALLBACK_URL = process.env.PAYMENT_CALLBACK_URL || `${BACKEND_URL}/api/v1/payments/verify`;
+
 // Google OAuth variables
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
 const GOOGLE_OAUTH_ENABLED = process.env.GOOGLE_OAUTH_ENABLED || 'true';
-const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || (NODE_ENV === 'production' ? 'https://project-expo-md7o.onrender.com/api/auth/oauth/google/callback' : 'http://localhost:5001/api/auth/oauth/google/callback');
+const GOOGLE_REDIRECT_URI = process.env.GOOGLE_REDIRECT_URI || `${BACKEND_URL}/api/auth/oauth/google/callback`;
 
 if (GOOGLE_CLIENT_ID) process.env.GOOGLE_CLIENT_ID = GOOGLE_CLIENT_ID;
 if (GOOGLE_CLIENT_SECRET) process.env.GOOGLE_CLIENT_SECRET = GOOGLE_CLIENT_SECRET;
@@ -55,7 +60,8 @@ process.env.GOOGLE_OAUTH_ENABLED = GOOGLE_OAUTH_ENABLED;
 process.env.GOOGLE_REDIRECT_URI = GOOGLE_REDIRECT_URI;
 
 const PAYMENT_PROVIDER = process.env.PAYMENT_PROVIDER || 'razorpay';
-const PAYMENT_PROVIDER_MODE = process.env.PAYMENT_PROVIDER_MODE || (NODE_ENV === 'production' ? 'live' : 'test');
+const PAYMENT_PROVIDER_MODE = process.env.PAYMENT_PROVIDER_MODE || (NODE_ENV === 'production' && APP_ENV !== 'staging' ? 'live' : 'test');
+process.env.PAYMENT_PROVIDER_MODE = PAYMENT_PROVIDER_MODE;
 const PAYMENT_CURRENCY = process.env.PAYMENT_CURRENCY || 'INR';
 const PAYMENT_ORDER_EXPIRY_MINUTES = parseInt(process.env.PAYMENT_ORDER_EXPIRY_MINUTES || '15', 10);
 const PAYMENT_WEBHOOK_MAX_BODY_BYTES = parseInt(process.env.PAYMENT_WEBHOOK_MAX_BODY_BYTES || '102400', 10);
@@ -114,6 +120,9 @@ const parsedCorsOrigins = Array.from(new Set([
 
 export const config = {
     NODE_ENV,
+    APP_ENV,
+    BACKEND_URL,
+    PAYMENT_CALLBACK_URL,
     PORT,
     MONGODB_URI,
     CUSTOMER_APP_URL,
