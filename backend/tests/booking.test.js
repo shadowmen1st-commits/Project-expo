@@ -1287,6 +1287,97 @@ async function main(){
     assert.equal(prof.body.data.isBusy, false);
   });
 
+  await test('payment-method selection works for PAYMENT_PENDING (Cash & Razorpay, even with unset BSON defaults) and rejects stale/locked/unauthorized requests', async () => {
+    const baseTime = new Date(Date.now() + 20 * 86400000);
+    baseTime.setUTCHours(4, 30, 0, 0);
+    const slotEnd = new Date(baseTime.getTime() + 3 * 3600000);
+
+    // 1. Legacy-style PAYMENT_PENDING booking missing paymentMethod in raw BSON can select CASH
+    const cashCreate = await request(app)
+      .post('/api/v1/bookings')
+      .set(authHeaderFor(customer))
+      .send({
+        workerId: instantBusyWorker._id.toString(),
+        serviceCategoryId: category._id.toString(),
+        bookingType: 'SCHEDULED',
+        pricingType: 'HOURLY',
+        scheduledStart: baseTime.toISOString(),
+        scheduledEnd: slotEnd.toISOString(),
+        serviceAddress: '501 Payment Method Cash St',
+      });
+    assert.equal(cashCreate.status, 201);
+    const cashBookingId = cashCreate.body.booking.id;
+    await Booking.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(cashBookingId) },
+      { $unset: { paymentMethod: '', paymentMethodSelected: '' } }
+    );
+
+    const unauthRes = await request(app)
+      .patch(`/api/v1/bookings/${cashBookingId}/payment-method`)
+      .send({ paymentMethod: 'CASH' });
+    assert.equal(unauthRes.status, 401);
+
+    const wrongOwnerRes = await request(app)
+      .patch(`/api/v1/bookings/${cashBookingId}/payment-method`)
+      .set(authHeaderFor(otherCustomer))
+      .send({ paymentMethod: 'CASH' });
+    assert.equal(wrongOwnerRes.status, 403);
+    assert.equal(wrongOwnerRes.body.errorCode, 'BOOKING_OWNERSHIP_ERROR');
+
+    const cashSelect = await request(app)
+      .patch(`/api/v1/bookings/${cashBookingId}/payment-method`)
+      .set(authHeaderFor(customer))
+      .send({ paymentMethod: 'CASH' });
+    assert.equal(cashSelect.status, 200, JSON.stringify(cashSelect.body));
+    assert.equal(cashSelect.body.booking.paymentMethod, 'CASH');
+    assert.equal(cashSelect.body.booking.bookingStatus, 'REQUESTED');
+
+    // Trying to switch locked CASH booking to ONLINE is rejected
+    const lockedSwitch = await request(app)
+      .patch(`/api/v1/bookings/${cashBookingId}/payment-method`)
+      .set(authHeaderFor(customer))
+      .send({ paymentMethod: 'ONLINE' });
+    assert.equal(lockedSwitch.status, 409);
+    assert.equal(lockedSwitch.body.errorCode, 'PAYMENT_METHOD_ALREADY_SELECTED');
+
+    // 2. PAYMENT_PENDING booking selecting RAZORPAY normalizes to ONLINE
+    const rzpStart = new Date(baseTime.getTime() + 86400000);
+    const rzpEnd = new Date(rzpStart.getTime() + 3 * 3600000);
+    const rzpCreate = await request(app)
+      .post('/api/v1/bookings')
+      .set(authHeaderFor(customer))
+      .send({
+        workerId: instantBusyWorker._id.toString(),
+        serviceCategoryId: category._id.toString(),
+        bookingType: 'SCHEDULED',
+        pricingType: 'HOURLY',
+        scheduledStart: rzpStart.toISOString(),
+        scheduledEnd: rzpEnd.toISOString(),
+        serviceAddress: '502 Payment Method Razorpay St',
+      });
+    assert.equal(rzpCreate.status, 201);
+    const rzpBookingId = rzpCreate.body.booking.id;
+
+    const rzpSelect = await request(app)
+      .patch(`/api/v1/bookings/${rzpBookingId}/payment-method`)
+      .set(authHeaderFor(customer))
+      .send({ paymentMethod: 'RAZORPAY' });
+    assert.equal(rzpSelect.status, 200, JSON.stringify(rzpSelect.body));
+    assert.equal(rzpSelect.body.booking.paymentMethod, 'ONLINE');
+    assert.equal(rzpSelect.body.booking.bookingStatus, 'PAYMENT_PENDING');
+
+    // 3. Stale / already-paid booking returns 409 BOOKING_PAYMENT_METHOD_LOCKED
+    await Booking.findByIdAndUpdate(rzpBookingId, {
+      $set: { paymentMethodSelected: false, bookingStatus: 'CONFIRMED', paymentStatus: 'PAID', escrowStatus: 'HELD' },
+    });
+    const stalePaid = await request(app)
+      .patch(`/api/v1/bookings/${rzpBookingId}/payment-method`)
+      .set(authHeaderFor(customer))
+      .send({ paymentMethod: 'CASH' });
+    assert.equal(stalePaid.status, 409);
+    assert.equal(stalePaid.body.errorCode, 'BOOKING_PAYMENT_METHOD_LOCKED');
+  });
+
   console.log(`BOOKING_TESTS_EXECUTED=${passed+failed} BOOKING_TESTS_PASSED=${passed} BOOKING_TESTS_FAILED=${failed}`);
   if(failed) throw new Error(failures.join('\n'));
  } finally { resetRazorpayInstance(); await stopTestEnvironment(); }

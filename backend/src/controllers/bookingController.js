@@ -803,10 +803,12 @@ export const updateBookingPaymentMethod = async (req, res, next) => {
                 _id: booking._id,
                 customerId: user.userId,
                 bookingStatus: booking.bookingStatus,
-                paymentMethod: booking.paymentMethod,
-                paymentStatus: 'PENDING',
-                escrowStatus: 'NOT_FUNDED',
+                paymentMethod: { $ne: 'CASH' },
                 paymentMethodSelected: { $ne: true },
+                $and: [
+                    { $or: [{ paymentStatus: 'PENDING' }, { paymentStatus: { $exists: false } }] },
+                    { $or: [{ escrowStatus: 'NOT_FUNDED' }, { escrowStatus: { $exists: false } }] },
+                ],
             },
             { $set: { paymentMethod, paymentMethodSelected: true, bookingStatus: desiredStatus } },
             { new: true, runValidators: true }

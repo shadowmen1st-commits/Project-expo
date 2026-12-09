@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import RazorpayCheckout from 'react-native-razorpay';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MobileHeader } from '../../../../components/MobileHeader';
 import { LoadingState } from '../../../../components/LoadingState';
 import { EmptyState } from '../../../../components/EmptyState';
@@ -46,10 +46,10 @@ export default function BookingPaymentScreen() {
   const paymentMethodLockedRef = useRef(false);
   const paymentOrderAttemptRef = useRef(0);
 
-  const fetchBooking = useCallback(async () => {
-    if (!rawId) return;
-    setLoading(true);
-    setErrorMessage('');
+  const fetchBooking = useCallback(async (options: { preserveError?: boolean; silent?: boolean } = {}) => {
+    if (!rawId) return null;
+    if (!options.silent) setLoading(true);
+    if (!options.preserveError) setErrorMessage('');
     paymentChoiceInFlightRef.current = false;
     paymentMethodLockedRef.current = false;
     setPaymentMethodLocked(false);
@@ -72,11 +72,13 @@ export default function BookingPaymentScreen() {
           router.replace({ pathname: '/(customer)/booking/details/[id]', params: { id: rawId } } as any);
         }, 1500);
       }
+      return b;
     } catch (err: any) {
       console.error('Fetch booking error:', err?.response?.data || err.message);
       setErrorMessage(err?.response?.data?.message || err.userMessage || 'Failed to load booking details.');
+      return null;
     } finally {
-      setLoading(false);
+      if (!options.silent) setLoading(false);
     }
   }, [rawId, router]);
 
@@ -85,23 +87,54 @@ export default function BookingPaymentScreen() {
     console.log('[PAYMENT_SCREEN_INIT]', { bookingId: rawId });
   }, [fetchBooking, rawId]);
 
+  useFocusEffect(
+    useCallback(() => {
+      void fetchBooking({ preserveError: true, silent: true });
+    }, [fetchBooking])
+  );
+
   const updatePaymentMethod = async (paymentMethod: 'ONLINE' | 'CASH') => {
     if (!booking) return false;
     const bId = resolveBookingId(booking) || rawId;
-    const currentMethod = booking.paymentMethod === 'CASH' ? 'CASH' : 'ONLINE';
-    if (booking.paymentMethodSelected && currentMethod === paymentMethod) {
-      setSelectedPaymentMethod(paymentMethod);
-      return true;
-    }
-    if (booking.paymentMethodSelected) {
-      setErrorMessage('A payment method has already been selected for this booking.');
-      return false;
-    }
+    if (!bId) return false;
 
     setIsProcessingPayment(true);
-    setPaymentStatusText('Updating booking payment method...');
+    setPaymentStatusText('Checking latest booking state...');
     setErrorMessage('');
     try {
+      // Refresh latest booking before submitting payment-method selection to prevent stale state
+      const latestRes = await api.get(`/bookings/${bId}`);
+      const latestBooking = latestRes.data?.booking || latestRes.data;
+      if (latestBooking) {
+        setBooking(latestBooking);
+        const latestMethod = latestBooking.paymentMethod === 'CASH' ? 'CASH' : 'ONLINE';
+        const latestStatus = normalizeBookingStatus(latestBooking.bookingStatus || latestBooking.status);
+        const latestPayStatus = normalizeBookingStatus(latestBooking.paymentStatus);
+        if (latestPayStatus === 'PAID') {
+          setIsSuccess(true);
+          setErrorMessage('This booking has already been paid.');
+          return false;
+        }
+        if (latestBooking.paymentMethodSelected && latestMethod === paymentMethod) {
+          setSelectedPaymentMethod(paymentMethod);
+          paymentMethodLockedRef.current = true;
+          setPaymentMethodLocked(true);
+          return true;
+        }
+        if (latestBooking.paymentMethodSelected) {
+          paymentMethodLockedRef.current = true;
+          setPaymentMethodLocked(true);
+          setSelectedPaymentMethod(latestMethod);
+          setErrorMessage('A payment method has already been selected for this booking.');
+          return false;
+        }
+        if (!['PAYMENT_PENDING', 'REQUESTED'].includes(latestStatus)) {
+          setErrorMessage('Booking state changed. Please review the updated booking status.');
+          return false;
+        }
+      }
+
+      setPaymentStatusText('Updating booking payment method...');
       const response = await api.patch(`/bookings/${bId}/payment-method`, { paymentMethod });
       const updatedBooking = response.data?.booking || response.data;
       setBooking(updatedBooking);
@@ -110,11 +143,14 @@ export default function BookingPaymentScreen() {
       setPaymentMethodLocked(true);
       return true;
     } catch (err: any) {
-      setErrorMessage(
+      const msg =
         err?.response?.data?.message ||
         err.userMessage ||
-        'Could not update the payment method. Refresh the booking and try again.'
-      );
+        'Could not update the payment method. Refresh the booking and try again.';
+      setErrorMessage(msg);
+      if (err?.response?.status === 409) {
+        await fetchBooking({ preserveError: true, silent: true });
+      }
       return false;
     } finally {
       setIsProcessingPayment(false);
