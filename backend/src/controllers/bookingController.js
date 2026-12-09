@@ -374,6 +374,10 @@ export const createBooking = async (req, res, next) => {
 
         bookingAvailabilityLock = await AvailabilityService.acquireBookingLock(workerProfile._id);
         if (!bookingAvailabilityLock) {
+            console.warn('[BOOKING_AVAILABILITY_LOCK_CONFLICT]', {
+                workerId: String(workerId),
+                phase: 'acquire',
+            });
             const error = new Error('Another booking is being confirmed for this worker. Refresh the available workers and try again.');
             error.statusCode = 409;
             error.errorCode = 'BOOKING_CONFLICT';
@@ -501,6 +505,10 @@ export const createBooking = async (req, res, next) => {
 
         const lockRenewed = await AvailabilityService.renewBookingLock(bookingAvailabilityLock);
         if (!lockRenewed) {
+            console.warn('[BOOKING_AVAILABILITY_LOCK_CONFLICT]', {
+                workerId: String(workerId),
+                phase: 'renew',
+            });
             const error = new Error('Worker availability changed while confirming. Refresh the worker list and try again.');
             error.statusCode = 409;
             error.errorCode = 'BOOKING_CONFLICT';

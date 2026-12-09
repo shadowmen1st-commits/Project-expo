@@ -200,7 +200,7 @@ export default function CreateBookingScreen() {
   useEffect(() => {
     if (rawBookingType === 'SCHEDULED' || rawMode === 'scheduled') {
       setBookingMode('SCHEDULED');
-    } else if (rawBookingType === 'INSTANT' || rawMode === 'instant') {
+    } else {
       setBookingMode('INSTANT');
     }
   }, [rawBookingType, rawMode]);
@@ -263,9 +263,40 @@ export default function CreateBookingScreen() {
 
   const hasNavigatedRef = useRef(false);
   const isProcessingRef = useRef(false);
+  const instantAvailabilityRequestRef = useRef(0);
+  const slotAvailabilityRequestRef = useRef(0);
+  const getSelectedWorkerId = useCallback(() => {
+    const loadedWorkerId = getCanonicalWorkerId(worker);
+    if (
+      loadedWorkerId &&
+      (loadedWorkerId === canonicalParamId || String(worker?._id || '') === canonicalParamId)
+    ) {
+      return loadedWorkerId;
+    }
+    return canonicalParamId;
+  }, [worker, canonicalParamId]);
 
   // 1. Load Worker Profile and Service Categories
   useEffect(() => {
+    instantAvailabilityRequestRef.current += 1;
+    slotAvailabilityRequestRef.current += 1;
+    setLoadingWorker(true);
+    setWorker(null);
+    setSelectedCategoryId(rawCategoryId || '');
+    setSelectedCategoryName(rawCategoryName || '');
+    const nextDay = new Date();
+    nextDay.setDate(nextDay.getDate() + 1);
+    setDate(nextDay.toISOString().split('T')[0]);
+    setStartTime('10:00 AM');
+    setDuration(2);
+    setInstantAvailable(null);
+    setInstantAvailabilityMsg('');
+    setCheckingInstantAvailability(false);
+    setCheckingAvailability(false);
+    setSlotAvailabilities([]);
+    setServerPricePreview(null);
+    setErrorMsg('');
+
     const initData = async () => {
       if (!canonicalParamId || !isValidObjectId(canonicalParamId)) {
         setErrorMsg('Invalid worker ID. Please select a verified professional from the home screen.');
@@ -309,13 +340,14 @@ export default function CreateBookingScreen() {
     };
 
     initData();
-  }, [canonicalParamId]);
+  }, [canonicalParamId, rawCategoryId, rawCategoryName]);
 
   useEffect(() => {
     if (rawCategoryId) setSelectedCategoryId(rawCategoryId);
   }, [rawCategoryId]);
 
   useEffect(() => {
+    if (bookingMode !== 'INSTANT') return;
     const category = categories.find((item) => String(item._id || item.id) === selectedCategoryId);
     if (!category) return;
     const estimatedHours = Math.max(
@@ -323,7 +355,17 @@ export default function CreateBookingScreen() {
       Math.ceil(Number(category.durationHours) || 2)
     );
     setDuration(estimatedHours);
-  }, [selectedCategoryId, categories]);
+  }, [bookingMode, selectedCategoryId, categories, canonicalParamId]);
+
+  const selectedServiceCategory = categories.find(
+    (item) => String(item._id || item.id) === selectedCategoryId
+  );
+  const instantEstimatedDuration = selectedServiceCategory
+    ? Math.max(
+        Number(selectedServiceCategory.minimumBookingDuration) || 1,
+        Math.ceil(Number(selectedServiceCategory.durationHours) || 2)
+      )
+    : duration;
 
   // Restore guest pending booking if returning after login / signup / Explore Demo
   useEffect(() => {
@@ -371,8 +413,9 @@ export default function CreateBookingScreen() {
   // 2. Fetch Dynamic Slot Availability from Backend
   const checkSlotAvailability = useCallback(
     async (targetDate: string, targetDuration: number) => {
-      const effectiveWorkerId = getCanonicalWorkerId(worker) || canonicalParamId;
+      const effectiveWorkerId = getSelectedWorkerId();
       if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId) || !targetDate) return;
+      const requestId = ++slotAvailabilityRequestRef.current;
 
       const workerCatIds = Array.isArray(worker?.serviceCategoryIds) && worker.serviceCategoryIds.length > 0
         ? worker.serviceCategoryIds.map((c: any) => (typeof c === 'object' ? c._id || c.id : c)).filter(Boolean)
@@ -487,6 +530,7 @@ export default function CreateBookingScreen() {
           })
         );
 
+        if (requestId !== slotAvailabilityRequestRef.current) return;
         setSlotAvailabilities(checkedSlots);
 
         const availableCount = checkedSlots.filter(s => s.available).length;
@@ -517,19 +561,24 @@ export default function CreateBookingScreen() {
           }
         }
       } catch (err) {
-        console.error('Availability scan error:', err);
+        if (requestId === slotAvailabilityRequestRef.current) {
+          console.error('Availability scan error:', err);
+        }
       } finally {
-        setCheckingAvailability(false);
+        if (requestId === slotAvailabilityRequestRef.current) {
+          setCheckingAvailability(false);
+        }
       }
     },
-    [worker, canonicalParamId, selectedCategoryId, categories, startTime]
+    [worker, canonicalParamId, getSelectedWorkerId, selectedCategoryId, categories, startTime]
   );
 
   // Check real-time availability for Instant Booking (Book Now)
   const checkInstantAvailability = useCallback(
     async (targetDuration: number) => {
-      const effectiveWorkerId = getCanonicalWorkerId(worker) || canonicalParamId;
+      const effectiveWorkerId = getSelectedWorkerId();
       if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId)) return;
+      const requestId = ++instantAvailabilityRequestRef.current;
 
       const workerCatIds =
         Array.isArray(worker?.serviceCategoryIds) && worker.serviceCategoryIds.length > 0
@@ -574,6 +623,7 @@ export default function CreateBookingScreen() {
         }
 
         const res = await api.post('/bookings/availability/check', reqBody);
+        if (requestId !== instantAvailabilityRequestRef.current) return;
         const isAvail = res.data?.success && res.data?.available !== false;
         setServerPricePreview(res.data?.pricePreview || null);
         setInstantAvailable(isAvail);
@@ -583,6 +633,7 @@ export default function CreateBookingScreen() {
             : res.data?.reason || res.data?.message || 'Professional is currently unavailable for instant booking.'
         );
       } catch (err: any) {
+        if (requestId !== instantAvailabilityRequestRef.current) return;
         const msg =
           err.response?.data?.message ||
           err.response?.data?.reason ||
@@ -595,21 +646,34 @@ export default function CreateBookingScreen() {
           setInstantAvailabilityMsg(msg);
         }
       } finally {
-        setCheckingInstantAvailability(false);
+        if (requestId === instantAvailabilityRequestRef.current) {
+          setCheckingInstantAvailability(false);
+        }
       }
     },
-    [worker, canonicalParamId, selectedCategoryId, categories, selectedLat, selectedLng, city, detectedCity, serviceState, detectedState, pincode, detectedPostalCode]
+    [worker, canonicalParamId, getSelectedWorkerId, selectedCategoryId, categories, selectedLat, selectedLng, city, detectedCity, serviceState, detectedState, pincode, detectedPostalCode]
   );
 
   // Trigger availability refresh based on active booking mode
   useEffect(() => {
-    if (!canonicalParamId || !duration) return;
+    if (loadingWorker || !canonicalParamId || !(bookingMode === 'INSTANT' ? instantEstimatedDuration : duration)) return;
     if (bookingMode === 'INSTANT') {
-      checkInstantAvailability(duration);
+      checkInstantAvailability(instantEstimatedDuration);
     } else if (date) {
       checkSlotAvailability(date, duration);
     }
-  }, [bookingMode, date, duration, canonicalParamId, selectedCategoryId, worker]);
+  }, [
+    loadingWorker,
+    bookingMode,
+    date,
+    duration,
+    instantEstimatedDuration,
+    canonicalParamId,
+    selectedCategoryId,
+    worker,
+    checkInstantAvailability,
+    checkSlotAvailability,
+  ]);
 
   const handleDateChange = (newDate: string) => {
     setDate(newDate);
@@ -643,11 +707,20 @@ export default function CreateBookingScreen() {
   const discountAmount = hasServerPrice ? discountAmountPaise / 100 : null;
   const estimatedTotal = hasServerPrice ? totalAmountPaise / 100 : null;
 
+  const isLoadedWorkerForRoute =
+    Boolean(worker) &&
+    (getCanonicalWorkerId(worker) === canonicalParamId ||
+      String(worker?._id || '') === canonicalParamId);
+
   const handleConfirmBooking = async () => {
     if (submitting || isProcessingRef.current) return;
+    if (loadingWorker || !isLoadedWorkerForRoute) {
+      setErrorMsg('Worker details are still loading. Please wait and try again.');
+      return;
+    }
 
     // 1. Worker ID validation
-    const effectiveWorkerId = getCanonicalWorkerId(worker) || canonicalParamId;
+    const effectiveWorkerId = getSelectedWorkerId();
     if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId)) {
       setErrorMsg('Invalid worker ID. Please select a valid verified professional.');
       return;
@@ -689,6 +762,7 @@ export default function CreateBookingScreen() {
     let finalTime = startTime;
     let startIso = '';
     let endIso = '';
+    const bookingDuration = bookingMode === 'INSTANT' ? instantEstimatedDuration : duration;
 
     if (bookingMode === 'INSTANT') {
       if (instantAvailable !== true) {
@@ -702,7 +776,7 @@ export default function CreateBookingScreen() {
       finalDate = currentIST.dateStr;
       finalTime = currentIST.timeStr;
       startIso = currentIST.startIso;
-      endIso = calculateScheduledEndIso(startIso, duration || 2);
+      endIso = calculateScheduledEndIso(startIso, bookingDuration || 2);
     } else {
       if (!date.trim()) {
         setErrorMsg('Please select a valid service date.');
@@ -717,7 +791,7 @@ export default function CreateBookingScreen() {
         return;
       }
       startIso = formatToISTIsoString(date, startTime);
-      endIso = calculateScheduledEndIso(startIso, duration || 2);
+      endIso = calculateScheduledEndIso(startIso, bookingDuration || 2);
     }
 
     if (bookingMode === 'SCHEDULED') {
@@ -746,7 +820,7 @@ export default function CreateBookingScreen() {
         bookingMode,
         date: finalDate,
         startTime: finalTime,
-        duration,
+        duration: bookingDuration,
         houseNo: effectiveHouseNo,
         street: effectiveStreet,
         landmark,
@@ -786,11 +860,13 @@ export default function CreateBookingScreen() {
       categoryId: effectiveCatId,
       date: finalDate,
       time: finalTime,
-      duration,
-      address: fullAddress,
+      durationHours: bookingDuration,
+      serviceLocation: {
+        coordinatesProvided: isValidCoordinate(selectedLat, selectedLng),
+        cityProvided: Boolean(effectiveCity),
+        postalCodeProvided: Boolean(effectivePincode),
+      },
     });
-    console.log('[BOOKING_CREATE_START]', { workerId: effectiveWorkerId, bookingMode, startIso, endIso });
-
     try {
       const quoteRes = await api.post('/pricing/quote', {
         workerId: String(effectiveWorkerId),
@@ -828,6 +904,8 @@ export default function CreateBookingScreen() {
 
       const quotedStart = quote.scheduledStart || startIso;
       const quotedEnd = quote.scheduledEnd || endIso;
+      startIso = quotedStart;
+      endIso = quotedEnd;
 
       // Create the booking with the server-owned price quote and payment method.
       const payload = {
@@ -863,6 +941,19 @@ export default function CreateBookingScreen() {
             : 'SHADOWMEN Mobile Service Request'),
       };
 
+      console.log('[BOOKING_CREATE_REQUEST]', {
+        workerId: effectiveWorkerId,
+        serviceCategoryId: effectiveCatId,
+        bookingType: bookingMode,
+        scheduledStart: quotedStart,
+        scheduledEnd: quotedEnd,
+        durationMinutes: Math.round((new Date(quotedEnd).getTime() - new Date(quotedStart).getTime()) / 60000),
+        serviceLocation: {
+          coordinatesProvided: isValidCoordinate(selectedLat, selectedLng),
+          cityProvided: Boolean(effectiveCity),
+          postalCodeProvided: Boolean(effectivePincode),
+        },
+      });
       const res = await api.post('/bookings', payload, {
         headers: { 'Idempotency-Key': `booking-${quote.quoteId}` },
       });
@@ -905,8 +996,31 @@ export default function CreateBookingScreen() {
       return;
     } catch (err: any) {
       const status = err.response?.status;
-      const validationList = err.response?.data?.validationDetails;
+      const responseBody = err.response?.data;
+      const validationList = responseBody?.validationDetails;
       let msg = '';
+      console.warn('[BOOKING_CONFIRM_REJECTED]', {
+        status,
+        response: {
+          success: responseBody?.success,
+          statusCode: responseBody?.statusCode,
+          errorCode: responseBody?.errorCode,
+          reason: responseBody?.reason,
+          message: responseBody?.message,
+          available: responseBody?.available,
+        },
+        request: {
+          workerId: effectiveWorkerId,
+          bookingType: bookingMode,
+          scheduledStart: startIso,
+          durationMinutes: Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 60000),
+          serviceLocation: {
+            coordinatesProvided: isValidCoordinate(selectedLat, selectedLng),
+            cityProvided: Boolean(effectiveCity),
+            postalCodeProvided: Boolean(effectivePincode),
+          },
+        },
+      });
       if (Array.isArray(validationList) && validationList.length > 0) {
         msg = validationList.map((v: any) => v.issue || v.message || v.field).join('. ');
       } else if (status === 409) {
@@ -927,8 +1041,8 @@ export default function CreateBookingScreen() {
           PRICE_QUOTE_EXPIRED: 'The price quote expired. Please check availability and confirm again.',
           PRICE_QUOTE_ALREADY_USED: 'This booking request was already used. Please request a fresh quote.',
         };
-        const code = err.response?.data?.errorCode;
-        msg = (code && conflictMessages[code]) || err.response?.data?.message || 'The selected time is no longer available. Please choose another time.';
+        const code = responseBody?.errorCode;
+        msg = responseBody?.message || (code && conflictMessages[code]) || 'The selected time is no longer available. Please choose another time.';
       } else if (status === 400) {
         msg = err.response?.data?.message || 'Please check your booking details and try again.';
       } else {
@@ -1148,7 +1262,7 @@ export default function CreateBookingScreen() {
 
               <Text style={styles.fieldLabel}>Estimated Duration</Text>
               <Text style={styles.instantInfoSub}>
-                {duration} {duration === 1 ? 'hour' : 'hours'} based on the selected service.
+                {instantEstimatedDuration} {instantEstimatedDuration === 1 ? 'hour' : 'hours'} based on the selected service.
               </Text>
             </View>
           ) : (
@@ -1420,6 +1534,8 @@ export default function CreateBookingScreen() {
           loading={submitting}
           disabled={
             submitting ||
+            loadingWorker ||
+            !isLoadedWorkerForRoute ||
             !hasServerPrice ||
             (bookingMode === 'SCHEDULED' && checkingAvailability) ||
             (bookingMode === 'INSTANT' && checkingInstantAvailability)

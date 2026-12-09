@@ -406,6 +406,110 @@ async function main(){
     assert.equal(outsideServiceAreaResponse.body.data.length, 0);
   });
 
+  const twoHourInstantWorker = dispatchWorkers.free;
+  const twoHourStart = new Date();
+  const twoHourEnd = new Date(twoHourStart.getTime() + 2 * 60 * 60 * 1000);
+  const twoHourAvailability = await request(app)
+    .post('/api/v1/bookings/availability/check')
+    .set(authHeaderFor(customer))
+    .send({
+      workerId: twoHourInstantWorker._id.toString(),
+      serviceCategoryId: category._id.toString(),
+      scheduledStart: twoHourStart.toISOString(),
+      scheduledEnd: twoHourEnd.toISOString(),
+      pricingType: 'HOURLY',
+      bookingType: 'INSTANT',
+      serviceLocation: dispatchLocation,
+    });
+  const twoHourQuote = await request(app)
+    .post('/api/v1/pricing/quote')
+    .set(authHeaderFor(customer))
+    .send({
+      workerId: twoHourInstantWorker._id.toString(),
+      serviceCategoryId: category._id.toString(),
+      scheduledStart: twoHourStart.toISOString(),
+      scheduledEnd: twoHourEnd.toISOString(),
+      pricingType: 'HOURLY',
+      bookingType: 'INSTANT',
+      serviceLocation: dispatchLocation,
+    });
+  const twoHourBookingPayload = {
+    workerId: twoHourInstantWorker._id.toString(),
+    serviceCategoryId: category._id.toString(),
+    serviceAddress: 'Two-hour instant booking test location',
+    scheduledStart: twoHourQuote.body.scheduledStart,
+    scheduledEnd: twoHourQuote.body.scheduledEnd,
+    bookingType: 'INSTANT',
+    pricingType: 'HOURLY',
+    paymentMethod: 'CASH',
+    quoteId: twoHourQuote.body.quoteId,
+    addressSnapshot: {
+      houseNumber: '1',
+      street: 'Two-hour instant booking test location',
+      city: dispatchLocation.city,
+      state: dispatchLocation.state,
+      pincode: dispatchLocation.postalCode,
+      latitude: dispatchLocation.latitude,
+      longitude: dispatchLocation.longitude,
+      source: 'GPS',
+    },
+  };
+  const twoHourBooking = await request(app)
+    .post('/api/v1/bookings')
+    .set(authHeaderFor(customer))
+    .set('Idempotency-Key', `booking-two-hour-${twoHourQuote.body.quoteId}`)
+    .send(twoHourBookingPayload);
+  const twoHourBookingRecord = await Booking.findById(twoHourBooking.body.booking?.id);
+  await test('two-hour Instant quote-to-confirm succeeds for selected free worker despite another busy worker', () => {
+    assert.equal(twoHourAvailability.status, 200, JSON.stringify(twoHourAvailability.body));
+    assert.equal(twoHourAvailability.body.durationMinutes, 120);
+    assert.equal(twoHourQuote.status, 201, JSON.stringify(twoHourQuote.body));
+    assert.equal(twoHourBooking.status, 201, JSON.stringify(twoHourBooking.body));
+    assert.equal(String(twoHourBookingRecord.workerId), twoHourInstantWorker._id.toString());
+    assert.equal(twoHourBookingRecord.scheduledStart.toISOString(), twoHourQuote.body.scheduledStart);
+    assert.equal(twoHourBookingRecord.scheduledEnd.toISOString(), twoHourQuote.body.scheduledEnd);
+    assert.equal(twoHourBookingRecord.totalAmount, twoHourQuote.body.breakdown.totalAmountPaise);
+  });
+
+  const newlyBusyWorker = await createDispatchWorker();
+  const conflictQuoteStart = new Date();
+  const conflictQuote = await request(app).post('/api/v1/pricing/quote').set(authHeaderFor(customer)).send({
+    workerId: newlyBusyWorker._id.toString(),
+    serviceCategoryId: category._id.toString(),
+    scheduledStart: conflictQuoteStart.toISOString(),
+    scheduledEnd: new Date(conflictQuoteStart.getTime() + 2 * 60 * 60 * 1000).toISOString(),
+    pricingType: 'HOURLY',
+    bookingType: 'INSTANT',
+    serviceLocation: dispatchLocation,
+  });
+  await createDispatchBooking(
+    newlyBusyWorker,
+    'STARTED',
+    new Date(conflictQuote.body.scheduledStart),
+    new Date(conflictQuote.body.scheduledEnd)
+  );
+  const confirmationConflict = await request(app)
+    .post('/api/v1/bookings')
+    .set(authHeaderFor(customer))
+    .set('Idempotency-Key', `booking-confirm-conflict-${conflictQuote.body.quoteId}`)
+    .send({
+      ...twoHourBookingPayload,
+      workerId: newlyBusyWorker._id.toString(),
+      scheduledStart: conflictQuote.body.scheduledStart,
+      scheduledEnd: conflictQuote.body.scheduledEnd,
+      quoteId: conflictQuote.body.quoteId,
+    });
+  await test('Instant confirmation returns the exact conflict reason for selected worker overlap', () => {
+    assert.equal(conflictQuote.status, 201, JSON.stringify(conflictQuote.body));
+    assert.equal(confirmationConflict.status, 409);
+    assert.deepEqual(confirmationConflict.body, {
+      success: false,
+      statusCode: 409,
+      errorCode: 'BOOKING_CONFLICT',
+      message: 'Worker is already booked during this service time or its buffer window.',
+    });
+  });
+
   const pricingWorker = await createApprovedWorker({
     category,
     profile: { hourlyRate: 25000 },

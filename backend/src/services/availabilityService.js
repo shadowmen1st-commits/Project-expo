@@ -325,6 +325,15 @@ export class AvailabilityService {
         });
 
         if (overlappingBooking) {
+            console.warn('[BOOKING_AVAILABILITY_CONFLICT]', {
+                workerId: String(resolvedWorkerUserId),
+                bookingStatus: overlappingBooking.bookingStatus,
+                existingStart: new Date(overlappingBooking.scheduledStart).toISOString(),
+                existingEnd: new Date(overlappingBooking.scheduledEnd).toISOString(),
+                requestedStart: startDate.toISOString(),
+                requestedEnd: endDate.toISOString(),
+                bufferMinutes,
+            });
             const error = new Error('Worker is already booked during this service time or its buffer window.');
             error.statusCode = 409;
             error.errorCode = 'BOOKING_CONFLICT';
