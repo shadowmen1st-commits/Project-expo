@@ -380,6 +380,7 @@ export default function WorkersScreen() {
           renderItem={({ item }) => (
             <WorkerCard
               worker={item}
+              instantBooking={instantBooking}
               onPressProfile={() => handleSelectWorker(item)}
               onPressBook={() => handleBookWorker(item)}
             />

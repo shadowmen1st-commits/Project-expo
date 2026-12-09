@@ -425,9 +425,13 @@ export const createBooking = async (req, res, next) => {
                 workerId: String(workerId),
                 phase: 'acquire',
             });
-            const error = new Error('Another booking is being confirmed for this worker. Refresh the available workers and try again.');
+            const error = new Error(
+                bookingType === 'INSTANT'
+                    ? 'This professional is currently busy with another booking.'
+                    : 'Another booking is being confirmed for this worker. Refresh the available workers and try again.'
+            );
             error.statusCode = 409;
-            error.errorCode = 'BOOKING_CONFLICT';
+            error.errorCode = bookingType === 'INSTANT' ? 'WORKER_BUSY' : 'BOOKING_CONFLICT';
             throw error;
         }
 

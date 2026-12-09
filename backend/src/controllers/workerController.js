@@ -393,6 +393,7 @@ export const searchWorkers = async (req, res, next) => {
                 now,
             });
             const availableProfiles = [];
+            const busyProfileIds = new Set();
             for (const profile of profiles) {
                 if (
                     !profile.userId ||
@@ -413,33 +414,48 @@ export const searchWorkers = async (req, res, next) => {
                     availableProfiles.push(profile);
                 } catch (availabilityError) {
                     if (!availabilityError.statusCode) throw availabilityError;
+                    if (['WORKER_BUSY', 'BOOKING_CONFLICT'].includes(availabilityError.errorCode)) {
+                        busyProfileIds.add(String(profile.userId._id));
+                        availableProfiles.push(profile);
+                    }
                 }
             }
             totalCount = availableProfiles.length;
             profiles = availableProfiles.slice(skipCount, skipCount + Number(limit));
         }
 
-        const dtos = profiles.map((p) => ({
-            id: p.userId?._id || p.userId || p._id,
-            _id: p._id,
-            workerId: p.userId?._id || p.userId,
-            name: p.userId?.name,
-            profileImage: p.userId?.profileImage || p.profilePhotoId,
-            serviceCategoryIds: p.serviceCategoryIds,
-            skills: p.skills,
-            experienceYears: p.yearsOfExperience,
-            bio: p.bio,
-            languages: p.languages,
-            hourlyRate: p.hourlyRate,
-            hourlyRatePaise: p.hourlyRate,
-            dailyRate: p.dailyRate,
-            dailyRatePaise: p.dailyRate,
-            averageRating: p.averageRating,
-            ratingCount: p.ratingCount,
-            verificationBadge: p.verificationBadge,
-            isOnline: p.isOnline,
-            location: p.location,
-        }));
+        const busyLookupSet = await AvailabilityService.getWorkerInstantBusyStatusMap(
+            profiles.flatMap((p) => [p.userId?._id || p.userId, p._id])
+        );
+
+        const dtos = profiles.map((p) => {
+            const canonicalId = String(p.userId?._id || p.userId || p._id);
+            const isBusy = busyLookupSet.has(canonicalId) || busyLookupSet.has(String(p._id));
+            return {
+                id: p.userId?._id || p.userId || p._id,
+                _id: p._id,
+                workerId: p.userId?._id || p.userId,
+                name: p.userId?.name,
+                profileImage: p.userId?.profileImage || p.profilePhotoId,
+                serviceCategoryIds: p.serviceCategoryIds,
+                skills: p.skills,
+                experienceYears: p.yearsOfExperience,
+                bio: p.bio,
+                languages: p.languages,
+                hourlyRate: p.hourlyRate,
+                hourlyRatePaise: p.hourlyRate,
+                dailyRate: p.dailyRate,
+                dailyRatePaise: p.dailyRate,
+                averageRating: p.averageRating,
+                ratingCount: p.ratingCount,
+                verificationBadge: p.verificationBadge,
+                isOnline: p.isOnline,
+                isBusy,
+                availabilityStatus: isBusy ? 'BUSY' : 'AVAILABLE',
+                busyMessage: isBusy ? 'This professional is currently busy with another booking.' : null,
+                location: p.location,
+            };
+        });
 
         res.status(200).json({
             success: true,
@@ -496,6 +512,14 @@ export const getWorkerProfile = async (req, res, next) => {
                 return;
             }
         }
+        const busyLookupSet = await AvailabilityService.getWorkerInstantBusyStatusMap([
+            profile.userId?._id || profile.userId,
+            profile._id,
+        ]);
+        const isBusy =
+            busyLookupSet.has(String(profile.userId?._id || profile.userId || '')) ||
+            busyLookupSet.has(String(profile._id));
+
         const safeProfile = {
             id: profile.userId?._id || profile.userId || profile._id,
             _id: profile._id,
@@ -518,6 +542,11 @@ export const getWorkerProfile = async (req, res, next) => {
             kycStatus: profile.verificationStatus,
             isKycVerified: profile.verificationStatus === 'APPROVED',
             isOnline: profile.isOnline,
+            isBusy,
+            availabilityStatus: isBusy ? 'BUSY' : 'AVAILABLE',
+            busyMessage: isBusy ? 'This professional is currently busy with another booking.' : null,
+            timezone: profile.timezone || 'Asia/Kolkata',
+            availability: profile.availability,
             location: profile.location,
         };
         res.status(200).json({ success: true, data: safeProfile });

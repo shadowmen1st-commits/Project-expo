@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MobileHeader } from '../../../components/MobileHeader';
 import { WorkerAvatar } from '../../../components/WorkerAvatar';
 import { AppButton } from '../../../components/AppButton';
@@ -38,50 +38,56 @@ export default function WorkerDetailScreen() {
   const rawId = Array.isArray(id) ? id[0] : id;
   const canonicalParamId = getCanonicalWorkerId(rawId);
 
-  useEffect(() => {
-    const fetchWorker = async () => {
-      if (!canonicalParamId || !isValidObjectId(canonicalParamId)) {
-        setError('Invalid worker ID parameter. Please select a valid professional.');
+  const fetchWorker = useCallback(async () => {
+    if (!canonicalParamId || !isValidObjectId(canonicalParamId)) {
+      setError('Invalid worker ID parameter. Please select a valid professional.');
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const res = await api
+        .get(`/workers/profile/${canonicalParamId}`)
+        .catch(() => api.get(`/workers/${canonicalParamId}`));
+
+      const data = res.data?.data || res.data?.worker || res.data;
+      if (data && (data.workerId || data._id || data.id || data.name)) {
+        setWorker(data);
         setLoading(false);
         return;
       }
+    } catch (err: any) {
+      // Fallback to search list
+    }
 
-      try {
-        const res = await api
-          .get(`/workers/profile/${canonicalParamId}`)
-          .catch(() => api.get(`/workers/${canonicalParamId}`));
+    try {
+      const searchRes = await api.get('/workers/search');
+      const list = Array.isArray(searchRes.data)
+        ? searchRes.data
+        : searchRes.data?.data || searchRes.data?.workers || [];
 
-        const data = res.data?.data || res.data?.worker || res.data;
-        if (data && (data.workerId || data._id || data.id || data.name)) {
-          setWorker(data);
-          setLoading(false);
-          return;
-        }
-      } catch (err: any) {
-        // Fallback to search list
+      const found = list.find((w: any) => getCanonicalWorkerId(w) === canonicalParamId);
+      if (found) {
+        setWorker(found);
+      } else {
+        setError('Worker profile not found in active database.');
       }
-
-      try {
-        const searchRes = await api.get('/workers/search');
-        const list = Array.isArray(searchRes.data)
-          ? searchRes.data
-          : searchRes.data?.data || searchRes.data?.workers || [];
-
-        const found = list.find((w: any) => getCanonicalWorkerId(w) === canonicalParamId);
-        if (found) {
-          setWorker(found);
-        } else {
-          setError('Worker profile not found in active database.');
-        }
-      } catch {
-        setError('Unable to load worker profile. Please check your connection.');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchWorker();
+    } catch {
+      setError('Unable to load worker profile. Please check your connection.');
+    } finally {
+      setLoading(false);
+    }
   }, [canonicalParamId]);
+
+  useEffect(() => {
+    fetchWorker();
+  }, [fetchWorker]);
+
+  useFocusEffect(
+    useCallback(() => {
+      fetchWorker();
+    }, [fetchWorker])
+  );
 
   if (loading) {
     return (
@@ -110,6 +116,8 @@ export default function WorkerDetailScreen() {
   const normalized = normalizeWorkerData(worker);
   const targetWorkerId = getCanonicalWorkerId(worker) || canonicalParamId;
   const profileImage = resolveWorkerImage(worker);
+  const isBusy = Boolean(worker?.isBusy || worker?.availabilityStatus === 'BUSY');
+  const isInstantMode = String(rawBookingType || '').toUpperCase() === 'INSTANT';
 
   return (
     <View style={styles.container}>
@@ -134,6 +142,30 @@ export default function WorkerDetailScreen() {
               <Text style={styles.verifiedText}>Verified Professional</Text>
             </View>
           )}
+
+          <View
+            style={[
+              styles.verifiedBadge,
+              {
+                backgroundColor: isBusy ? '#FEF3C7' : '#DCFCE7',
+                marginTop: spacing.xs,
+              },
+            ]}
+          >
+            <Ionicons
+              name={isBusy ? 'time' : 'checkmark-circle'}
+              size={14}
+              color={isBusy ? '#D97706' : '#16A34A'}
+            />
+            <Text style={[styles.verifiedText, { color: isBusy ? '#B45309' : '#15803D' }]}>
+              {isBusy ? 'BUSY' : 'AVAILABLE'}
+            </Text>
+          </View>
+          {isBusy ? (
+            <Text style={{ fontSize: typography.sizes.xs, color: '#B45309', marginTop: spacing.xs, textAlign: 'center' }}>
+              {worker?.busyMessage || 'This professional is currently busy with another booking.'}
+            </Text>
+          ) : null}
 
           {/* Quick Stats Row */}
           <View style={styles.statsGrid}>
@@ -214,9 +246,10 @@ export default function WorkerDetailScreen() {
         </View>
 
         <AppButton
-          title="Book This Worker"
+          title={isInstantMode && isBusy ? 'Currently Busy' : isInstantMode ? 'Book Now' : 'Book This Worker'}
           variant="primary"
           icon="calendar-outline"
+          disabled={isInstantMode && isBusy}
           onPress={() => {
             if (targetWorkerId && isValidObjectId(targetWorkerId)) {
               router.push({

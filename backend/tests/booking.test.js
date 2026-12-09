@@ -10,6 +10,7 @@ import PriceQuote from '../src/models/PriceQuote.js';
 import AuditLog from '../src/models/AuditLog.js';
 import PaymentOrder from '../src/models/PaymentOrder.js';
 import PaymentTransaction from '../src/models/PaymentTransaction.js';
+import { buildThreeHourSlotsFromWorker, parseWorkingHoursMessage } from '../../hyperlocal-mobile/src/utils/bookingSlots.mjs';
 
 let passed=0,failed=0; const failures=[];
 async function test(name,fn){try{await fn();passed++;console.log(`PASS ${name}`);}catch(e){failed++;failures.push(`${name}: ${e.message}`);console.error(`FAIL ${name}: ${e.message}`);}}
@@ -372,14 +373,24 @@ async function main(){
     assert.equal(instantWorkersResponse.status, 200);
     assert.ok(instantWorkerIds.includes(String(dispatchWorkers.free._id)));
   });
-  await test('instant worker search excludes a worker with an overlapping active booking', () => {
-    assert.equal(instantWorkerIds.includes(String(dispatchWorkers.overlapping._id)), false);
+  await test('instant worker search keeps a worker with an overlapping active booking visible and marked BUSY', () => {
+    const overlappingEntry = instantWorkersResponse.body.data?.find(
+      (item) => String(item.workerId) === String(dispatchWorkers.overlapping._id)
+    );
+    assert.ok(overlappingEntry);
+    assert.equal(overlappingEntry.isBusy, true);
+    assert.equal(overlappingEntry.availabilityStatus, 'BUSY');
   });
   await test('instant worker search keeps a worker whose active booking is outside the range', () => {
     assert.ok(instantWorkerIds.includes(String(dispatchWorkers.outsideRange._id)));
   });
-  await test('instant worker search excludes a worker inside the configured buffer window', () => {
-    assert.equal(instantWorkerIds.includes(String(dispatchWorkers.bufferConflict._id)), false);
+  await test('instant worker search keeps a worker inside the configured buffer window visible and marked BUSY', () => {
+    const bufferEntry = instantWorkersResponse.body.data?.find(
+      (item) => String(item.workerId) === String(dispatchWorkers.bufferConflict._id)
+    );
+    assert.ok(bufferEntry);
+    assert.equal(bufferEntry.isBusy, true);
+    assert.equal(bufferEntry.availabilityStatus, 'BUSY');
   });
   await test('cancelled bookings do not block instant worker search', () => {
     assert.ok(instantWorkerIds.includes(String(dispatchWorkers.cancelled._id)));
@@ -505,8 +516,8 @@ async function main(){
     assert.deepEqual(confirmationConflict.body, {
       success: false,
       statusCode: 409,
-      errorCode: 'BOOKING_CONFLICT',
-      message: 'Worker is already booked during this service time or its buffer window.',
+      errorCode: 'WORKER_BUSY',
+      message: 'This professional is currently busy with another booking.',
     });
   });
 
@@ -686,9 +697,9 @@ async function main(){
     bookingType: 'INSTANT',
     serviceLocation: dispatchLocation,
   });
-  await test('instant availability reports HTTP 409 for an overlapping pending booking', () => {
+  await test('instant availability reports HTTP 409 WORKER_BUSY for an overlapping pending booking', () => {
     assert.equal(instantConflictRes.status, 409);
-    assert.equal(instantConflictRes.body.errorCode, 'BOOKING_CONFLICT');
+    assert.equal(instantConflictRes.body.errorCode, 'WORKER_BUSY');
   });
   await WorkerProfile.findOneAndUpdate({ userId: instantWorker._id }, { isOnline: false });
   const offlineInstant = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send({
@@ -760,7 +771,7 @@ async function main(){
     );
     assert.ok(
       concurrentBookingResponses.some((response) =>
-        response.status === 409 && response.body.errorCode === 'BOOKING_CONFLICT'
+        response.status === 409 && response.body.errorCode === 'WORKER_BUSY'
       )
     );
   });
@@ -1006,6 +1017,212 @@ async function main(){
     const concurrentResults = await Promise.all(concurrentPayloads);
     const statuses = concurrentResults.map((r) => r.status).sort();
     assert.deepEqual(statuses, [201, 409]);
+
+    // Mobile 3-hour slot generator respects worker hours & multiple ranges in Asia/Kolkata
+    const mobileSlots = buildThreeHourSlotsFromWorker(
+      {
+        availability: [
+          {
+            day: targetWeekday,
+            start: '08:00',
+            end: '20:00',
+            isWorking: true,
+          },
+        ],
+      },
+      futureDateStr,
+      3
+    );
+    assert.deepEqual(
+      mobileSlots.map((s) => s.label),
+      ['08:00 AM – 11:00 AM', '11:00 AM – 02:00 PM', '02:00 PM – 05:00 PM', '05:00 PM – 08:00 PM']
+    );
+    const parsedFromErr = parseWorkingHoursMessage('Outside working hours. Worker operates between 08:00 and 20:00.', futureDateStr);
+    assert.deepEqual(parsedFromErr, [{ day: targetWeekday, start: '08:00', end: '20:00', isWorking: true }]);
+  });
+
+  // Instant Booking BUSY status & lifecycle regression tests
+  const instantBusyWorker = await createApprovedWorker({
+    category,
+    profile: { ...dispatchWorkerProfile },
+  });
+
+  await test('available worker can receive an Instant Booking and becomes BUSY on profile & search while second Instant Booking returns 409 WORKER_BUSY', async () => {
+    const profileBefore = await request(app).get(`/api/v1/workers/profile/${instantBusyWorker._id}`);
+    assert.equal(profileBefore.status, 200);
+    assert.equal(profileBefore.body.data.isBusy, false);
+    assert.equal(profileBefore.body.data.availabilityStatus, 'AVAILABLE');
+
+    const nowStart = new Date();
+    const nowEnd = new Date(nowStart.getTime() + 2 * 3600000);
+    const firstInstant = await request(app)
+      .post('/api/v1/bookings')
+      .set(authHeaderFor(customer))
+      .send({
+        workerId: instantBusyWorker._id.toString(),
+        serviceCategoryId: category._id.toString(),
+        bookingType: 'INSTANT',
+        pricingType: 'HOURLY',
+        serviceAddress: '101 Instant Street, Delhi',
+        scheduledStart: nowStart.toISOString(),
+        scheduledEnd: nowEnd.toISOString(),
+        addressSnapshot: {
+          houseNumber: '101',
+          street: '101 Instant Street',
+          city: dispatchLocation.city,
+          state: dispatchLocation.state,
+          pincode: dispatchLocation.postalCode,
+          latitude: dispatchLocation.latitude,
+          longitude: dispatchLocation.longitude,
+          source: 'GPS',
+        },
+      });
+    assert.equal(firstInstant.status, 201, JSON.stringify(firstInstant.body));
+    const activeInstantId = firstInstant.body.booking.id;
+
+    // Worker profile remains visible while BUSY
+    const profileWhileBusy = await request(app).get(`/api/v1/workers/profile/${instantBusyWorker._id}`);
+    assert.equal(profileWhileBusy.status, 200);
+    assert.equal(profileWhileBusy.body.data.isBusy, true);
+    assert.equal(profileWhileBusy.body.data.availabilityStatus, 'BUSY');
+    assert.ok(profileWhileBusy.body.data.name);
+
+    // Worker search keeps BUSY worker visible
+    const searchWhileBusy = await request(app).get('/api/v1/workers/search').query({
+      bookingType: 'INSTANT',
+      categoryId: category._id.toString(),
+      latitude: dispatchLocation.latitude,
+      longitude: dispatchLocation.longitude,
+      city: dispatchLocation.city,
+      state: dispatchLocation.state,
+      postalCode: dispatchLocation.postalCode,
+    });
+    assert.equal(searchWhileBusy.status, 200);
+    const listedBusy = searchWhileBusy.body.data.find((w) => String(w.workerId || w.id) === String(instantBusyWorker._id));
+    assert.ok(listedBusy);
+    assert.equal(listedBusy.isBusy, true);
+    assert.equal(listedBusy.availabilityStatus, 'BUSY');
+
+    // Second Instant Booking is rejected with 409 WORKER_BUSY
+    const secondInstant = await request(app)
+      .post('/api/v1/bookings')
+      .set(authHeaderFor(otherCustomer))
+      .send({
+        workerId: instantBusyWorker._id.toString(),
+        serviceCategoryId: category._id.toString(),
+        bookingType: 'INSTANT',
+        pricingType: 'HOURLY',
+        serviceAddress: '102 Instant Street, Delhi',
+        scheduledStart: new Date().toISOString(),
+        scheduledEnd: new Date(Date.now() + 2 * 3600000).toISOString(),
+        addressSnapshot: {
+          houseNumber: '102',
+          street: '102 Instant Street',
+          city: dispatchLocation.city,
+          state: dispatchLocation.state,
+          pincode: dispatchLocation.postalCode,
+          latitude: dispatchLocation.latitude,
+          longitude: dispatchLocation.longitude,
+          source: 'GPS',
+        },
+      });
+    assert.equal(secondInstant.status, 409);
+    assert.equal(secondInstant.body.errorCode, 'WORKER_BUSY');
+
+    // Scheduled Booking on a valid future slot still works while worker is BUSY right now
+    const futureSchedStart = new Date(Date.now() + 14 * 86400000);
+    futureSchedStart.setUTCHours(4, 30, 0, 0); // 10:00 AM IST
+    const futureSchedEnd = new Date(futureSchedStart.getTime() + 3 * 3600000);
+    const futureCheck = await request(app).post('/api/v1/bookings/availability/check').send({
+      workerId: instantBusyWorker._id.toString(),
+      serviceCategoryId: category._id.toString(),
+      bookingType: 'SCHEDULED',
+      pricingType: 'HOURLY',
+      scheduledStart: futureSchedStart.toISOString(),
+      scheduledEnd: futureSchedEnd.toISOString(),
+    });
+    assert.equal(futureCheck.status, 200);
+    assert.equal(futureCheck.body.available, true);
+
+    // Completing active booking releases worker back to AVAILABLE
+    await Booking.findByIdAndUpdate(activeInstantId, { $set: { bookingStatus: 'COMPLETED' } });
+    const profileAfterComplete = await request(app).get(`/api/v1/workers/profile/${instantBusyWorker._id}`);
+    assert.equal(profileAfterComplete.body.data.isBusy, false);
+    assert.equal(profileAfterComplete.body.data.availabilityStatus, 'AVAILABLE');
+  });
+
+  await test('cancelled, failed, rejected, and expired bookings do not keep worker BUSY and concurrent Instant requests cannot both succeed', async () => {
+    // Concurrent Instant Booking attempts -> [201, 409]
+    const concurrentInstant = await Promise.all([
+      request(app)
+        .post('/api/v1/bookings')
+        .set(authHeaderFor(customer))
+        .send({
+          workerId: instantBusyWorker._id.toString(),
+          serviceCategoryId: category._id.toString(),
+          bookingType: 'INSTANT',
+          pricingType: 'HOURLY',
+          serviceAddress: '201 Race St, Delhi',
+          scheduledStart: new Date().toISOString(),
+          scheduledEnd: new Date(Date.now() + 2 * 3600000).toISOString(),
+          addressSnapshot: {
+            houseNumber: '201',
+            street: '201 Race St',
+            city: dispatchLocation.city,
+            state: dispatchLocation.state,
+            pincode: dispatchLocation.postalCode,
+            latitude: dispatchLocation.latitude,
+            longitude: dispatchLocation.longitude,
+            source: 'GPS',
+          },
+        }),
+      request(app)
+        .post('/api/v1/bookings')
+        .set(authHeaderFor(otherCustomer))
+        .send({
+          workerId: instantBusyWorker._id.toString(),
+          serviceCategoryId: category._id.toString(),
+          bookingType: 'INSTANT',
+          pricingType: 'HOURLY',
+          serviceAddress: '202 Race St, Delhi',
+          scheduledStart: new Date().toISOString(),
+          scheduledEnd: new Date(Date.now() + 2 * 3600000).toISOString(),
+          addressSnapshot: {
+            houseNumber: '202',
+            street: '202 Race St',
+            city: dispatchLocation.city,
+            state: dispatchLocation.state,
+            pincode: dispatchLocation.postalCode,
+            latitude: dispatchLocation.latitude,
+            longitude: dispatchLocation.longitude,
+            source: 'GPS',
+          },
+        }),
+    ]);
+    assert.deepEqual(concurrentInstant.map((r) => r.status).sort(), [201, 409]);
+    const winnerId = concurrentInstant.find((r) => r.status === 201).body.booking.id;
+
+    // Cancel winner -> AVAILABLE again
+    await Booking.findByIdAndUpdate(winnerId, { $set: { bookingStatus: 'CANCELLED' } });
+    let prof = await request(app).get(`/api/v1/workers/profile/${instantBusyWorker._id}`);
+    assert.equal(prof.body.data.isBusy, false);
+
+    // Rejected -> AVAILABLE
+    await Booking.findByIdAndUpdate(winnerId, { $set: { bookingStatus: 'REJECTED' } });
+    prof = await request(app).get(`/api/v1/workers/profile/${instantBusyWorker._id}`);
+    assert.equal(prof.body.data.isBusy, false);
+
+    // Failed payment -> AVAILABLE
+    await Booking.findByIdAndUpdate(winnerId, { $set: { bookingStatus: 'PAYMENT_PENDING', paymentStatus: 'FAILED' } });
+    prof = await request(app).get(`/api/v1/workers/profile/${instantBusyWorker._id}`);
+    assert.equal(prof.body.data.isBusy, false);
+
+    // Expired -> AVAILABLE
+    await Booking.findByIdAndUpdate(winnerId, {
+      $set: { bookingStatus: 'PAYMENT_PENDING', paymentStatus: 'PENDING', expiresAt: new Date(Date.now() - 60000) },
+    });
+    prof = await request(app).get(`/api/v1/workers/profile/${instantBusyWorker._id}`);
+    assert.equal(prof.body.data.isBusy, false);
   });
 
   console.log(`BOOKING_TESTS_EXECUTED=${passed+failed} BOOKING_TESTS_PASSED=${passed} BOOKING_TESTS_FAILED=${failed}`);

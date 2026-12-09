@@ -12,6 +12,7 @@ interface WorkerCardProps {
   onPressProfile?: () => void;
   onPressBook?: () => void;
   layout?: 'horizontal' | 'vertical';
+  instantBooking?: boolean;
 }
 
 export const WorkerCard: React.FC<WorkerCardProps> = ({
@@ -19,11 +20,13 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
   onPressProfile,
   onPressBook,
   layout = 'horizontal',
+  instantBooking = false,
 }) => {
   const normalized = normalizeWorkerData(worker);
   if (!normalized) return null;
 
   const profileImage = resolveWorkerImage(worker);
+  const isBusy = Boolean(worker?.isBusy || worker?.availabilityStatus === 'BUSY');
 
   return (
     <View style={styles.card}>
@@ -58,6 +61,27 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
               <Ionicons name="star" size={12} color="#F59E0B" />
               <Text style={styles.ratingText}>{normalized.rating.toFixed(1)}</Text>
             </View>
+
+            <View
+              style={[
+                styles.verifiedBadge,
+                { backgroundColor: isBusy ? '#FEF3C7' : '#DCFCE7' },
+              ]}
+            >
+              <Ionicons
+                name={isBusy ? 'time' : 'checkmark-circle'}
+                size={12}
+                color={isBusy ? '#D97706' : '#16A34A'}
+              />
+              <Text
+                style={[
+                  styles.verifiedText,
+                  { color: isBusy ? '#B45309' : '#15803D' },
+                ]}
+              >
+                {isBusy ? 'BUSY' : 'AVAILABLE'}
+              </Text>
+            </View>
           </View>
         </View>
 
@@ -66,6 +90,12 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
           <Text style={styles.priceUnit}>/hr</Text>
         </View>
       </View>
+
+      {isBusy ? (
+        <Text style={{ fontSize: 12, color: '#B45309', marginTop: spacing.sm }}>
+          {worker?.busyMessage || 'This professional is currently busy with another booking.'}
+        </Text>
+      ) : null}
 
       <View style={styles.actionRow}>
         <TouchableOpacity
@@ -77,8 +107,9 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
         </TouchableOpacity>
 
         <AppButton
-          title="Book Worker"
+          title={instantBooking && isBusy ? 'Currently Busy' : 'Book Worker'}
           onPress={onPressBook || (() => {})}
+          disabled={instantBooking && isBusy}
           variant="primary"
           size="sm"
           fullWidth={false}

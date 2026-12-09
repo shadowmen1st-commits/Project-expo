@@ -337,13 +337,30 @@ export class AvailabilityService {
             throw error;
         }
 
-        // 8. Double-Booking Overlap Detection (with buffer time)
+        // 8. Double-Booking Overlap Detection & Active Instant BUSY Enforcement
         const bufferMinutes = Number.isFinite(workerProfile.bufferMinutes)
             ? workerProfile.bufferMinutes
             : 30;
         const bufferMs = bufferMinutes * 60 * 1000;
         const bufferedStart = new Date(startDate.getTime() - bufferMs);
         const bufferedEnd = new Date(endDate.getTime() + bufferMs);
+
+        const activeOverlapOrInstantCondition =
+            bookingType === 'INSTANT'
+                ? {
+                      $or: [
+                          { bookingType: 'INSTANT' },
+                          { bookingStatus: { $in: ['ACCEPTED', 'WORKER_EN_ROUTE', 'STARTED', 'COMPLETION_REQUESTED'] } },
+                          {
+                              scheduledStart: { $lt: bufferedEnd },
+                              scheduledEnd: { $gt: bufferedStart },
+                          },
+                      ],
+                  }
+                : {
+                      scheduledStart: { $lt: bufferedEnd },
+                      scheduledEnd: { $gt: bufferedStart },
+                  };
 
         const overlappingBooking = await Booking.findOne({
             $and: [
@@ -357,20 +374,23 @@ export class AvailabilityService {
                     bookingStatus: { $in: ACTIVE_BOOKING_STATUSES },
                 },
                 {
+                    paymentStatus: { $ne: 'FAILED' },
+                },
+                {
                     $or: [
                         { expiresAt: { $exists: false } },
                         { expiresAt: null },
                         { expiresAt: { $gt: now } },
                     ],
                 },
+                activeOverlapOrInstantCondition,
             ],
-            scheduledStart: { $lt: bufferedEnd },
-            scheduledEnd: { $gt: bufferedStart },
         });
 
         if (overlappingBooking) {
             console.warn('[BOOKING_AVAILABILITY_CONFLICT]', {
                 workerId: String(resolvedWorkerUserId),
+                bookingType,
                 bookingStatus: overlappingBooking.bookingStatus,
                 existingStart: new Date(overlappingBooking.scheduledStart).toISOString(),
                 existingEnd: new Date(overlappingBooking.scheduledEnd).toISOString(),
@@ -378,9 +398,13 @@ export class AvailabilityService {
                 requestedEnd: endDate.toISOString(),
                 bufferMinutes,
             });
-            const error = new Error('Worker is already booked during this service time or its buffer window.');
+            const error = new Error(
+                bookingType === 'INSTANT'
+                    ? 'This professional is currently busy with another booking.'
+                    : 'Worker is already booked during this service time or its buffer window.'
+            );
             error.statusCode = 409;
-            error.errorCode = 'BOOKING_CONFLICT';
+            error.errorCode = bookingType === 'INSTANT' ? 'WORKER_BUSY' : 'BOOKING_CONFLICT';
             throw error;
         }
 
@@ -687,6 +711,40 @@ export class AvailabilityService {
             unavailableReason: null,
             slots,
         };
+    }
+
+    static async getWorkerInstantBusyStatusMap(workerIds = [], now = new Date()) {
+        const cleanIds = workerIds.filter(Boolean);
+        const busyWorkerIds = new Set();
+        if (cleanIds.length === 0) return busyWorkerIds;
+
+        const windowEnd = new Date(now.getTime() + 2 * 60 * 60 * 1000);
+        const defaultBufferMs = 30 * 60 * 1000;
+        const activeBookings = await Booking.find({
+            workerId: { $in: cleanIds },
+            bookingStatus: { $in: ACTIVE_BOOKING_STATUSES },
+            paymentStatus: { $ne: 'FAILED' },
+            $or: [
+                { expiresAt: { $exists: false } },
+                { expiresAt: null },
+                { expiresAt: { $gt: now } },
+            ],
+        }).select('workerId bookingType bookingStatus scheduledStart scheduledEnd');
+
+        for (const booking of activeBookings) {
+            const bStart = booking.scheduledStart ? new Date(booking.scheduledStart).getTime() : 0;
+            const bEnd = booking.scheduledEnd ? new Date(booking.scheduledEnd).getTime() : 0;
+            const isInstantOrInProgress =
+                booking.bookingType === 'INSTANT' ||
+                ['ACCEPTED', 'WORKER_EN_ROUTE', 'STARTED', 'COMPLETION_REQUESTED'].includes(booking.bookingStatus);
+            const overlapsNow =
+                bStart < windowEnd.getTime() + defaultBufferMs &&
+                bEnd > now.getTime() - defaultBufferMs;
+            if (isInstantOrInProgress || overlapsNow) {
+                busyWorkerIds.add(String(booking.workerId));
+            }
+        }
+        return busyWorkerIds;
     }
 
     static isWithinServiceArea(workerProfile, serviceLocation = {}) {

@@ -11,7 +11,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MobileHeader } from '../../../components/MobileHeader';
 import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
@@ -31,6 +31,12 @@ import * as WebBrowser from 'expo-web-browser';
 import RazorpayCheckout from 'react-native-razorpay';
 import { storage } from '../../../utils/storage';
 import { normalizeBookingStatus } from '../../../utils/formatters';
+import {
+  buildThreeHourSlotsFromWorker,
+  getTodayISTDateString,
+  getTomorrowISTDateString,
+  parseWorkingHoursMessage,
+} from '../../../utils/bookingSlots.mjs';
 
 export interface SlotAvailability {
   time: string; // e.g. "08:00 AM"
@@ -182,10 +188,8 @@ export default function CreateBookingScreen() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(rawCategoryId || '');
   const [selectedCategoryName, setSelectedCategoryName] = useState<string>(rawCategoryName || '');
 
-  // Default to tomorrow's date
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const defaultDate = tomorrow.toISOString().split('T')[0];
+  // Default to tomorrow's date in Asia/Kolkata
+  const defaultDate = getTomorrowISTDateString();
 
   const [date, setDate] = useState(defaultDate);
   const [startTime, setStartTime] = useState('');
@@ -237,15 +241,17 @@ export default function CreateBookingScreen() {
   const [selectedLng, setSelectedLng] = useState<number | null>(customerLng);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
 
-  // Auto-sync address if location finishes detecting after mount
+  // Auto-sync address once if location finishes detecting after mount
   useEffect(() => {
-    if (detectedCity && !city) setCity(detectedCity);
-    if (detectedPostalCode && !pincode) setPincode(detectedPostalCode);
-    if ((detectedStreet || detectedDistrict) && !street) setStreet(detectedStreet || detectedDistrict || '');
-    if (detectedState && !serviceState) setServiceState(detectedState);
-    if (customerLat !== null && selectedLat === null) setSelectedLat(customerLat);
-    if (customerLng !== null && selectedLng === null) setSelectedLng(customerLng);
-  }, [detectedCity, detectedState, detectedPostalCode, detectedStreet, detectedDistrict, customerLat, customerLng, selectedLat, selectedLng, serviceState]);
+    if (detectedCity) setCity((prev) => prev || detectedCity);
+    if (detectedPostalCode) setPincode((prev) => prev || detectedPostalCode);
+    if (detectedStreet || detectedDistrict) {
+      setStreet((prev) => prev || detectedStreet || detectedDistrict || '');
+    }
+    if (detectedState) setServiceState((prev) => prev || detectedState);
+    if (customerLat !== null) setSelectedLat((prev) => (prev === null ? customerLat : prev));
+    if (customerLng !== null) setSelectedLng((prev) => (prev === null ? customerLng : prev));
+  }, [detectedCity, detectedState, detectedPostalCode, detectedStreet, detectedDistrict, customerLat, customerLng]);
 
   const handleLocationPicked = (loc: CustomerAddressData) => {
     setHouseNo(loc.houseNumber);
@@ -268,16 +274,44 @@ export default function CreateBookingScreen() {
   const isProcessingRef = useRef(false);
   const instantAvailabilityRequestRef = useRef(0);
   const slotAvailabilityRequestRef = useRef(0);
+  const startTimeRef = useRef(startTime);
+  startTimeRef.current = startTime;
+  const workerRef = useRef(worker);
+  workerRef.current = worker;
+  const categoriesRef = useRef(categories);
+  categoriesRef.current = categories;
+  const locationSnapshotRef = useRef({
+    selectedLat,
+    selectedLng,
+    city,
+    detectedCity,
+    serviceState,
+    detectedState,
+    pincode,
+    detectedPostalCode,
+  });
+  locationSnapshotRef.current = {
+    selectedLat,
+    selectedLng,
+    city,
+    detectedCity,
+    serviceState,
+    detectedState,
+    pincode,
+    detectedPostalCode,
+  };
+
   const getSelectedWorkerId = useCallback(() => {
-    const loadedWorkerId = getCanonicalWorkerId(worker);
+    const currentWorker = workerRef.current;
+    const loadedWorkerId = getCanonicalWorkerId(currentWorker);
     if (
       loadedWorkerId &&
-      (loadedWorkerId === canonicalParamId || String(worker?._id || '') === canonicalParamId)
+      (loadedWorkerId === canonicalParamId || String(currentWorker?._id || '') === canonicalParamId)
     ) {
       return loadedWorkerId;
     }
     return canonicalParamId;
-  }, [worker, canonicalParamId]);
+  }, [canonicalParamId]);
 
   // 1. Load Worker Profile and Service Categories
   useEffect(() => {
@@ -413,40 +447,13 @@ export default function CreateBookingScreen() {
     restorePendingBooking();
   }, [canonicalParamId, user]);
 
-  // 2. Fetch Dynamic Slot Availability from Backend
-  const checkSlotAvailability = useCallback(
-    async (targetDate: string, targetDuration: number) => {
-      const effectiveWorkerId = getSelectedWorkerId();
-      if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId) || !targetDate) return;
-      const requestId = ++slotAvailabilityRequestRef.current;
-
-      const workerCatIds = Array.isArray(worker?.serviceCategoryIds) && worker.serviceCategoryIds.length > 0
-        ? worker.serviceCategoryIds.map((c: any) => (typeof c === 'object' ? c._id || c.id : c)).filter(Boolean)
-        : [];
-
-      const effectiveCatId =
-        selectedCategoryId && isValidObjectId(selectedCategoryId)
-          ? selectedCategoryId
-          : workerCatIds.length > 0 && isValidObjectId(workerCatIds[0])
-          ? String(workerCatIds[0])
-          : categories.length > 0 && isValidObjectId(categories[0]._id || categories[0].id)
-          ? String(categories[0]._id || categories[0].id)
-          : undefined;
-
-      console.log('[AVAILABILITY_START]', {
-        workerId: effectiveWorkerId,
-        date: targetDate,
-        duration: targetDuration,
-        categoryId: effectiveCatId,
-      });
-      console.log('[AVAILABILITY_WORKER_ID]', effectiveWorkerId);
-      console.log('[AVAILABILITY_DATE]', targetDate);
-      console.log('[AVAILABILITY_TIMEZONE]', 'Asia/Kolkata');
-
-      setCheckingAvailability(true);
-      setAvailabilityWarning('');
-      setServerPricePreview(null);
-
+  const fetchThreeHourSlotsForDate = useCallback(
+    async (
+      targetDate: string,
+      effectiveWorkerId: string,
+      effectiveCatId: string | undefined,
+      targetDuration: number
+    ): Promise<{ slots: SlotAvailability[]; unavailableReason: string | null }> => {
       try {
         const res = await api.get('/bookings/availability/slots', {
           params: {
@@ -456,35 +463,148 @@ export default function CreateBookingScreen() {
             ...(effectiveCatId && isValidObjectId(effectiveCatId) ? { serviceCategoryId: String(effectiveCatId) } : {}),
           },
         });
+        return {
+          slots: Array.isArray(res.data?.slots) ? res.data.slots : [],
+          unavailableReason: res.data?.unavailableReason || null,
+        };
+      } catch (slotsErr: any) {
+        if (slotsErr?.response?.status !== 404) {
+          throw slotsErr;
+        }
+        let candidateSlots = buildThreeHourSlotsFromWorker(workerRef.current, targetDate, targetDuration || 3);
+        let unavailableReason: string | null = null;
+
+        if (candidateSlots.length === 0 && !Array.isArray(workerRef.current?.availability)) {
+          // If worker profile response omitted availability, probe /availability/check
+          // so the backend's OUTSIDE_WORKING_HOURS message reveals actual saved working hours.
+          const [yStr, mStr, dStr] = String(targetDate).split('-');
+          const y = Number(yStr);
+          const m = Number(mStr) - 1;
+          const d = Number(dStr);
+          const probeStart = new Date(Date.UTC(y, m, d, 0, -330, 0, 0)).toISOString();
+          const probeEnd = new Date(Date.UTC(y, m, d, 0, -150, 0, 0)).toISOString();
+          try {
+            await api.post('/bookings/availability/check', {
+              workerId: String(effectiveWorkerId),
+              scheduledStart: probeStart,
+              scheduledEnd: probeEnd,
+              pricingType: 'HOURLY',
+              bookingType: 'SCHEDULED',
+              ...(effectiveCatId && isValidObjectId(effectiveCatId) ? { serviceCategoryId: String(effectiveCatId) } : {}),
+            });
+          } catch (probeErr: any) {
+            const code = probeErr?.response?.data?.errorCode || probeErr?.response?.data?.reason;
+            if (code === 'WORKER_NOT_WORKING_TODAY' || code === 'WORKER_ON_LEAVE') {
+              unavailableReason = code;
+            } else {
+              const parsedRanges = parseWorkingHoursMessage(probeErr?.response?.data?.message, targetDate);
+              if (parsedRanges.length > 0) {
+                candidateSlots = buildThreeHourSlotsFromWorker(
+                  { availability: parsedRanges },
+                  targetDate,
+                  targetDuration || 3
+                );
+              }
+            }
+          }
+        }
+
+        const slots = await Promise.all(
+          candidateSlots.map(async (slot) => {
+            const isPast = new Date(slot.startIso).getTime() <= Date.now() + 60000;
+            if (isPast) {
+              return { ...slot, available: false, isPast: true, reason: 'Time has already passed' };
+            }
+            try {
+              const checkRes = await api.post('/bookings/availability/check', {
+                workerId: String(effectiveWorkerId),
+                scheduledStart: slot.startIso,
+                scheduledEnd: slot.endIso,
+                pricingType: 'HOURLY',
+                bookingType: 'SCHEDULED',
+                ...(effectiveCatId && isValidObjectId(effectiveCatId) ? { serviceCategoryId: String(effectiveCatId) } : {}),
+              });
+              const isAvail = checkRes.data?.success && checkRes.data?.available !== false;
+              return {
+                ...slot,
+                available: isAvail,
+                reason: isAvail ? undefined : checkRes.data?.message || 'Slot unavailable',
+                pricePreview: checkRes.data?.pricePreview,
+              };
+            } catch (checkErr: any) {
+              return {
+                ...slot,
+                available: false,
+                reason: checkErr?.response?.data?.message || 'Conflict with another booking or buffer',
+              };
+            }
+          })
+        );
+        return { slots, unavailableReason };
+      }
+    },
+    []
+  );
+
+  // 2. Fetch Dynamic 3-Hour Slot Availability from Backend
+  const checkSlotAvailability = useCallback(
+    async (targetDate: string, targetDuration: number) => {
+      const effectiveWorkerId = getSelectedWorkerId();
+      if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId) || !targetDate) return;
+      const requestId = ++slotAvailabilityRequestRef.current;
+
+      const currentWorker = workerRef.current;
+      const currentCategories = categoriesRef.current;
+      const workerCatIds = Array.isArray(currentWorker?.serviceCategoryIds) && currentWorker.serviceCategoryIds.length > 0
+        ? currentWorker.serviceCategoryIds.map((c: any) => (typeof c === 'object' ? c._id || c.id : c)).filter(Boolean)
+        : [];
+
+      const effectiveCatId =
+        selectedCategoryId && isValidObjectId(selectedCategoryId)
+          ? selectedCategoryId
+          : workerCatIds.length > 0 && isValidObjectId(workerCatIds[0])
+          ? String(workerCatIds[0])
+          : currentCategories.length > 0 && isValidObjectId(currentCategories[0]._id || currentCategories[0].id)
+          ? String(currentCategories[0]._id || currentCategories[0].id)
+          : undefined;
+
+      setCheckingAvailability(true);
+      setAvailabilityWarning('');
+      setServerPricePreview(null);
+
+      try {
+        const { slots: fetchedSlots, unavailableReason } = await fetchThreeHourSlotsForDate(
+          targetDate,
+          effectiveWorkerId,
+          effectiveCatId,
+          targetDuration || 3
+        );
+
         if (requestId !== slotAvailabilityRequestRef.current) return;
 
-        const fetchedSlots: SlotAvailability[] = Array.isArray(res.data?.slots) ? res.data.slots : [];
         setSlotAvailabilities(fetchedSlots);
 
         const availableCount = fetchedSlots.filter((s) => s.available).length;
-        console.log('[AVAILABILITY_RESULT]', {
-          total: fetchedSlots.length,
-          availableCount,
-          date: targetDate,
-        });
-
-        const currentSlotObj = startTime ? fetchedSlots.find((s) => s.time === startTime) : undefined;
+        const activeStartTime = startTimeRef.current;
+        const currentSlotObj = activeStartTime ? fetchedSlots.find((s) => s.time === activeStartTime) : undefined;
         const priceSlot = currentSlotObj?.available && currentSlotObj.pricePreview
           ? currentSlotObj
           : fetchedSlots.find((s) => s.available && s.pricePreview);
         setServerPricePreview(priceSlot?.pricePreview || null);
 
-        if (startTime && (!currentSlotObj || !currentSlotObj.available)) {
+        if (activeStartTime && (!currentSlotObj || !currentSlotObj.available)) {
           setStartTime('');
           setAvailabilityWarning(
             'The previously selected slot is no longer available. Please choose an available 3-hour slot.'
           );
-        } else if (res.data?.unavailableReason === 'WORKER_NOT_WORKING_TODAY') {
+        } else if (unavailableReason === 'WORKER_NOT_WORKING_TODAY') {
           setAvailabilityWarning('Worker is not available on the selected day of the week.');
-        } else if (res.data?.unavailableReason === 'WORKER_ON_LEAVE') {
+        } else if (unavailableReason === 'WORKER_ON_LEAVE') {
           setAvailabilityWarning('Worker is on leave on the selected date.');
         } else if (fetchedSlots.length > 0 && availableCount === 0) {
           setAvailabilityWarning(`All 3-hour slots on ${targetDate} are booked or passed. Please select another date.`);
+        } else if (fetchedSlots.length === 0) {
+          setAvailabilityWarning(`No 3-hour slots are configured for this worker on ${targetDate}.`);
         }
       } catch (err) {
         if (requestId === slotAvailabilityRequestRef.current) {
@@ -498,7 +618,7 @@ export default function CreateBookingScreen() {
         }
       }
     },
-    [worker, canonicalParamId, getSelectedWorkerId, selectedCategoryId, categories, startTime]
+    [getSelectedWorkerId, selectedCategoryId]
   );
 
   // Check real-time availability for Instant Booking (Book Now)
@@ -508,9 +628,13 @@ export default function CreateBookingScreen() {
       if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId)) return;
       const requestId = ++instantAvailabilityRequestRef.current;
 
+      const currentWorker = workerRef.current;
+      const currentCategories = categoriesRef.current;
+      const loc = locationSnapshotRef.current;
+
       const workerCatIds =
-        Array.isArray(worker?.serviceCategoryIds) && worker.serviceCategoryIds.length > 0
-          ? worker.serviceCategoryIds
+        Array.isArray(currentWorker?.serviceCategoryIds) && currentWorker.serviceCategoryIds.length > 0
+          ? currentWorker.serviceCategoryIds
               .map((c: any) => (typeof c === 'object' ? c._id || c.id : c))
               .filter(Boolean)
           : [];
@@ -520,8 +644,8 @@ export default function CreateBookingScreen() {
           ? selectedCategoryId
           : workerCatIds.length > 0 && isValidObjectId(workerCatIds[0])
           ? String(workerCatIds[0])
-          : categories.length > 0 && isValidObjectId(categories[0]._id || categories[0].id)
-          ? String(categories[0]._id || categories[0].id)
+          : currentCategories.length > 0 && isValidObjectId(currentCategories[0]._id || currentCategories[0].id)
+          ? String(currentCategories[0]._id || currentCategories[0].id)
           : undefined;
 
       setCheckingInstantAvailability(true);
@@ -538,12 +662,12 @@ export default function CreateBookingScreen() {
           pricingType: 'HOURLY',
           bookingType: 'INSTANT',
           serviceLocation: {
-            ...(isValidCoordinate(selectedLat, selectedLng)
-              ? { latitude: selectedLat, longitude: selectedLng }
+            ...(isValidCoordinate(loc.selectedLat, loc.selectedLng)
+              ? { latitude: loc.selectedLat, longitude: loc.selectedLng }
               : {}),
-            city: city.trim() || detectedCity || undefined,
-            state: serviceState.trim() || detectedState || undefined,
-            postalCode: pincode.trim() || detectedPostalCode || undefined,
+            city: loc.city.trim() || loc.detectedCity || undefined,
+            state: loc.serviceState.trim() || loc.detectedState || undefined,
+            postalCode: loc.pincode.trim() || loc.detectedPostalCode || undefined,
           },
         };
         if (effectiveCatId && isValidObjectId(effectiveCatId)) {
@@ -558,14 +682,14 @@ export default function CreateBookingScreen() {
         setInstantAvailabilityMsg(
           isAvail
             ? 'Professional is available for immediate dispatch.'
-            : res.data?.reason || res.data?.message || 'Professional is currently unavailable for instant booking.'
+            : res.data?.reason || res.data?.message || 'This professional is currently busy with another booking.'
         );
       } catch (err: any) {
         if (requestId !== instantAvailabilityRequestRef.current) return;
         const msg =
           err.response?.data?.message ||
           err.response?.data?.reason ||
-          'Unable to verify live availability right now.';
+          'This professional is currently busy with another booking.';
         if (err.response?.status === 409 || err.response?.status === 400) {
           setInstantAvailable(false);
           setInstantAvailabilityMsg(msg);
@@ -579,16 +703,26 @@ export default function CreateBookingScreen() {
         }
       }
     },
-    [worker, canonicalParamId, getSelectedWorkerId, selectedCategoryId, categories, selectedLat, selectedLng, city, detectedCity, serviceState, detectedState, pincode, detectedPostalCode]
+    [getSelectedWorkerId, selectedCategoryId]
   );
 
-  // Trigger availability refresh based on active booking mode
+  const loadedWorkerKey = String(worker?._id || worker?.userId || '');
+
+  // Refresh live Instant availability when returning to screen (after completion/cancellation)
+  useFocusEffect(
+    useCallback(() => {
+      if (!loadingWorker && canonicalParamId && loadedWorkerKey && bookingMode === 'INSTANT' && instantEstimatedDuration) {
+        checkInstantAvailability(instantEstimatedDuration);
+      }
+    }, [loadingWorker, canonicalParamId, loadedWorkerKey, bookingMode, instantEstimatedDuration, checkInstantAvailability])
+  );
   useEffect(() => {
-    if (loadingWorker || !canonicalParamId || !(bookingMode === 'INSTANT' ? instantEstimatedDuration : duration)) return;
+    if (loadingWorker || !canonicalParamId || !loadedWorkerKey) return;
     if (bookingMode === 'INSTANT') {
+      if (!instantEstimatedDuration) return;
       checkInstantAvailability(instantEstimatedDuration);
     } else if (date) {
-      checkSlotAvailability(date, duration);
+      checkSlotAvailability(date, duration || 3);
     }
   }, [
     loadingWorker,
@@ -598,7 +732,7 @@ export default function CreateBookingScreen() {
     instantEstimatedDuration,
     canonicalParamId,
     selectedCategoryId,
-    worker,
+    loadedWorkerKey,
     checkInstantAvailability,
     checkSlotAvailability,
   ]);
@@ -690,13 +824,13 @@ export default function CreateBookingScreen() {
     let finalTime = startTime;
     let startIso = '';
     let endIso = '';
-    const bookingDuration = bookingMode === 'INSTANT' ? instantEstimatedDuration : duration;
+    let effectiveBookingType: 'INSTANT' | 'SCHEDULED' = bookingMode;
+    let bookingDuration = bookingMode === 'INSTANT' ? instantEstimatedDuration : duration;
 
     if (bookingMode === 'INSTANT') {
       if (instantAvailable !== true) {
         setErrorMsg(
-          instantAvailabilityMsg ||
-            'Instant availability is not confirmed yet. Please wait for the availability check or choose Schedule for Later.'
+          instantAvailabilityMsg || 'This professional is currently busy with another booking.'
         );
         return;
       }
@@ -799,7 +933,7 @@ export default function CreateBookingScreen() {
         scheduledStart: startIso,
         scheduledEnd: endIso,
         pricingType: 'HOURLY',
-        bookingType: bookingMode,
+        bookingType: effectiveBookingType,
         serviceLocation: {
           ...(isValidCoordinate(selectedLat, selectedLng)
             ? { latitude: selectedLat, longitude: selectedLng }
@@ -841,7 +975,7 @@ export default function CreateBookingScreen() {
         bookingDate: finalDate,
         bookingTime: finalTime,
         pricingType: 'HOURLY',
-        bookingType: bookingMode,
+        bookingType: effectiveBookingType,
         quoteId: quote.quoteId,
         serviceAddress: fullAddress,
         addressSnapshot: {
@@ -899,8 +1033,8 @@ export default function CreateBookingScreen() {
         status: createdBooking?.bookingStatus || createdBooking?.status,
       });
 
-      // Instant bookings pause here so the customer can choose cash or online payment.
-      if (bookingMode === 'INSTANT') {
+      // Immediate instant bookings pause here so the customer can choose cash or online payment.
+      if (effectiveBookingType === 'INSTANT') {
         const displayBookingNumber =
           createdBooking?.bookingNumber || String(bookingId);
         setInstantConfirmedBooking({
@@ -951,6 +1085,7 @@ export default function CreateBookingScreen() {
       } else if (status === 409) {
         const conflictMessages: Record<string, string> = {
           WORKER_OFFLINE: 'Worker is unavailable for instant booking. Choose a scheduled time instead.',
+          WORKER_BUSY: 'This professional is currently busy with another booking.',
           WORKER_UNAVAILABLE: 'Worker is unavailable right now. Please choose another professional.',
           WORKER_NOT_APPROVED: 'Worker is not currently approved to accept bookings.',
           WORKER_NOT_AVAILABLE: 'Worker is unavailable right now. Please choose another professional.',
@@ -980,7 +1115,8 @@ export default function CreateBookingScreen() {
         void checkSlotAvailability(date, 3);
       }
       if (status === 409 && bookingMode === 'INSTANT') {
-        Alert.alert('Worker unavailable', msg, [
+        void checkInstantAvailability(instantEstimatedDuration);
+        Alert.alert('Worker busy', msg, [
           { text: 'Stay here', style: 'cancel' },
           {
             text: 'Refresh workers',
@@ -1138,9 +1274,16 @@ export default function CreateBookingScreen() {
             <View style={styles.section}>
               <View style={styles.instantHeaderRow}>
                 <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>2. Instant Booking</Text>
-                <View style={styles.instantBadge}>
-                  <Ionicons name="flash" size={12} color="#FFFFFF" />
-                  <Text style={styles.instantBadgeText}>INSTANT</Text>
+                <View
+                  style={[
+                    styles.instantBadge,
+                    { backgroundColor: instantAvailable === false ? '#DC2626' : instantAvailable === true ? '#16A34A' : colors.accentDark },
+                  ]}
+                >
+                  <Ionicons name={instantAvailable === false ? 'time' : 'flash'} size={12} color="#FFFFFF" />
+                  <Text style={styles.instantBadgeText}>
+                    {instantAvailable === false ? 'BUSY' : instantAvailable === true ? 'AVAILABLE' : 'INSTANT'}
+                  </Text>
                 </View>
               </View>
 
@@ -1519,7 +1662,7 @@ export default function CreateBookingScreen() {
         </View>
 
         <AppButton
-          title={submitting ? 'Confirming...' : 'Confirm Booking'}
+          title={submitting ? 'Confirming...' : bookingMode === 'INSTANT' && instantAvailable === false ? 'Currently Busy' : bookingMode === 'INSTANT' ? 'Book Now' : 'Confirm Booking'}
           variant="primary"
           icon="checkmark-circle-outline"
           loading={submitting}
@@ -1529,7 +1672,7 @@ export default function CreateBookingScreen() {
             !isLoadedWorkerForRoute ||
             !hasServerPrice ||
             (bookingMode === 'SCHEDULED' && checkingAvailability) ||
-            (bookingMode === 'INSTANT' && checkingInstantAvailability)
+            (bookingMode === 'INSTANT' && (checkingInstantAvailability || instantAvailable !== true))
           }
           onPress={handleConfirmBooking}
           fullWidth={false}
