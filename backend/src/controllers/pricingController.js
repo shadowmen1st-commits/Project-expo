@@ -65,7 +65,7 @@ export const createPriceQuote = async (req, res, next) => {
             scheduledEnd: pricingEnd,
         });
 
-        await AvailabilityService.validateAvailability({
+        const availabilityResult = await AvailabilityService.validateAvailability({
             workerId,
             serviceCategoryId,
             scheduledStart: schedule.scheduledStart,
@@ -96,6 +96,7 @@ export const createPriceQuote = async (req, res, next) => {
             serviceCategoryId,
             scheduledStart: schedule.scheduledStart,
             scheduledEnd: schedule.scheduledEnd,
+            timezone: availabilityResult.workerProfile.timezone || 'Asia/Kolkata',
             pricingType,
             bookingType,
             durationMinutes: pricingResult.pricingSnapshot.durationMinutes,
@@ -115,6 +116,7 @@ export const createPriceQuote = async (req, res, next) => {
             bookingType: quote.bookingType,
             scheduledStart: quote.scheduledStart,
             scheduledEnd: quote.scheduledEnd,
+            timezone: quote.timezone,
             currency: pricingResult.pricingSnapshot.currency,
             pricingType: pricingResult.pricingSnapshot.pricingType,
             durationMinutes: pricingResult.pricingSnapshot.durationMinutes,

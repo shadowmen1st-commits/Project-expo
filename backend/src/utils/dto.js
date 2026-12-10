@@ -57,6 +57,7 @@ export const toSafeBookingDTO = (booking) => {
         scheduledEnd: b.scheduledEnd,
         bookingDate: b.bookingDate,
         bookingTime: b.bookingTime,
+        timezone: b.timezone,
         durationMinutes: b.durationMinutes,
         pricingType: b.pricingType,
         bookingType: b.bookingType,

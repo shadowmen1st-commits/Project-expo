@@ -37,6 +37,7 @@ const bookingSchema = new Schema(
         scheduledEnd: { type: Date, required: true },
         bookingDate: { type: String },
         bookingTime: { type: String },
+        timezone: { type: String, trim: true },
         durationMinutes: { type: Number, required: true },
         pricingType: { type: String, enum: ['HOURLY', 'DAILY'], required: true },
         bookingType: { type: String, enum: ['INSTANT', 'SCHEDULED'], default: 'SCHEDULED' },

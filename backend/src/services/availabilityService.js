@@ -7,7 +7,6 @@ import PricingService from './PricingService.js';
 import {
     getAvailabilityBlockingBookingQuery,
     getCanonicalBookingStatus,
-    getInProgressBookingQuery,
 } from '../utils/bookingLifecycle.js';
 
 const isValidCoordinate = (latitude, longitude) =>
@@ -117,12 +116,7 @@ const getDayWorkingRanges = (workerProfile, dayOfWeek) => {
 };
 
 export class AvailabilityService {
-    static resolveSchedule({
-        bookingType = 'SCHEDULED',
-        scheduledStart,
-        scheduledEnd,
-        now = new Date(),
-    }) {
+    static resolveSchedule({ scheduledStart, scheduledEnd }) {
         const requestedStart = new Date(scheduledStart);
         const requestedEnd = new Date(scheduledEnd);
 
@@ -134,12 +128,9 @@ export class AvailabilityService {
         }
 
         const durationMs = requestedEnd.getTime() - requestedStart.getTime();
-        const startDate = bookingType === 'INSTANT'
-            ? new Date(now)
-            : requestedStart;
         return {
-            scheduledStart: startDate,
-            scheduledEnd: new Date(startDate.getTime() + durationMs),
+            scheduledStart: requestedStart,
+            scheduledEnd: new Date(requestedStart.getTime() + durationMs),
         };
     }
 
@@ -154,14 +145,17 @@ export class AvailabilityService {
         pricingType = 'HOURLY',
         bookingType = 'SCHEDULED',
         serviceLocation,
+        allowInstantPastWindowMs = 0,
     }) {
         const startDate = new Date(scheduledStart);
         const endDate = new Date(scheduledEnd);
         const now = new Date();
 
         // 1. Past Date Check
-        const instantPastWindowMs = 2 * 60 * 1000;
-        if (startDate.getTime() < now.getTime() - (bookingType === 'INSTANT' ? instantPastWindowMs : 60000)) {
+        const pastWindowMs = bookingType === 'INSTANT'
+            ? Math.max(0, Number(allowInstantPastWindowMs) || 0)
+            : 60000;
+        if (startDate.getTime() < now.getTime() - pastWindowMs) {
             const error = new Error(bookingType === 'INSTANT'
                 ? 'Instant booking availability expired. Please check availability again.'
                 : 'Scheduled start time cannot be in the past.');
@@ -331,7 +325,7 @@ export class AvailabilityService {
             throw error;
         }
 
-        // 8. Double-Booking Overlap Detection & Active Instant BUSY Enforcement
+        // 8. Double-booking overlap detection
         const bufferMinutes = Number.isFinite(workerProfile.bufferMinutes)
             ? workerProfile.bufferMinutes
             : 30;
@@ -339,22 +333,10 @@ export class AvailabilityService {
         const bufferedStart = new Date(startDate.getTime() - bufferMs);
         const bufferedEnd = new Date(endDate.getTime() + bufferMs);
 
-        const activeOverlapOrInstantCondition =
-            bookingType === 'INSTANT'
-                ? {
-                      $or: [
-                          { bookingType: 'INSTANT' },
-                          getInProgressBookingQuery(),
-                          {
-                              scheduledStart: { $lt: bufferedEnd },
-                              scheduledEnd: { $gt: bufferedStart },
-                          },
-                      ],
-                  }
-                : {
-                      scheduledStart: { $lt: bufferedEnd },
-                      scheduledEnd: { $gt: bufferedStart },
-                  };
+        const activeOverlapOrInstantCondition = {
+            scheduledStart: { $lt: bufferedEnd },
+            scheduledEnd: { $gt: bufferedStart },
+        };
 
         const overlappingBooking = await Booking.findOne({
             $and: [
@@ -382,11 +364,11 @@ export class AvailabilityService {
             });
             const error = new Error(
                 bookingType === 'INSTANT'
-                    ? 'This professional is currently busy with another booking.'
+                    ? 'This time slot is no longer available. Please choose another slot.'
                     : 'Worker is already booked during this service time or its buffer window.'
             );
             error.statusCode = 409;
-            error.errorCode = bookingType === 'INSTANT' ? 'WORKER_BUSY' : 'BOOKING_CONFLICT';
+            error.errorCode = bookingType === 'INSTANT' ? 'SLOT_UNAVAILABLE' : 'BOOKING_CONFLICT';
             throw error;
         }
 
@@ -442,6 +424,9 @@ export class AvailabilityService {
         date,
         serviceCategoryId,
         slotDurationHours = 3,
+        bookingType = 'SCHEDULED',
+        serviceLocation,
+        now = new Date(),
     }) {
         const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || '').trim());
         if (!dateMatch) {
@@ -499,6 +484,17 @@ export class AvailabilityService {
             throw error;
         }
 
+        let unavailableReason = null;
+        if (bookingType === 'INSTANT' && !workerProfile.isOnline) {
+            unavailableReason = 'WORKER_OFFLINE';
+        } else if (serviceLocation) {
+            if (!this.isWithinServiceArea(workerProfile, serviceLocation)) {
+                unavailableReason = 'WORKER_OUT_OF_SERVICE_AREA';
+            }
+        } else if (bookingType === 'INSTANT') {
+            unavailableReason = 'SERVICE_LOCATION_REQUIRED';
+        }
+
         const targetTimeZone = workerProfile.timezone || 'Asia/Kolkata';
         const noonUtc = getUtcDateForZoneTime(year, month, day, 12, 0, 0, targetTimeZone);
         const dateParts = getZonedParts(noonUtc, targetTimeZone);
@@ -552,7 +548,6 @@ export class AvailabilityService {
             };
         }
 
-        const now = new Date();
         const firstStart = getUtcDateForZoneTime(
             year,
             month,
@@ -655,9 +650,17 @@ export class AvailabilityService {
                 return bStart < bufferedEndMs && bEnd > bufferedStartMs;
             });
 
-            const available = !isPast && !isBlocked && !hasBookingConflict;
+            const status = unavailableReason || isPast || isBlocked
+                ? 'UNAVAILABLE'
+                : hasBookingConflict
+                    ? 'BUSY'
+                    : 'AVAILABLE';
+            const available = status === 'AVAILABLE';
             let reason;
-            if (isPast) reason = 'Time has already passed';
+            if (unavailableReason === 'WORKER_OFFLINE') reason = 'Worker is offline for instant booking';
+            else if (unavailableReason === 'WORKER_OUT_OF_SERVICE_AREA') reason = 'Worker does not serve the selected service location';
+            else if (unavailableReason === 'SERVICE_LOCATION_REQUIRED') reason = 'Select your service location to check availability';
+            else if (isPast) reason = 'Time has already passed';
             else if (isBlocked) reason = 'Worker has blocked this time slot';
             else if (hasBookingConflict) reason = 'Already booked or within buffer window';
 
@@ -669,8 +672,10 @@ export class AvailabilityService {
                 endIso: slotEnd.toISOString(),
                 durationHours: slotDurationHours,
                 available,
+                status,
                 isPast,
                 reason,
+                reasonCode: unavailableReason || (isPast ? 'PAST_SLOT' : isBlocked ? 'WORKER_BLOCKED' : hasBookingConflict ? 'SLOT_UNAVAILABLE' : undefined),
                 pricePreview: available ? sharedPricePreview : undefined,
             };
         });
@@ -681,7 +686,7 @@ export class AvailabilityService {
             timezone: targetTimeZone,
             slotDurationHours,
             bufferMinutes,
-            unavailableReason: null,
+            unavailableReason,
             slots,
         };
     }

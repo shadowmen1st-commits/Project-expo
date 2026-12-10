@@ -10,7 +10,6 @@ import {
   Platform,
   Modal,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { MobileHeader } from '../../../components/MobileHeader';
@@ -46,7 +45,9 @@ export interface SlotAvailability {
   endIso: string;
   durationHours?: number;
   available: boolean;
+  status?: 'AVAILABLE' | 'BUSY' | 'UNAVAILABLE';
   reason?: string;
+  reasonCode?: string;
   isPast?: boolean;
   pricePreview?: any;
 }
@@ -73,6 +74,16 @@ type AvailabilityServiceLocation = {
   state?: string;
   postalCode?: string;
 };
+
+function getTodayDateInTimezone(timeZone?: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || 'Asia/Kolkata',
+    }).format(new Date());
+  } catch {
+    return getTodayISTDateString();
+  }
+}
 
 function getAvailabilityServiceLocation(location: {
   selectedLat: number | null;
@@ -514,10 +525,13 @@ export default function CreateBookingScreen() {
 
   const instantEstimatedDuration = selectedServiceCategory
     ? Math.max(
+        Number(worker?.minimumBookingDuration) || 1,
         Number(selectedServiceCategory.minimumBookingDuration) || 1,
         Math.ceil(Number(selectedServiceCategory.durationHours) || 2)
       )
     : duration;
+  const instantTimezone = String(worker?.timezone || 'Asia/Kolkata');
+  const instantDate = getTodayDateInTimezone(instantTimezone);
 
   // Restore guest pending booking if returning after login / signup / Explore Demo
   useEffect(() => {
@@ -569,7 +583,8 @@ export default function CreateBookingScreen() {
       effectiveWorkerId: string,
       effectiveCatId: string | undefined,
       targetDuration: number,
-      serviceLocation: AvailabilityServiceLocation
+      serviceLocation: AvailabilityServiceLocation,
+      targetBookingType: 'INSTANT' | 'SCHEDULED' = 'SCHEDULED'
     ): Promise<{ slots: SlotAvailability[]; unavailableReason: string | null }> => {
       try {
         const res = await api.get('/bookings/availability/slots', {
@@ -577,6 +592,8 @@ export default function CreateBookingScreen() {
             workerId: String(effectiveWorkerId),
             date: targetDate,
             slotDurationHours: targetDuration || 3,
+            bookingType: targetBookingType,
+            ...serviceLocation,
             ...(effectiveCatId && isValidObjectId(effectiveCatId) ? { serviceCategoryId: String(effectiveCatId) } : {}),
           },
         });
@@ -606,7 +623,7 @@ export default function CreateBookingScreen() {
               scheduledStart: probeStart,
               scheduledEnd: probeEnd,
               pricingType: 'HOURLY',
-              bookingType: 'SCHEDULED',
+              bookingType: targetBookingType,
               ...(effectiveCatId && isValidObjectId(effectiveCatId) ? { serviceCategoryId: String(effectiveCatId) } : {}),
             });
           } catch (probeErr: any) {
@@ -630,7 +647,13 @@ export default function CreateBookingScreen() {
           candidateSlots.map(async (slot) => {
             const isPast = new Date(slot.startIso).getTime() <= Date.now() + 60000;
             if (isPast) {
-              return { ...slot, available: false, isPast: true, reason: 'Time has already passed' };
+              return {
+                ...slot,
+                available: false,
+                status: 'UNAVAILABLE' as const,
+                isPast: true,
+                reason: 'Time has already passed',
+              };
             }
             try {
               const checkRes = await api.post('/bookings/availability/check', {
@@ -638,21 +661,29 @@ export default function CreateBookingScreen() {
                 scheduledStart: slot.startIso,
                 scheduledEnd: slot.endIso,
                 pricingType: 'HOURLY',
-                bookingType: 'SCHEDULED',
+                bookingType: targetBookingType,
                 serviceLocation,
                 ...(effectiveCatId && isValidObjectId(effectiveCatId) ? { serviceCategoryId: String(effectiveCatId) } : {}),
               });
               const isAvail = checkRes.data?.success && checkRes.data?.available !== false;
+              const status: SlotAvailability['status'] = isAvail ? 'AVAILABLE' : 'BUSY';
               return {
                 ...slot,
                 available: isAvail,
+                status,
                 reason: isAvail ? undefined : checkRes.data?.message || 'Slot unavailable',
                 pricePreview: checkRes.data?.pricePreview,
               };
             } catch (checkErr: any) {
+              const reasonCode = checkErr?.response?.data?.errorCode;
+              const status: SlotAvailability['status'] = ['SLOT_UNAVAILABLE', 'BOOKING_CONFLICT', 'WORKER_BUSY'].includes(reasonCode)
+                ? 'BUSY'
+                : 'UNAVAILABLE';
               return {
                 ...slot,
                 available: false,
+                status,
+                reasonCode,
                 reason: checkErr?.response?.data?.message || 'Conflict with another booking or buffer',
               };
             }
@@ -699,7 +730,10 @@ export default function CreateBookingScreen() {
           : fetchedSlots.find((s) => s.available && s.pricePreview);
         setServerPricePreview(priceSlot?.pricePreview || null);
 
-        if (activeStartTime && (!currentSlotObj || !currentSlotObj.available)) {
+        if (unavailableReason === 'WORKER_OUT_OF_SERVICE_AREA') {
+          if (activeStartTime) setStartTime('');
+          setAvailabilityWarning('This professional does not serve the selected service location.');
+        } else if (activeStartTime && (!currentSlotObj || !currentSlotObj.available)) {
           setStartTime('');
           setAvailabilityWarning(
             'The previously selected slot is no longer available. Please choose an available 3-hour slot.'
@@ -731,6 +765,7 @@ export default function CreateBookingScreen() {
       selectedCategoryIsOffered,
       selectedLat,
       selectedLng,
+      fetchThreeHourSlotsForDate,
       city,
       detectedCity,
       serviceState,
@@ -740,69 +775,73 @@ export default function CreateBookingScreen() {
     ]
   );
 
-  // Check real-time availability for Instant Booking (Book Now)
+  // Load today's availability for the selected Instant Booking duration.
   const checkInstantAvailability = useCallback(
     async (targetDuration: number) => {
       const effectiveWorkerId = getSelectedWorkerId();
       if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId) || !selectedCategoryIsOffered) return;
       const requestId = ++instantAvailabilityRequestRef.current;
 
-      const loc = locationSnapshotRef.current;
-      const serviceLocation = getAvailabilityServiceLocation(loc);
-      if (!serviceLocation.city && !serviceLocation.postalCode && !(
-        serviceLocation.latitude !== undefined && serviceLocation.longitude !== undefined
-      )) {
-        setCheckingInstantAvailability(false);
-        setServerPricePreview(null);
-        setInstantAvailable(null);
-        setInstantAvailabilityMsg('Select your service location to check availability.');
-        return;
-      }
-
       const effectiveCatId = isValidObjectId(selectedCategoryId) ? selectedCategoryId : undefined;
-
       setCheckingInstantAvailability(true);
       setInstantAvailabilityMsg('');
-      setServerPricePreview(null);
 
       try {
-        const { startIso } = getCurrentISTDateAndTime();
-        const endIso = calculateScheduledEndIso(startIso, targetDuration || 2);
-        const reqBody: any = {
-          workerId: String(effectiveWorkerId),
-          scheduledStart: startIso,
-          scheduledEnd: endIso,
-          pricingType: 'HOURLY',
-          bookingType: 'INSTANT',
+        const serviceLocation = getAvailabilityServiceLocation(locationSnapshotRef.current);
+        const { slots, unavailableReason } = await fetchThreeHourSlotsForDate(
+          instantDate,
+          effectiveWorkerId,
+          effectiveCatId,
+          targetDuration || 1,
           serviceLocation,
-        };
-        if (effectiveCatId && isValidObjectId(effectiveCatId)) {
-          reqBody.serviceCategoryId = String(effectiveCatId);
-        }
-
-        const res = await api.post('/bookings/availability/check', reqBody);
-        if (requestId !== instantAvailabilityRequestRef.current) return;
-        const isAvail = res.data?.success && res.data?.available !== false;
-        setServerPricePreview(res.data?.pricePreview || null);
-        setInstantAvailable(isAvail);
-        setInstantAvailabilityMsg(
-          isAvail
-            ? 'Professional is available for immediate dispatch.'
-            : res.data?.reason || res.data?.message || 'This professional is currently busy with another booking.'
+          'INSTANT'
         );
+        if (requestId !== instantAvailabilityRequestRef.current) return;
+        setSlotAvailabilities(slots);
+
+        const availableSlots = slots.filter((slot) => slot.status === 'AVAILABLE' || slot.available);
+        const selectedSlot = startTimeRef.current
+          ? slots.find((slot) => slot.time === startTimeRef.current)
+          : undefined;
+        const priceSlot = selectedSlot?.available
+          ? selectedSlot
+          : availableSlots.find((slot) => slot.pricePreview);
+        setServerPricePreview(priceSlot?.pricePreview || null);
+
+        if (selectedSlot && !selectedSlot.available) {
+          setStartTime('');
+          setInstantAvailable(null);
+          setInstantAvailabilityMsg('The selected time is no longer available. Choose another slot.');
+        } else if (selectedSlot) {
+          setInstantAvailable(true);
+          setInstantAvailabilityMsg(`Available at ${selectedSlot.label || selectedSlot.time}.`);
+        } else if (availableSlots.length > 0) {
+          setInstantAvailable(null);
+          setInstantAvailabilityMsg(`${availableSlots.length} available time slot(s) today. Select one to continue.`);
+        } else {
+          setInstantAvailable(false);
+          const reasonMessages: Record<string, string> = {
+            SERVICE_LOCATION_REQUIRED: 'Select your service location to check availability.',
+            WORKER_OUT_OF_SERVICE_AREA: 'This professional does not serve the selected service location.',
+            WORKER_OFFLINE: 'This professional is offline and cannot accept Instant Bookings.',
+            WORKER_NOT_WORKING_TODAY: 'This professional is not working today.',
+            WORKER_ON_LEAVE: 'This professional is on leave today.',
+            NO_COMPLETE_SLOTS: 'No slots fit the estimated service duration today.',
+          };
+          setInstantAvailabilityMsg(
+            reasonMessages[unavailableReason || ''] ||
+            (slots.length > 0
+              ? 'No available time slots remain today. Choose Scheduled Booking or another professional.'
+              : 'No time slots are configured for this professional today.')
+          );
+        }
       } catch (err: any) {
         if (requestId !== instantAvailabilityRequestRef.current) return;
-        const msg =
-          err.response?.data?.message ||
-          err.response?.data?.reason ||
-          'This professional is currently busy with another booking.';
-        if (err.response?.status === 409 || err.response?.status === 400) {
-          setInstantAvailable(false);
-          setInstantAvailabilityMsg(msg);
-        } else {
-          setInstantAvailable(null);
-          setInstantAvailabilityMsg(msg);
-        }
+        console.error('Instant slot availability error:', err);
+        setSlotAvailabilities([]);
+        setServerPricePreview(null);
+        setInstantAvailable(null);
+        setInstantAvailabilityMsg('Unable to load today’s time slots right now.');
       } finally {
         if (requestId === instantAvailabilityRequestRef.current) {
           setCheckingInstantAvailability(false);
@@ -815,6 +854,8 @@ export default function CreateBookingScreen() {
       selectedCategoryIsOffered,
       selectedLat,
       selectedLng,
+      fetchThreeHourSlotsForDate,
+      instantDate,
       city,
       detectedCity,
       serviceState,
@@ -827,6 +868,7 @@ export default function CreateBookingScreen() {
   const loadedWorkerKey = String(worker?._id || worker?.userId || '');
 
   const activeInstantDuration = bookingMode === 'INSTANT' ? instantEstimatedDuration : 0;
+  const activeInstantDate = bookingMode === 'INSTANT' ? instantDate : '';
   const activeScheduledDate = bookingMode === 'SCHEDULED' ? date : '';
   const activeScheduledDuration = bookingMode === 'SCHEDULED' ? duration : 0;
 
@@ -848,6 +890,7 @@ export default function CreateBookingScreen() {
     loadingWorker,
     bookingMode,
     activeInstantDuration,
+    activeInstantDate,
     activeScheduledDate,
     activeScheduledDuration,
     canonicalParamId,
@@ -944,17 +987,20 @@ export default function CreateBookingScreen() {
     let bookingDuration = bookingMode === 'INSTANT' ? instantEstimatedDuration : duration;
 
     if (bookingMode === 'INSTANT') {
-      if (instantAvailable !== true) {
-        setErrorMsg(
-          instantAvailabilityMsg || 'This professional is currently busy with another booking.'
-        );
+      const selectedInstantSlot = slotAvailabilities.find((slot) => slot.time === startTime);
+      if (!selectedInstantSlot?.available || selectedInstantSlot.status === 'BUSY' || selectedInstantSlot.status === 'UNAVAILABLE') {
+        setErrorMsg('Select an available time slot for today before confirming.');
         return;
       }
-      const currentIST = getCurrentISTDateAndTime();
-      finalDate = currentIST.dateStr;
-      finalTime = currentIST.timeStr;
-      startIso = currentIST.startIso;
-      endIso = calculateScheduledEndIso(startIso, bookingDuration || 2);
+      if (new Date(selectedInstantSlot.startIso).getTime() <= Date.now()) {
+        setErrorMsg('The selected time slot has already passed. Choose another available slot.');
+        void checkInstantAvailability(instantEstimatedDuration);
+        return;
+      }
+      finalDate = instantDate;
+      finalTime = selectedInstantSlot.time;
+      startIso = selectedInstantSlot.startIso;
+      endIso = selectedInstantSlot.endIso;
     } else {
       if (!date.trim()) {
         setErrorMsg('Please select a valid service date.');
@@ -1209,8 +1255,9 @@ export default function CreateBookingScreen() {
           OUTSIDE_WORKING_HOURS: err.response?.data?.message || "This time is outside the worker's working hours.",
           WORKER_ON_LEAVE: 'Worker is on leave for the selected date.',
           WORKER_BLOCKED: 'Worker is unavailable during the selected time.',
+          SLOT_UNAVAILABLE: 'This time slot is no longer available. Choose another available slot.',
           BOOKING_CONFLICT: bookingMode === 'INSTANT'
-            ? 'This worker is no longer available for immediate booking. Choose another available worker.'
+            ? 'This time slot is no longer available. Choose another available slot.'
             : 'A booking already exists for this time. Please choose another time.',
           INSTANT_BOOKING_WINDOW_EXPIRED: 'Instant availability expired. Please check availability again.',
           PRICE_QUOTE_EXPIRED: 'The price quote expired. Please check availability and confirm again.',
@@ -1230,17 +1277,9 @@ export default function CreateBookingScreen() {
         void checkSlotAvailability(date, 3);
       }
       if (status === 409 && bookingMode === 'INSTANT') {
+        setStartTime('');
+        setInstantAvailable(null);
         void checkInstantAvailability(instantEstimatedDuration);
-        Alert.alert('Worker busy', msg, [
-          { text: 'Stay here', style: 'cancel' },
-          {
-            text: 'Refresh workers',
-            onPress: () => router.replace({
-              pathname: '/(customer)/workers',
-              params: { bookingType: 'INSTANT', category: effectiveCatId },
-            } as any),
-          },
-        ]);
       }
     } finally {
       setSubmitting(false);
@@ -1275,6 +1314,13 @@ export default function CreateBookingScreen() {
   const workerName = normalized?.name || 'Verified Professional';
   const profileImage = resolveWorkerImage(worker);
   const availableSlotsCount = slotAvailabilities.filter((s) => s.available).length;
+  const selectedInstantSlot = slotAvailabilities.find((slot) => slot.time === startTime);
+  const availableInstantSlotsCount = slotAvailabilities.filter(
+    (slot) => slot.status === 'AVAILABLE' || slot.available
+  ).length;
+  const instantBadgeStatus = checkingInstantAvailability
+    ? 'CHECKING'
+    : selectedInstantSlot?.status || (availableInstantSlotsCount > 0 ? 'SELECT A SLOT' : 'UNAVAILABLE');
 
   return (
     <View style={styles.container}>
@@ -1418,25 +1464,35 @@ export default function CreateBookingScreen() {
                 <View
                   style={[
                     styles.instantBadge,
-                    { backgroundColor: instantAvailable === false ? '#DC2626' : instantAvailable === true ? '#16A34A' : colors.accentDark },
+                    {
+                      backgroundColor: selectedInstantSlot?.status === 'BUSY'
+                        ? '#DC2626'
+                        : selectedInstantSlot?.status === 'UNAVAILABLE' || instantBadgeStatus === 'UNAVAILABLE'
+                          ? '#64748B'
+                          : selectedInstantSlot?.status === 'AVAILABLE'
+                            ? '#16A34A'
+                            : colors.accentDark,
+                    },
                   ]}
                 >
-                  <Ionicons name={instantAvailable === false ? 'time' : 'flash'} size={12} color="#FFFFFF" />
-                  <Text style={styles.instantBadgeText}>
-                    {instantAvailable === false ? 'BUSY' : instantAvailable === true ? 'AVAILABLE' : 'INSTANT'}
-                  </Text>
+                  <Ionicons
+                    name={selectedInstantSlot?.status === 'BUSY' ? 'time' : 'flash'}
+                    size={12}
+                    color="#FFFFFF"
+                  />
+                  <Text style={styles.instantBadgeText}>{instantBadgeStatus}</Text>
                 </View>
               </View>
 
               <View style={styles.instantInfoCard}>
                 <View style={styles.instantInfoRow}>
                   <View style={styles.instantIconCircle}>
-                    <Ionicons name="flash" size={18} color={colors.accentDark} />
+                    <Ionicons name="calendar-outline" size={18} color={colors.accentDark} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.instantInfoTitle}>Immediate Dispatch (Today)</Text>
+                    <Text style={styles.instantInfoTitle}>Available times today</Text>
                     <Text style={styles.instantInfoSub}>
-                      Starts at the current server time. No future time slot is selected.
+                      {instantDate} · {instantTimezone}
                     </Text>
                   </View>
                 </View>
@@ -1446,28 +1502,28 @@ export default function CreateBookingScreen() {
                     <>
                       <ActivityIndicator size="small" color={colors.accent} />
                       <Text style={styles.instantStatusChecking}>
-                        Checking live worker availability...
+                        Checking today’s time slots...
                       </Text>
                     </>
-                  ) : instantAvailable === true ? (
+                  ) : selectedInstantSlot?.status === 'AVAILABLE' ? (
                     <>
                       <Ionicons name="checkmark-circle" size={16} color={colors.success} />
                       <Text style={styles.instantStatusAvailable}>
-                        {instantAvailabilityMsg || 'Available for immediate booking'}
+                        {instantAvailabilityMsg}
                       </Text>
                     </>
-                  ) : instantAvailable === false ? (
+                  ) : availableInstantSlotsCount > 0 ? (
                     <>
-                      <Ionicons name="alert-circle" size={16} color={colors.error} />
-                      <Text style={styles.instantStatusUnavailable}>
-                        {instantAvailabilityMsg || 'Currently unavailable for instant booking'}
+                      <Ionicons name="information-circle-outline" size={16} color={colors.textSecondary} />
+                      <Text style={styles.instantStatusChecking}>
+                        {instantAvailabilityMsg}
                       </Text>
                     </>
                   ) : (
                     <>
-                      <Ionicons name="information-circle-outline" size={16} color={colors.textSecondary} />
-                      <Text style={styles.instantStatusChecking}>
-                        {instantAvailabilityMsg || 'Ready for instant booking request'}
+                      <Ionicons name="alert-circle" size={16} color={colors.error} />
+                      <Text style={styles.instantStatusUnavailable}>
+                        {instantAvailabilityMsg || 'No available time slots today.'}
                       </Text>
                     </>
                   )}
@@ -1478,6 +1534,79 @@ export default function CreateBookingScreen() {
               <Text style={styles.instantInfoSub}>
                 {instantEstimatedDuration} {instantEstimatedDuration === 1 ? 'hour' : 'hours'} based on the selected service.
               </Text>
+
+              {checkingInstantAvailability ? (
+                <View style={styles.instantSlotsLoading}>
+                  <ActivityIndicator size="small" color={colors.accent} />
+                  <Text style={styles.instantStatusChecking}>Loading available time slots...</Text>
+                </View>
+              ) : slotAvailabilities.length === 0 ? (
+                <View style={styles.instantSlotsEmpty}>
+                  <Ionicons name="calendar-clear-outline" size={18} color={colors.textMuted} />
+                  <Text style={styles.instantStatusUnavailable}>
+                    {instantAvailabilityMsg || 'No time slots are configured for this professional today.'}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.instantSlotGrid}>
+                  {slotAvailabilities.map((slot) => {
+                    const status = slot.status || (slot.available ? 'AVAILABLE' : 'UNAVAILABLE');
+                    const isSelected = startTime === slot.time;
+                    const isAvailable = status === 'AVAILABLE' && slot.available;
+                    const slotLabel = slot.label || `${slot.time}${slot.endTime ? ` – ${slot.endTime}` : ''}`;
+                    return (
+                      <TouchableOpacity
+                        key={slot.startIso || slot.time}
+                        disabled={!isAvailable || checkingInstantAvailability}
+                        accessibilityState={{ disabled: !isAvailable || checkingInstantAvailability }}
+                        style={[
+                          styles.slotCard,
+                          !isAvailable && styles.slotCardDisabled,
+                          status === 'BUSY' && styles.slotCardBusy,
+                          isSelected && styles.slotCardSelected,
+                        ]}
+                        onPress={() => {
+                          setStartTime(slot.time);
+                          setInstantAvailable(true);
+                          setInstantAvailabilityMsg(`Available at ${slotLabel}.`);
+                          setServerPricePreview(slot.pricePreview || null);
+                          setErrorMsg('');
+                        }}
+                        activeOpacity={0.7}
+                      >
+                        <View style={styles.slotCardHeader}>
+                          <Ionicons
+                            name={isSelected ? 'checkmark-circle' : status === 'AVAILABLE' ? 'time-outline' : 'close-circle'}
+                            size={14}
+                            color={isSelected ? '#FFFFFF' : status === 'BUSY' ? '#DC2626' : isAvailable ? colors.accent : colors.textMuted}
+                          />
+                          <Text
+                            style={[
+                              styles.slotText,
+                              !isAvailable && styles.slotTextDisabled,
+                              status === 'BUSY' && styles.slotTextBusy,
+                              isSelected && styles.slotTextSelected,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {slotLabel}
+                          </Text>
+                        </View>
+                        <Text
+                          style={[
+                            styles.slotStatusTag,
+                            !isAvailable && styles.slotStatusTagDisabled,
+                            status === 'BUSY' && styles.slotStatusTagBusy,
+                            isSelected && styles.slotStatusTagSelected,
+                          ]}
+                        >
+                          {status}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
             </View>
           ) : (
             <View style={styles.section}>
@@ -1759,7 +1888,9 @@ export default function CreateBookingScreen() {
             <Text style={styles.pricingCardTitle}>Payment & Price Summary</Text>
 
             <View style={styles.priceRow}>
-              <Text style={styles.priceLabel}>Base Service ({duration} hrs)</Text>
+              <Text style={styles.priceLabel}>
+                Base Service ({bookingMode === 'INSTANT' ? instantEstimatedDuration : duration} hrs)
+              </Text>
               <Text style={styles.priceValue}>{hasServerPrice ? `₹${basePrice?.toFixed(2)}` : 'Calculating...'}</Text>
             </View>
 
@@ -1803,7 +1934,15 @@ export default function CreateBookingScreen() {
         </View>
 
         <AppButton
-          title={submitting ? 'Confirming...' : bookingMode === 'INSTANT' && instantAvailable === false ? 'Currently Busy' : bookingMode === 'INSTANT' ? 'Book Now' : 'Confirm Booking'}
+          title={
+            submitting
+              ? 'Confirming...'
+              : bookingMode === 'INSTANT' && !selectedInstantSlot && !checkingInstantAvailability
+                ? availableInstantSlotsCount > 0 ? 'Select a Time' : 'No Slots Today'
+                : bookingMode === 'INSTANT'
+                  ? 'Book Now'
+                  : 'Confirm Booking'
+          }
           variant="primary"
           icon="checkmark-circle-outline"
           loading={submitting}
@@ -1816,7 +1955,12 @@ export default function CreateBookingScreen() {
             !isLoadedWorkerForRoute ||
             !hasServerPrice ||
             (bookingMode === 'SCHEDULED' && checkingAvailability) ||
-            (bookingMode === 'INSTANT' && (checkingInstantAvailability || instantAvailable !== true))
+            (bookingMode === 'INSTANT' && (
+              checkingInstantAvailability ||
+              instantAvailable !== true ||
+              !selectedInstantSlot?.available ||
+              selectedInstantSlot.status !== 'AVAILABLE'
+            ))
           }
           onPress={handleConfirmBooking}
           fullWidth={false}
@@ -2475,6 +2619,25 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     paddingBottom: spacing.lg,
   },
+  instantSlotGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+    paddingTop: spacing.sm,
+  },
+  instantSlotsLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.md,
+  },
+  instantSlotsEmpty: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.md,
+  },
   slotCard: {
     width: '48%',
     backgroundColor: colors.surfaceSecondary,
@@ -2501,6 +2664,11 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     opacity: 0.55,
   },
+  slotCardBusy: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FCA5A5',
+    opacity: 1,
+  },
   slotText: {
     fontSize: 12,
     fontWeight: typography.weights.semibold,
@@ -2512,6 +2680,9 @@ const styles = StyleSheet.create({
   },
   slotTextDisabled: {
     color: colors.textMuted,
+  },
+  slotTextBusy: {
+    color: '#B91C1C',
   },
   slotStatusTag: {
     fontSize: 9,
@@ -2525,6 +2696,9 @@ const styles = StyleSheet.create({
   },
   slotStatusTagDisabled: {
     color: '#94A3B8',
+  },
+  slotStatusTagBusy: {
+    color: '#B91C1C',
   },
   emptySlotsContainer: {
     alignItems: 'center',

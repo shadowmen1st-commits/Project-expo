@@ -74,6 +74,7 @@ export const checkAvailability = async (req, res, next) => {
             bookingType,
             scheduledStart: schedule.scheduledStart,
             scheduledEnd: schedule.scheduledEnd,
+            timezone: availabilityResult.workerProfile.timezone || 'Asia/Kolkata',
             bufferMinutes: availabilityResult.bufferMinutes,
             durationMinutes: availabilityResult.durationMinutes,
             pricePreview,
@@ -113,8 +114,19 @@ export const getAvailabilitySlots = async (req, res, next) => {
         const workerId = String(req.query.workerId || '').trim();
         const date = String(req.query.date || '').trim();
         const serviceCategoryId = req.query.serviceCategoryId ? String(req.query.serviceCategoryId).trim() : undefined;
+        const bookingType = String(req.query.bookingType || 'SCHEDULED').trim().toUpperCase();
         const rawHours = req.query.slotDurationHours !== undefined ? Number(req.query.slotDurationHours) : 3;
         const slotDurationHours = Number.isFinite(rawHours) && rawHours > 0 ? rawHours : 3;
+        const hasLatitude = req.query.latitude !== undefined && String(req.query.latitude).trim() !== '';
+        const hasLongitude = req.query.longitude !== undefined && String(req.query.longitude).trim() !== '';
+        const latitude = hasLatitude ? Number(req.query.latitude) : undefined;
+        const longitude = hasLongitude ? Number(req.query.longitude) : undefined;
+        const serviceLocation = {
+            ...(hasLatitude && hasLongitude ? { latitude, longitude } : {}),
+            ...(req.query.city ? { city: String(req.query.city).trim() } : {}),
+            ...(req.query.state ? { state: String(req.query.state).trim() } : {}),
+            ...(req.query.postalCode ? { postalCode: String(req.query.postalCode).trim() } : {}),
+        };
 
         if (!workerId || !date) {
             res.status(400).json({
@@ -125,12 +137,44 @@ export const getAvailabilitySlots = async (req, res, next) => {
             });
             return;
         }
+        if (!['INSTANT', 'SCHEDULED'].includes(bookingType)) {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'INVALID_AVAILABILITY_REQUEST',
+                message: 'bookingType must be INSTANT or SCHEDULED.',
+            });
+            return;
+        }
+        if (
+            hasLatitude !== hasLongitude ||
+            (hasLatitude && (
+                !Number.isFinite(latitude) ||
+                !Number.isFinite(longitude) ||
+                latitude < -90 ||
+                latitude > 90 ||
+                longitude < -180 ||
+                longitude > 180
+            ))
+        ) {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'INVALID_SERVICE_LOCATION',
+                message: 'Provide both valid service-location coordinates.',
+            });
+            return;
+        }
 
         const result = await AvailabilityService.getDailyBookingSlots({
             workerId,
             date,
             serviceCategoryId,
             slotDurationHours,
+            bookingType,
+            serviceLocation: Object.values(serviceLocation).some((value) => value !== undefined)
+                ? serviceLocation
+                : undefined,
         });
 
         res.status(200).json({
@@ -475,11 +519,11 @@ export const createBooking = async (req, res, next) => {
             });
             const error = new Error(
                 bookingType === 'INSTANT'
-                    ? 'This professional is currently busy with another booking.'
+                    ? 'This time slot is being confirmed by another customer. Refresh availability and choose another slot.'
                     : 'Another booking is being confirmed for this worker. Refresh the available workers and try again.'
             );
             error.statusCode = 409;
-            error.errorCode = bookingType === 'INSTANT' ? 'WORKER_BUSY' : 'BOOKING_CONFLICT';
+            error.errorCode = bookingType === 'INSTANT' ? 'SLOT_UNAVAILABLE' : 'BOOKING_CONFLICT';
             throw error;
         }
 
@@ -544,12 +588,13 @@ export const createBooking = async (req, res, next) => {
         const startDate = new Date(schedule.scheduledStart);
         const endDate = new Date(schedule.scheduledEnd);
         const durationMinutes = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60));
+        const bookingTimezone = activeQuote?.timezone || workerProfile.timezone || 'Asia/Kolkata';
 
         let finalBookingDate = bookingType === 'INSTANT' ? undefined : inputBookingDate;
         let finalBookingTime = bookingType === 'INSTANT' ? undefined : inputBookingTime;
         if (!finalBookingDate) {
             try {
-                finalBookingDate = new Intl.DateTimeFormat('en-CA', { timeZone: workerProfile.timezone || 'Asia/Kolkata' }).format(startDate);
+                finalBookingDate = new Intl.DateTimeFormat('en-CA', { timeZone: bookingTimezone }).format(startDate);
             } catch {
                 finalBookingDate = startDate.toISOString().split('T')[0];
             }
@@ -557,7 +602,7 @@ export const createBooking = async (req, res, next) => {
         if (!finalBookingTime) {
             try {
                 finalBookingTime = new Intl.DateTimeFormat('en-US', {
-                    timeZone: workerProfile.timezone || 'Asia/Kolkata',
+                    timeZone: bookingTimezone,
                     hour: '2-digit',
                     minute: '2-digit',
                     hour12: true,
@@ -585,6 +630,7 @@ export const createBooking = async (req, res, next) => {
             scheduledEnd: endDate,
             bookingDate: finalBookingDate,
             bookingTime: finalBookingTime,
+            timezone: bookingTimezone,
             durationMinutes,
             pricingType,
             bookingType: bookingType || 'SCHEDULED',

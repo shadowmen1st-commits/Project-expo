@@ -462,11 +462,12 @@ export const searchWorkers = async (req, res, next) => {
                         scheduledEnd: schedule.scheduledEnd,
                         bookingType: 'INSTANT',
                         serviceLocation,
+                        allowInstantPastWindowMs: 2 * 60 * 1000,
                     });
                     availableProfiles.push(profile);
                 } catch (availabilityError) {
                     if (!availabilityError.statusCode) throw availabilityError;
-                    if (['WORKER_BUSY', 'BOOKING_CONFLICT'].includes(availabilityError.errorCode)) {
+                    if (['WORKER_BUSY', 'BOOKING_CONFLICT', 'SLOT_UNAVAILABLE'].includes(availabilityError.errorCode)) {
                         busyProfileIds.add(String(profile.userId._id));
                         availableProfiles.push(profile);
                     }

@@ -8,6 +8,7 @@ const priceQuoteSchema = new Schema(
         serviceCategoryId: { type: Schema.Types.ObjectId, ref: 'ServiceCategory', required: true },
         scheduledStart: { type: Date, required: true },
         scheduledEnd: { type: Date, required: true },
+        timezone: { type: String, trim: true },
         pricingType: { type: String, enum: ['HOURLY', 'DAILY'], required: true },
         bookingType: { type: String, enum: ['INSTANT', 'SCHEDULED'], default: 'SCHEDULED' },
         durationMinutes: { type: Number, required: true },
