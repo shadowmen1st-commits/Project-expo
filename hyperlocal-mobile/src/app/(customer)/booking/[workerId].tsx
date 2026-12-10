@@ -934,10 +934,6 @@ export default function CreateBookingScreen() {
       setErrorMsg('Select a service category offered by this professional before confirming.');
       return;
     }
-    if (!selectedSubcategoryId || !subcategories.some((item) => String(item._id || item.id) === selectedSubcategoryId)) {
-      setErrorMsg('Select an active subcategory before confirming this booking.');
-      return;
-    }
 
     // 4. Date & Time validation and parsing
     let finalDate = date;
@@ -1052,7 +1048,6 @@ export default function CreateBookingScreen() {
       const quoteRes = await api.post('/pricing/quote', {
         workerId: String(effectiveWorkerId),
         serviceCategoryId: String(effectiveCatId),
-        subcategoryId: selectedSubcategoryId,
         workDescription: workDescription.trim() || undefined,
         scheduledStart: startIso,
         scheduledEnd: endIso,
@@ -1094,7 +1089,6 @@ export default function CreateBookingScreen() {
       const payload = {
         workerId: String(effectiveWorkerId),
         serviceCategoryId: String(effectiveCatId),
-        subcategoryId: selectedSubcategoryId,
         scheduledStart: quotedStart,
         scheduledEnd: quotedEnd,
         bookingDate: finalDate,
@@ -1124,7 +1118,6 @@ export default function CreateBookingScreen() {
       console.log('[BOOKING_CREATE_REQUEST]', {
         workerId: effectiveWorkerId,
         serviceCategoryId: effectiveCatId,
-        subcategoryId: selectedSubcategoryId,
         bookingType: bookingMode,
         scheduledStart: quotedStart,
         scheduledEnd: quotedEnd,
@@ -1388,40 +1381,19 @@ export default function CreateBookingScreen() {
             />
             {selectedCategoryIsOffered ? (
               <View style={styles.subcategorySection}>
-                <Text style={styles.subcategoryLabel}>SUBCATEGORY *</Text>
+                <Text style={styles.subcategoryLabel}>This professional can help with:</Text>
                 {subcategoriesLoading ? (
                   <View style={styles.subcategoryLoading}>
                     <ActivityIndicator size="small" color={colors.primary} />
-                    <Text style={styles.subcategoryHint}>Loading active service options...</Text>
+                    <Text style={styles.subcategoryHint}>Loading service details...</Text>
                   </View>
                 ) : subcategoriesError ? (
                   <Text style={styles.subcategoryError}>{subcategoriesError}</Text>
-                ) : subcategories.length === 0 ? (
+                ) : subcategories.length > 0 ? (
                   <Text style={styles.subcategoryHint}>
-                    No active subcategories are available for this service, so booking is currently unavailable.
+                    {subcategories.map((item) => item.name).join(' | ')}
                   </Text>
-                ) : (
-                  <View style={styles.subcategoryOptions}>
-                    {subcategories.map((item) => {
-                      const itemId = String(item._id || item.id || '');
-                      const isSelected = itemId === selectedSubcategoryId;
-                      return (
-                        <TouchableOpacity
-                          key={itemId}
-                          style={[styles.subcategoryOption, isSelected && styles.subcategoryOptionSelected]}
-                          onPress={() => setSelectedSubcategoryId(itemId)}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: isSelected }}
-                        >
-                          <Text style={[styles.subcategoryOptionText, isSelected && styles.subcategoryOptionTextSelected]}>
-                            {item.name}
-                          </Text>
-                          {isSelected ? <Ionicons name="checkmark-circle" size={18} color={colors.primaryDark} /> : null}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                )}
+                ) : null}
                 <Text style={styles.subcategoryLabel}>DESCRIBE YOUR WORK (OPTIONAL)</Text>
                 <TextInput
                   style={styles.workDescriptionInput}
@@ -1841,9 +1813,6 @@ export default function CreateBookingScreen() {
             categoryLoading ||
             categories.length === 0 ||
             !selectedCategoryIsOffered ||
-            subcategoriesLoading ||
-            subcategories.length === 0 ||
-            !selectedSubcategoryId ||
             !isLoadedWorkerForRoute ||
             !hasServerPrice ||
             (bookingMode === 'SCHEDULED' && checkingAvailability) ||

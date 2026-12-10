@@ -236,6 +236,9 @@ export default function WorkerProfileScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [editingServices, setEditingServices] = useState(false);
+  const [savingServices, setSavingServices] = useState(false);
+  const [expandedCategoryIds, setExpandedCategoryIds] = useState<Record<string, boolean>>({});
   const [submitting, setSubmitting] = useState(false);
   const [savingDocumentDates, setSavingDocumentDates] = useState<string | null>(null);
   const submissionInFlight = useRef(false);
@@ -578,6 +581,62 @@ export default function WorkerProfileScreen() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const commitSubcategorySelections = async () => {
+    setSavingServices(true);
+    try {
+      await api.put('/worker/verification/professional-details', {
+        primaryServiceCategoryId: draft.categoryIds[0] || undefined,
+        serviceCategoryIds: draft.categoryIds,
+        serviceSubcategoryIds: draft.subcategoryIds,
+      });
+      await loadProfile({ silent: true });
+      setEditingServices(false);
+      Alert.alert('Services updated', 'Your service subcategories have been saved.');
+    } catch (error) {
+      const msg = getApiErrorMessage(error, 'Could not update your service subcategories.');
+      setSubmitFeedback({ type: 'error', message: msg });
+      Alert.alert('Save failed', msg);
+    } finally {
+      setSavingServices(false);
+    }
+  };
+
+  const saveSubcategorySelections = async () => {
+    if (savingServices || lockedForReview) return;
+    const savedIds = new Set(
+      (profile?.serviceSubcategoryIds || [])
+        .map(s => (typeof s === 'string' ? s : s?._id || s?.id || ''))
+        .filter(Boolean)
+    );
+    const removedIds = [...savedIds].filter(id => !draft.subcategoryIds.includes(id));
+
+    if (removedIds.length > 0) {
+      try {
+        const bookingsRes = await api.get('/bookings/worker');
+        const bookingsList: any[] = Array.isArray(bookingsRes.data)
+          ? bookingsRes.data
+          : bookingsRes.data?.bookings || bookingsRes.data?.data || [];
+        const hasLinkedBookings = bookingsList.some(b =>
+          removedIds.includes(String(b?.subcategoryId || b?.serviceSubcategoryId || ''))
+        );
+        if (hasLinkedBookings) {
+          Alert.alert(
+            'Subcategory has existing bookings',
+            'One or more removed subcategories have existing bookings. Existing bookings will remain intact, but new customers will not be able to book them. Save changes?',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Save Changes', onPress: () => void commitSubcategorySelections() },
+            ]
+          );
+          return;
+        }
+      } catch {
+        // Proceed if booking check is unavailable
+      }
+    }
+    await commitSubcategorySelections();
   };
 
   const setAvailability = (day: number, patch: Partial<AvailabilitySlot>) => {
@@ -1192,6 +1251,115 @@ export default function WorkerProfileScreen() {
           {field('Professional bio', 'bio', { placeholder: 'Describe your experience and the work you do', multiline: true })}
           {field('Languages', 'languages', { placeholder: 'Hindi, English' })}
           {field('Service area radius (km)', 'serviceRadiusKm', { keyboardType: 'numeric', placeholder: '10' })}
+        </Section>
+
+        <Section
+          title="My Services & Subcategories"
+          subtitle="Choose which active subcategories you offer under your assigned categories."
+          icon="list-outline"
+        >
+          <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginBottom: 10 }}>
+            {!editingServices ? (
+              <TouchableOpacity
+                style={[styles.secondaryButton, lockedForReview && styles.disabledButton]}
+                disabled={lockedForReview}
+                onPress={() => setEditingServices(true)}
+              >
+                <Ionicons name="create-outline" size={16} color="#1E293B" />
+                <Text style={styles.secondaryButtonText}>Edit Services</Text>
+              </TouchableOpacity>
+            ) : (
+              <>
+                <TouchableOpacity
+                  style={styles.secondaryButton}
+                  disabled={savingServices}
+                  onPress={() => {
+                    const restored = [...new Set(
+                      (profile?.serviceSubcategoryIds || [])
+                        .map(s => (typeof s === 'string' ? s : s?._id || s?.id || ''))
+                        .filter(Boolean)
+                    )];
+                    setDraft(current => ({ ...current, subcategoryIds: restored }));
+                    setEditingServices(false);
+                  }}
+                >
+                  <Text style={styles.secondaryButtonText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.uploadButton, savingServices && styles.disabledButton]}
+                  disabled={savingServices}
+                  onPress={() => void saveSubcategorySelections()}
+                >
+                  {savingServices ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="checkmark-outline" size={16} color="#fff" />}
+                  <Text style={styles.uploadButtonText}>{savingServices ? 'Saving...' : 'Save Changes'}</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+
+          {categories.filter(c => draft.categoryIds.includes(c.id)).length === 0 ? (
+            <Text style={styles.helperText}>No main categories assigned yet.</Text>
+          ) : (
+            categories
+              .filter(c => draft.categoryIds.includes(c.id))
+              .map(category => {
+                const isExpanded = expandedCategoryIds[category.id] !== false;
+                const catSubs = availableSubcategories.filter(s => s.categoryId === category.id);
+                const selectedCount = catSubs.filter(s => draft.subcategoryIds.includes(s.id)).length;
+                return (
+                  <View key={category.id} style={styles.documentCard}>
+                    <TouchableOpacity
+                      style={styles.documentHeading}
+                      onPress={() =>
+                        setExpandedCategoryIds(prev => ({ ...prev, [category.id]: !isExpanded }))
+                      }
+                      activeOpacity={0.75}
+                    >
+                      <View style={styles.documentTitleArea}>
+                        <Text style={styles.documentTitle}>{category.name}</Text>
+                        <Text style={styles.helperText}>
+                          {selectedCount} of {catSubs.length} selected
+                        </Text>
+                      </View>
+                      <Ionicons name={isExpanded ? 'chevron-up' : 'chevron-down'} size={18} color="#475569" />
+                    </TouchableOpacity>
+                    {isExpanded ? (
+                      <View style={[styles.categoryGrid, { marginTop: 8 }]}>
+                        {catSubs.length === 0 ? (
+                          <Text style={styles.helperText}>No active subcategories under {category.name}.</Text>
+                        ) : (
+                          catSubs.map(sub => {
+                            const selected = draft.subcategoryIds.includes(sub.id);
+                            return (
+                              <TouchableOpacity
+                                key={sub.id}
+                                disabled={!editingServices || lockedForReview}
+                                style={[
+                                  styles.categoryChip,
+                                  selected && styles.categoryChipSelected,
+                                  !editingServices && !selected && { opacity: 0.65 },
+                                ]}
+                                onPress={() => toggleDraftSubcategory(sub.id)}
+                              >
+                                <Ionicons
+                                  name={selected ? 'checkbox' : 'square-outline'}
+                                  size={14}
+                                  color={selected ? '#FFFFFF' : '#64748B'}
+                                  style={{ marginRight: 4 }}
+                                />
+                                <Text style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
+                                  {sub.name}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })
+                        )}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })
+          )}
         </Section>
 
         <Section title="Availability & working hours" subtitle="Set the days and hours you are usually available." icon="time-outline">
@@ -1902,4 +2070,6 @@ const styles = StyleSheet.create({
   pdfPreview: { flex: 1, minHeight: 220, alignItems: 'center', justifyContent: 'center', gap: 9 },
   pdfTitle: { color: '#344054', fontSize: 14, fontWeight: '700' },
   previewPrivacy: { textAlign: 'center', color: '#7D8794', fontSize: 10, lineHeight: 15, marginTop: 10 },
+  secondaryButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#F1F5F9', borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 },
+  secondaryButtonText: { color: '#1E293B', fontSize: 12, fontWeight: '700' },
 });

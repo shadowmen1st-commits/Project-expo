@@ -320,16 +320,6 @@ export const createBooking = async (req, res, next) => {
             return;
         }
         let selectedSubcategory = null;
-        const hasConfiguredSubcategories = await ServiceSubcategory.exists({ categoryId: serviceCat._id });
-        if (!validatedData.subcategoryId && hasConfiguredSubcategories) {
-            res.status(400).json({
-                success: false,
-                statusCode: 400,
-                errorCode: 'SUBCATEGORY_REQUIRED',
-                message: 'Select an active subcategory before booking this service.',
-            });
-            return;
-        }
         if (validatedData.subcategoryId) {
             selectedSubcategory = await ServiceSubcategory.findOne({
                 _id: validatedData.subcategoryId,

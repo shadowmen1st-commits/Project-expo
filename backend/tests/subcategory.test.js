@@ -286,7 +286,7 @@ async function main() {
             assert.equal(response.body.errorCode, 'WORKER_SERVICE_MISMATCH');
         });
 
-        await test('booking requires an active subcategory once a category has managed options', async () => {
+        await test('booking succeeds with only a valid main category and no subcategory ID', async () => {
             const response = await request(app)
                 .post('/api/v1/bookings')
                 .set(authHeaderFor(customer))
@@ -294,8 +294,8 @@ async function main() {
                     scheduledStart: new Date(start.getTime() + 2 * 86400000).toISOString(),
                     scheduledEnd: new Date(end.getTime() + 2 * 86400000).toISOString(),
                 }));
-            assert.equal(response.status, 400);
-            assert.equal(response.body.errorCode, 'SUBCATEGORY_REQUIRED');
+            assert.equal(response.status, 201, JSON.stringify(response.body));
+            assert.equal(response.body.booking?.subcategoryId, undefined);
         });
 
         await test('booking rejects an inactive subcategory', async () => {
