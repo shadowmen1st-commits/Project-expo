@@ -20,6 +20,7 @@ import {
   formatBookingAmount,
   formatBookingDateIST,
   formatBookingTimeIST,
+  isTrackableBooking,
   normalizeBookingStatus,
 } from '../../utils/formatters';
 
@@ -192,6 +193,7 @@ export default function CustomerBookingsScreen() {
             const bookingId = String(item._id || item.id);
             const currentStatus = item.bookingStatus || item.status || 'PENDING';
             const isPaid = item.paymentStatus === 'PAID' || ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'ARRIVED', 'IN_PROGRESS', 'STARTED'].includes(currentStatus);
+            const canTrackLive = isPaid && isTrackableBooking(item);
             const isCashBooking = item.paymentMethod === 'CASH';
             const paymentMethodLabel = !item.paymentMethodSelected && !isCashBooking
               ? 'Payment method not selected'
@@ -284,7 +286,7 @@ export default function CustomerBookingsScreen() {
                       : `${isCustomWork ? 'Budget: ' : ''}₹${priceVal}`}
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-                    {isPaid && (
+                    {canTrackLive && (
                       <TouchableOpacity
                         style={styles.trackingBtn}
                         onPress={() => router.push(`/(customer)/booking/tracking/${bookingId}` as any)}

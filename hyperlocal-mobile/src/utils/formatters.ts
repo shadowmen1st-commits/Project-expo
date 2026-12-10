@@ -131,7 +131,11 @@ export const TRACKABLE_BOOKING_STATUSES = [
 export const TERMINAL_BOOKING_STATUSES = [
     'COMPLETED',
     'CANCELLED',
-    'REJECTED'
+    'REJECTED',
+    'EXPIRED',
+    'FAILED',
+    'DISPUTED',
+    'REFUNDED',
 ];
 
 export function normalizeBookingStatus(status: any): string {
@@ -141,6 +145,21 @@ export function normalizeBookingStatus(status: any): string {
 export function isTrackableBookingStatus(status: any): boolean {
     const normalized = normalizeBookingStatus(status);
     return TRACKABLE_BOOKING_STATUSES.includes(normalized) && !TERMINAL_BOOKING_STATUSES.includes(normalized);
+}
+
+export function isTrackableBooking(booking: any): boolean {
+    if (!booking || booking.completedAt) return false;
+    if (['FAILED', 'EXPIRED', 'REFUNDED'].includes(normalizeBookingStatus(booking.paymentStatus))) return false;
+
+    const status = normalizeBookingStatus(booking.bookingStatus || booking.status);
+    const expiresAt = booking.expiresAt ? new Date(booking.expiresAt).getTime() : NaN;
+    if (
+        Number.isFinite(expiresAt) &&
+        expiresAt <= Date.now() &&
+        ['CREATED', 'PENDING', 'REQUESTED', 'PAYMENT_PENDING', 'PAID'].includes(status)
+    ) return false;
+
+    return isTrackableBookingStatus(status);
 }
 
 export function isTerminalBookingStatus(status: any): boolean {

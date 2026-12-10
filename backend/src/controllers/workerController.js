@@ -16,6 +16,7 @@ import { getIO } from '../socketServer.js';
 import AvailabilityService from '../services/availabilityService.js';
 import { workerOnboardingSchema } from '../utils/validation.js';
 import { encryptText, maskDocumentNumber } from '../utils/crypto.js';
+import { getTrackingBookingQuery } from '../utils/bookingLifecycle.js';
 
 export const submitOnboarding = async (req, res, next) => {
     const user = req.user;
@@ -182,10 +183,11 @@ export const updateLocation = async (req, res, next) => {
 
         // Automatically sync latest location to active bookings
         try {
-            const activeStatuses = ['CONFIRMED', 'PAID', 'ACCEPTED', 'WORKER_EN_ROUTE', 'ARRIVED', 'STARTED', 'COMPLETION_REQUESTED'];
             const activeBookings = await Booking.find({
-                workerId: user.userId,
-                bookingStatus: { $in: activeStatuses },
+                $and: [
+                    { workerId: user.userId },
+                    getTrackingBookingQuery(),
+                ],
             });
 
             if (activeBookings.length > 0) {

@@ -27,12 +27,14 @@ import {
   calculateStraightLineDistanceKm,
   isValidCoordinate,
 } from '../../../utils/trackingMapGeometry';
+import { isTrackableBooking } from '../../../utils/formatters';
 
 export default function WorkerLiveTrackingScreen() {
   const { id: bookingId } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
 
   const [booking, setBooking] = useState<any>(null);
+  const [trackingEligible, setTrackingEligible] = useState(false);
   const [currentCoords, setCurrentCoords] = useState<{
     latitude: number;
     longitude: number;
@@ -54,6 +56,7 @@ export default function WorkerLiveTrackingScreen() {
 
   const socketRef = useRef<Socket | null>(null);
   const locationSubRef = useRef<Location.LocationSubscription | null>(null);
+  const trackingEligibleRef = useRef(false);
 
   const openSettings = useCallback(async () => {
     try {
@@ -79,6 +82,9 @@ export default function WorkerLiveTrackingScreen() {
       if (res.data?.success) {
         const b = res.data.booking;
         setBooking(b);
+        const eligible = Boolean(res.data.trackingEnabled) && isTrackableBooking(b);
+        trackingEligibleRef.current = eligible;
+        setTrackingEligible(eligible);
 
         const addr = res.data.addressSnapshot;
         if (addr && isValidCoordinate(addr.latitude, addr.longitude)) {
@@ -87,7 +93,7 @@ export default function WorkerLiveTrackingScreen() {
           setCustomerCoords(null);
         }
 
-        const latestLocation = res.data.latestLocation;
+        const latestLocation = eligible ? res.data.latestLocation : null;
         if (
           latestLocation &&
           isValidCoordinate(latestLocation.latitude, latestLocation.longitude)
@@ -100,8 +106,7 @@ export default function WorkerLiveTrackingScreen() {
           setLastBroadcastTime(null);
         }
 
-        // If booking is already finished/cancelled, stop GPS tracking
-        if (['COMPLETED', 'CANCELLED', 'REJECTED'].includes(b.bookingStatus || b.status)) {
+        if (!eligible) {
           stopGpsSharing();
         }
       }
@@ -125,6 +130,7 @@ export default function WorkerLiveTrackingScreen() {
 
   // ── 2. Broadcast Location Helper ────────────────────────────────────
   const sendLocationPing = async (coords: Location.LocationObjectCoords) => {
+    if (!trackingEligibleRef.current) return;
     if (!isValidCoordinate(coords.latitude, coords.longitude)) {
       console.log('[GPS_REJECTED_INVALID_COORDS]', coords);
       return;
@@ -176,6 +182,7 @@ export default function WorkerLiveTrackingScreen() {
 
   // ── 3. Start GPS Watcher ───────────────────────────────────────────
   const startGpsSharing = async () => {
+    if (!trackingEligibleRef.current) return;
     try {
       console.log('[LOCATION_SERVICES_CHECK]');
       const isGpsEnabled = await Location.hasServicesEnabledAsync();
@@ -327,6 +334,15 @@ export default function WorkerLiveTrackingScreen() {
         });
         setLastBroadcastTime(Number.isNaN(timestamp.getTime()) ? null : timestamp);
       });
+
+      socketInstance.on('booking:updated', (updatedBooking: any) => {
+        if (!updatedBooking || String(updatedBooking.id || updatedBooking._id) !== String(bookingId)) return;
+        setBooking(updatedBooking);
+        const eligible = isTrackableBooking(updatedBooking);
+        trackingEligibleRef.current = eligible;
+        setTrackingEligible(eligible);
+        if (!eligible) stopGpsSharing();
+      });
     };
 
     initSocket();
@@ -367,6 +383,21 @@ export default function WorkerLiveTrackingScreen() {
           icon="navigate-outline"
           title={errorState === 'NOT_FOUND' ? 'Job Not Found' : 'Access Restricted'}
           description={errorMessage}
+          actionTitle="Go Back"
+          onAction={() => router.back()}
+        />
+      </View>
+    );
+  }
+
+  if (booking && !trackingEligible) {
+    return (
+      <View style={styles.container}>
+        <MobileHeader title="GPS Sharing" showBack />
+        <EmptyState
+          icon="checkmark-circle-outline"
+          title="Live Tracking Unavailable"
+          description="Live GPS sharing is available only while this service is active."
           actionTitle="Go Back"
           onAction={() => router.back()}
         />

@@ -112,6 +112,10 @@ export const BookingDetailsPage = () => {
     const baseRupees = booking.baseAmount ? (booking.baseAmount > 1000 ? (booking.baseAmount / 100).toFixed(0) : booking.baseAmount) : '700';
     const platformRupees = booking.platformFee ? (booking.platformFee > 1000 ? (booking.platformFee / 100).toFixed(0) : booking.platformFee) : '49';
     const durationHours = booking.durationMinutes ? Math.round(booking.durationMinutes / 60) : 2;
+    const trackingEligible = ['PAID', 'ACCEPTED', 'CONFIRMED', 'WORKER_EN_ROUTE', 'ARRIVED', 'STARTED', 'IN_PROGRESS']
+        .includes(booking.bookingStatus) &&
+        !booking.completedAt &&
+        !['FAILED', 'EXPIRED', 'REFUNDED'].includes(booking.paymentStatus);
 
     return (
         <div className="min-h-screen bg-[#FAF6F0] text-[#1C1917] font-sans pb-20">
@@ -128,13 +132,15 @@ export const BookingDetailsPage = () => {
                         Back to Dashboard
                     </button>
 
-                    <Link
-                        to={`/booking/${id}/tracking`}
-                        className="inline-flex items-center gap-2 text-xs font-bold text-white bg-[#F97316] hover:bg-orange-600 px-4 py-2 rounded-xl shadow-sm transition-all cursor-pointer"
-                    >
-                        <Compass className="w-4 h-4" />
-                        Live GPS Tracking
-                    </Link>
+                    {trackingEligible && (
+                        <Link
+                            to={`/booking/${id}/tracking`}
+                            className="inline-flex items-center gap-2 text-xs font-bold text-white bg-[#F97316] hover:bg-orange-600 px-4 py-2 rounded-xl shadow-sm transition-all cursor-pointer"
+                        >
+                            <Compass className="w-4 h-4" />
+                            Live GPS Tracking
+                        </Link>
+                    )}
                 </div>
 
                 {/* Primary Card */}

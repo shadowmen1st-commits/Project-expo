@@ -40,6 +40,7 @@ export const LiveTrackingPage = () => {
     const { user } = useAuth();
 
     const [booking, setBooking] = useState(null);
+    const [trackingEnabled, setTrackingEnabled] = useState(false);
     const [workerLocation, setWorkerLocation] = useState(null);
     const [customerCoords, setCustomerCoords] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -53,6 +54,7 @@ export const LiveTrackingPage = () => {
     const socketRef = useRef(null);
     const pollingTimerRef = useRef(null);
     const watchPositionIdRef = useRef(null);
+    const trackingEnabledRef = useRef(false);
 
     // ── 1. Fetch initial booking & tracking data ──────────────────────
     const fetchTrackingData = useCallback(async (isSilent = false) => {
@@ -66,11 +68,26 @@ export const LiveTrackingPage = () => {
             if (res.data?.success) {
                 const b = res.data.booking;
                 setBooking(b);
+                const eligible = Boolean(res.data.trackingEnabled) &&
+                    ['PAID', 'ASSIGNED', 'ACCEPTED', 'CONFIRMED', 'WORKER_EN_ROUTE', 'EN_ROUTE', 'ARRIVED', 'STARTED', 'IN_PROGRESS']
+                        .includes(String(b.bookingStatus || b.status || '').toUpperCase()) &&
+                    !b.completedAt &&
+                    !['FAILED', 'EXPIRED', 'REFUNDED'].includes(String(b.paymentStatus || '').toUpperCase());
+                trackingEnabledRef.current = eligible;
+                setTrackingEnabled(eligible);
 
                 // Set initial worker location if available
-                if (res.data.latestLocation) {
+                if (eligible && res.data.latestLocation) {
                     setWorkerLocation(res.data.latestLocation);
                     setLastPingTime(new Date(res.data.latestLocation.timestamp || Date.now()));
+                } else {
+                    setWorkerLocation(null);
+                    setLastPingTime(null);
+                }
+                if (!eligible) {
+                    stopSharingGps();
+                    if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
+                    socketRef.current?.disconnect();
                 }
 
                 // Resolve customer destination coordinates
@@ -101,7 +118,7 @@ export const LiveTrackingPage = () => {
 
     // ── 2. Poll for latest worker location (8-second fallback) ────────
     const pollWorkerLocation = useCallback(async () => {
-        if (!bookingId) return;
+        if (!bookingId || !trackingEnabledRef.current) return;
         try {
             const res = await api.get(`/v1/bookings/${bookingId}/location`);
             if (res.data?.success && res.data.location) {
@@ -115,6 +132,7 @@ export const LiveTrackingPage = () => {
 
     // ── 3. Worker: Share Live GPS Position ─────────────────────────────
     const startSharingGps = () => {
+        if (!trackingEnabledRef.current) return;
         if (!navigator.geolocation) {
             setGpsError('Geolocation is not supported by your browser.');
             return;
@@ -124,6 +142,10 @@ export const LiveTrackingPage = () => {
 
         watchPositionIdRef.current = navigator.geolocation.watchPosition(
             async (position) => {
+                if (!trackingEnabledRef.current) {
+                    stopSharingGps();
+                    return;
+                }
                 const { latitude, longitude, heading, speed, accuracy } = position.coords;
                 const locData = {
                     latitude,
@@ -202,7 +224,7 @@ export const LiveTrackingPage = () => {
         });
 
         socket.on('location:updated', (payload) => {
-            if (payload && String(payload.bookingId) === String(bookingId)) {
+            if (trackingEnabledRef.current && payload && String(payload.bookingId) === String(bookingId)) {
                 setWorkerLocation({
                     latitude: payload.latitude,
                     longitude: payload.longitude,
@@ -212,6 +234,24 @@ export const LiveTrackingPage = () => {
                     timestamp: payload.timestamp || new Date(),
                 });
                 setLastPingTime(new Date(payload.timestamp || Date.now()));
+            }
+        });
+
+        socket.on('booking:updated', (updatedBooking) => {
+            if (!updatedBooking || String(updatedBooking.id || updatedBooking._id) !== String(bookingId)) return;
+            setBooking(updatedBooking);
+            const eligible = ['PAID', 'ASSIGNED', 'ACCEPTED', 'CONFIRMED', 'WORKER_EN_ROUTE', 'EN_ROUTE', 'ARRIVED', 'STARTED', 'IN_PROGRESS']
+                .includes(String(updatedBooking.bookingStatus || updatedBooking.status || '').toUpperCase()) &&
+                !updatedBooking.completedAt &&
+                !['FAILED', 'EXPIRED', 'REFUNDED'].includes(String(updatedBooking.paymentStatus || '').toUpperCase());
+            trackingEnabledRef.current = eligible;
+            setTrackingEnabled(eligible);
+            if (!eligible) {
+                setWorkerLocation(null);
+                setLastPingTime(null);
+                stopSharingGps();
+                if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
+                socket.disconnect();
             }
         });
 
@@ -297,6 +337,24 @@ export const LiveTrackingPage = () => {
                             <span>Retry</span>
                         </button>
                     </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (booking && !trackingEnabled) {
+        return (
+            <div className="min-h-screen bg-[#FFFDF5] flex items-center justify-center p-6 text-[#111827]">
+                <div className="max-w-md w-full bg-white border border-[#FEF3C7] rounded-3xl p-6 shadow-xl text-center space-y-4">
+                    <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+                    <h2 className="text-base font-bold text-[#1C1917]">Live Tracking Unavailable</h2>
+                    <p className="text-sm text-[#78716C]">Live tracking is available only while the service is active.</p>
+                    <button
+                        onClick={() => navigate(`/booking/${bookingId}`)}
+                        className="px-5 py-2.5 bg-[#F97316] text-white rounded-xl font-bold"
+                    >
+                        View Booking Details
+                    </button>
                 </div>
             </div>
         );

@@ -1,3 +1,5 @@
+import { getCanonicalBookingStatus } from './bookingLifecycle.js';
+
 /**
  * Safe DTO transformations to prevent private data leakage
  */
@@ -28,6 +30,7 @@ export const toSafeBookingDTO = (booking) => {
     if (!booking) return null;
     const b = booking.toObject ? booking.toObject() : booking;
     const bookingId = (b._id || b.id)?.toString();
+    const bookingStatus = getCanonicalBookingStatus(b);
 
     const customer = b.customerId && typeof b.customerId === 'object' ? toSafeUserDTO(b.customerId) : b.customerId;
     const worker = b.workerId && typeof b.workerId === 'object' ? toSafeUserDTO(b.workerId) : b.workerId;
@@ -80,7 +83,8 @@ export const toSafeBookingDTO = (booking) => {
         currency: b.currency || 'INR',
 
         // Statuses
-        bookingStatus: b.bookingStatus,
+        bookingStatus,
+        status: bookingStatus,
         paymentStatus: b.paymentStatus,
         escrowStatus: b.escrowStatus,
         cashCollectedAt: b.cashCollectedAt,

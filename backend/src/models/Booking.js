@@ -101,6 +101,9 @@ const bookingSchema = new Schema(
             quoteId: Schema.Types.ObjectId,
         },
 
+        status: { type: String },
+        serviceStatus: { type: String },
+        serviceProgress: { type: Schema.Types.Mixed },
         bookingStatus: {
             type: String,
             enum: [

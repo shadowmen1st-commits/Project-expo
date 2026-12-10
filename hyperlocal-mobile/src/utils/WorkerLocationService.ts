@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import axios from 'axios';
 import { API_BASE_URL } from '../config/api';
+import { isTrackableBooking } from './formatters';
 
 export const WORKER_BACKGROUND_LOCATION_TASK = 'WORKER_BACKGROUND_LOCATION_TASK';
 const STORAGE_KEY_ACTIVE_TRACKING = '@jobnest_active_worker_tracking';
@@ -222,11 +223,10 @@ export const WorkerLocationService = {
         return;
       }
 
-      const activeTrackingStatuses = ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'IN_PROGRESS', 'ARRIVED', 'STARTED'];
       const activeBooking = activeBookings.find(
         (b: any) =>
           b &&
-          activeTrackingStatuses.includes(b.bookingStatus || b.status) &&
+          isTrackableBooking(b) &&
           (b.workerId?._id === workerId || b.workerId === workerId || b.worker?._id === workerId || b.worker === workerId)
       );
 

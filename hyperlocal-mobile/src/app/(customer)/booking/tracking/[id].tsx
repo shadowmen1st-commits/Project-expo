@@ -23,6 +23,7 @@ import api, { API_BASE_URL, SOCKET_BASE_URL } from '../../../../config/api';
 import { storage } from '../../../../utils/storage';
 import { useLocation, isValidCoordinate } from '../../../../hooks/useLocation';
 import { colors, spacing, typography, radius, shadows } from '../../../../theme';
+import { isTrackableBooking } from '../../../../utils/formatters';
 
 const { width } = Dimensions.get('window');
 
@@ -61,6 +62,7 @@ export default function CustomerLiveTrackingScreen() {
   } = useLocation(true);
 
   const [booking, setBooking] = useState<any>(null);
+  const [trackingEnabled, setTrackingEnabled] = useState(false);
   const [workerLocation, setWorkerLocation] = useState<{
     latitude: number;
     longitude: number;
@@ -80,6 +82,7 @@ export default function CustomerLiveTrackingScreen() {
 
   const socketRef = useRef<Socket | null>(null);
   const pollingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const trackingEnabledRef = useRef(false);
 
   // ── 1. Fetch Tracking Info from Backend ─────────────────────────────
   const fetchTracking = useCallback(async (isSilent = false) => {
@@ -93,10 +96,16 @@ export default function CustomerLiveTrackingScreen() {
       if (res.data?.success) {
         const b = res.data.booking;
         setBooking(b);
+        const eligible = Boolean(res.data.trackingEnabled) && isTrackableBooking(b);
+        trackingEnabledRef.current = eligible;
+        setTrackingEnabled(eligible);
 
-        if (res.data.latestLocation && isValidCoordinate(res.data.latestLocation.latitude, res.data.latestLocation.longitude)) {
+        if (eligible && res.data.latestLocation && isValidCoordinate(res.data.latestLocation.latitude, res.data.latestLocation.longitude)) {
           setWorkerLocation(res.data.latestLocation);
           setLastPingTime(new Date(res.data.latestLocation.timestamp || Date.now()));
+        } else {
+          setWorkerLocation(null);
+          setLastPingTime(null);
         }
 
         const addr = res.data.addressSnapshot;
@@ -128,7 +137,7 @@ export default function CustomerLiveTrackingScreen() {
 
   // ── 2. 8-Second Location Fallback Polling ──────────────────────────
   const pollLocation = useCallback(async () => {
-    if (!bookingId) return;
+    if (!bookingId || !trackingEnabledRef.current) return;
     try {
       const res = await api.get(`/bookings/${bookingId}/location`);
       if (res.data?.success && res.data.location && isValidCoordinate(res.data.location.latitude, res.data.location.longitude)) {
@@ -144,7 +153,10 @@ export default function CustomerLiveTrackingScreen() {
   useEffect(() => {
     console.log('[TRACKING_SCREEN]', { bookingId });
     fetchTracking();
+  }, [bookingId, fetchTracking]);
 
+  useEffect(() => {
+    if (!bookingId || !trackingEnabled) return;
     let socketInstance: Socket | null = null;
     const initSocket = async () => {
       const socketUrl = SOCKET_BASE_URL;
@@ -194,6 +206,18 @@ export default function CustomerLiveTrackingScreen() {
           setLastPingTime(new Date(payload.timestamp || Date.now()));
         }
       });
+
+      socketInstance.on('booking:updated', (updatedBooking: any) => {
+        if (!updatedBooking || String(updatedBooking.id || updatedBooking._id) !== String(bookingId)) return;
+        setBooking(updatedBooking);
+        const eligible = isTrackableBooking(updatedBooking);
+        trackingEnabledRef.current = eligible;
+        setTrackingEnabled(eligible);
+        if (!eligible) {
+          setWorkerLocation(null);
+          setLastPingTime(null);
+        }
+      });
     };
 
     initSocket();
@@ -209,7 +233,7 @@ export default function CustomerLiveTrackingScreen() {
         socketInstance.disconnect();
       }
     };
-  }, [bookingId, fetchTracking, pollLocation]);
+  }, [bookingId, trackingEnabled, pollLocation]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -248,6 +272,21 @@ export default function CustomerLiveTrackingScreen() {
           icon={errorState === 'FORBIDDEN' ? 'lock-closed-outline' : 'navigate-outline'}
           title={errorState === 'NOT_FOUND' ? 'Tracking Not Ready' : 'Access Restricted'}
           description={errorMessage}
+          actionTitle="Go Back"
+          onAction={() => router.back()}
+        />
+      </View>
+    );
+  }
+
+  if (booking && !trackingEnabled) {
+    return (
+      <View style={styles.container}>
+        <MobileHeader title="Live Tracking" showBack />
+        <EmptyState
+          icon="checkmark-circle-outline"
+          title="Live Tracking Unavailable"
+          description="Live tracking is available only while the service is active."
           actionTitle="Go Back"
           onAction={() => router.back()}
         />

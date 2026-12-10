@@ -1088,7 +1088,7 @@ export const CustomerHome = () => {
                                                     Chat
                                                 </button>
                                             )}
-                                            {['PAID','ACCEPTED','CONFIRMED','WORKER_EN_ROUTE','ARRIVED','STARTED','COMPLETION_REQUESTED','COMPLETED'].includes(b.bookingStatus) && (
+                                            {['PAID','ACCEPTED','CONFIRMED','WORKER_EN_ROUTE','ARRIVED','STARTED'].includes(b.bookingStatus) && (
                                                 <button
                                                     onClick={() => navigate(`/booking/${b.id}/tracking`)}
                                                     className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] py-1.5 rounded-lg flex items-center justify-center gap-1 cursor-pointer transition shadow-sm"

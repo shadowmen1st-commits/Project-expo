@@ -4,17 +4,11 @@ import Booking from '../models/Booking.js';
 import ServiceCategory from '../models/ServiceCategory.js';
 import User from '../models/User.js';
 import PricingService from './PricingService.js';
-
-const ACTIVE_BOOKING_STATUSES = [
-    'REQUESTED',
-    'PAYMENT_PENDING',
-    'PAID',
-    'ACCEPTED',
-    'CONFIRMED',
-    'WORKER_EN_ROUTE',
-    'STARTED',
-    'COMPLETION_REQUESTED',
-];
+import {
+    getAvailabilityBlockingBookingQuery,
+    getCanonicalBookingStatus,
+    getInProgressBookingQuery,
+} from '../utils/bookingLifecycle.js';
 
 const isValidCoordinate = (latitude, longitude) =>
     Number.isFinite(latitude) &&
@@ -350,7 +344,7 @@ export class AvailabilityService {
                 ? {
                       $or: [
                           { bookingType: 'INSTANT' },
-                          { bookingStatus: { $in: ['ACCEPTED', 'WORKER_EN_ROUTE', 'STARTED', 'COMPLETION_REQUESTED'] } },
+                          getInProgressBookingQuery(),
                           {
                               scheduledStart: { $lt: bufferedEnd },
                               scheduledEnd: { $gt: bufferedStart },
@@ -370,19 +364,7 @@ export class AvailabilityService {
                         { workerId: workerProfile._id }
                     ],
                 },
-                {
-                    bookingStatus: { $in: ACTIVE_BOOKING_STATUSES },
-                },
-                {
-                    paymentStatus: { $ne: 'FAILED' },
-                },
-                {
-                    $or: [
-                        { expiresAt: { $exists: false } },
-                        { expiresAt: null },
-                        { expiresAt: { $gt: now } },
-                    ],
-                },
+                getAvailabilityBlockingBookingQuery(now),
                 activeOverlapOrInstantCondition,
             ],
         });
@@ -598,16 +580,7 @@ export class AvailabilityService {
                         { workerId: workerProfile._id },
                     ],
                 },
-                {
-                    bookingStatus: { $in: ACTIVE_BOOKING_STATUSES },
-                },
-                {
-                    $or: [
-                        { expiresAt: { $exists: false } },
-                        { expiresAt: null },
-                        { expiresAt: { $gt: now } },
-                    ],
-                },
+                getAvailabilityBlockingBookingQuery(now),
             ],
             scheduledStart: { $lt: new Date(lastEnd.getTime() + bufferMs) },
             scheduledEnd: { $gt: new Date(firstStart.getTime() - bufferMs) },
@@ -721,22 +694,19 @@ export class AvailabilityService {
         const windowEnd = new Date(now.getTime() + 2 * 60 * 60 * 1000);
         const defaultBufferMs = 30 * 60 * 1000;
         const activeBookings = await Booking.find({
-            workerId: { $in: cleanIds },
-            bookingStatus: { $in: ACTIVE_BOOKING_STATUSES },
-            paymentStatus: { $ne: 'FAILED' },
-            $or: [
-                { expiresAt: { $exists: false } },
-                { expiresAt: null },
-                { expiresAt: { $gt: now } },
+            $and: [
+                { workerId: { $in: cleanIds } },
+                getAvailabilityBlockingBookingQuery(now),
             ],
-        }).select('workerId bookingType bookingStatus scheduledStart scheduledEnd');
+        }).select('workerId bookingType bookingStatus status serviceStatus serviceProgress completedAt paymentStatus expiresAt scheduledStart scheduledEnd');
 
         for (const booking of activeBookings) {
             const bStart = booking.scheduledStart ? new Date(booking.scheduledStart).getTime() : 0;
             const bEnd = booking.scheduledEnd ? new Date(booking.scheduledEnd).getTime() : 0;
+            const bookingStatus = getCanonicalBookingStatus(booking, now);
             const isInstantOrInProgress =
                 booking.bookingType === 'INSTANT' ||
-                ['ACCEPTED', 'WORKER_EN_ROUTE', 'STARTED', 'COMPLETION_REQUESTED'].includes(booking.bookingStatus);
+                ['ACCEPTED', 'CONFIRMED', 'WORKER_EN_ROUTE', 'ARRIVED', 'STARTED', 'IN_PROGRESS'].includes(bookingStatus);
             const overlapsNow =
                 bStart < windowEnd.getTime() + defaultBufferMs &&
                 bEnd > now.getTime() - defaultBufferMs;

@@ -6,6 +6,7 @@ import { recordTransaction } from './ledger.js';
 import LedgerPostingService from './payments/LedgerPostingService.js';
 import { emitToUser, emitToRoom } from '../socketServer.js';
 import { toSafeBookingDTO } from '../utils/dto.js';
+import { syncLegacyBookingStatuses } from '../utils/bookingLifecycle.js';
 
 // Strict transition matrix per spec
 const ALLOWED_TRANSITIONS = {
@@ -186,6 +187,7 @@ export class BookingStatusTransitionService {
             booking.escrowStatus = 'REFUNDED';
         }
 
+        syncLegacyBookingStatuses(booking);
         await booking.save();
 
         // 5. Create Immutable Audit Log

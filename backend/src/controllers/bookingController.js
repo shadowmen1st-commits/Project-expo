@@ -26,6 +26,12 @@ import ServiceCategory from '../models/ServiceCategory.js';
 import ServiceSubcategory from '../models/ServiceSubcategory.js';
 import { getWorkerServiceCategoryIds } from '../utils/workerServiceCategories.js';
 import { toSafeBookingDTO } from '../utils/dto.js';
+import {
+    getBookingStatusFilter,
+    getCanonicalBookingStatus,
+    getTrackingBookingQuery,
+    isBookingTrackingEligible,
+} from '../utils/bookingLifecycle.js';
 
 /**
  * Check Worker Availability & Calculate Price Preview
@@ -1076,10 +1082,13 @@ export const getCustomerBookings = async (req, res, next) => {
             ? {}
             : { customerId: user.userId };
 
-        if (status && status !== 'ALL') query.bookingStatus = status;
+        const statusFilter = getBookingStatusFilter(status);
+        const customerFilter = Object.keys(statusFilter).length
+            ? { $and: [query, statusFilter] }
+            : query;
 
         const skip = (Number(page) - 1) * Number(limit);
-        const bookings = await Booking.find(query)
+        const bookings = await Booking.find(customerFilter)
             .populate('customerId', 'name phone email profileImage')
             .populate('workerId', 'name phone email profileImage')
             .populate('serviceCategoryId', 'name icon description')
@@ -1087,7 +1096,7 @@ export const getCustomerBookings = async (req, res, next) => {
             .skip(skip)
             .limit(Number(limit));
 
-        const total = await Booking.countDocuments(query);
+        const total = await Booking.countDocuments(customerFilter);
         res.status(200).json({
             success: true,
             bookings: bookings.map(toSafeBookingDTO),
@@ -1137,13 +1146,8 @@ export const getWorkerBookings = async (req, res, next) => {
             }
         }
 
-        if (status && status !== 'ALL') {
-            if (query.$or) {
-                query = { $and: [query, { bookingStatus: status }] };
-            } else {
-                query.bookingStatus = status;
-            }
-        }
+        const statusFilter = getBookingStatusFilter(status);
+        if (Object.keys(statusFilter).length) query = { $and: [query, statusFilter] };
 
         const skip = (Number(page) - 1) * Number(limit);
         const bookings = await Booking.find(query)
@@ -1343,8 +1347,7 @@ export const getAdminLiveTracking = async (req, res, next) => {
     }
 
     try {
-        const activeStatuses = ['WORKER_EN_ROUTE', 'IN_PROGRESS', 'CONFIRMED', 'PAID', 'ARRIVED', 'STARTED'];
-        const activeBookings = await Booking.find({ bookingStatus: { $in: activeStatuses } })
+        const activeBookings = await Booking.find(getTrackingBookingQuery())
             .populate('customerId', 'name email phone profileImage')
             .populate('workerId', 'name email phone profileImage')
             .populate('serviceCategoryId', 'name icon description')
@@ -1966,31 +1969,31 @@ export const getBookingTracking = async (req, res, next) => {
             return res.status(403).json({ success: false, statusCode: 403, message: 'Access denied to this booking tracking.' });
         }
 
-        // Get latest location ping
-        const latestLocationDoc = await BookingLocation.findOne({ bookingId: booking._id }).sort({ createdAt: -1 });
-        
+        const trackingEnabled = isBookingTrackingEligible(booking);
         let latestLocation = null;
-        if (latestLocationDoc) {
-            latestLocation = {
-                latitude: latestLocationDoc.latitude,
-                longitude: latestLocationDoc.longitude,
-                heading: latestLocationDoc.heading,
-                speed: latestLocationDoc.speed,
-                accuracy: latestLocationDoc.accuracy,
-                timestamp: latestLocationDoc.timestamp || latestLocationDoc.createdAt,
-            };
-        } else {
-            // Fallback to worker profile location if available
-            const workerProf = await WorkerProfile.findOne({ userId: booking.workerId?._id || booking.workerId });
-            if (workerProf && workerProf.location?.coordinates?.length === 2) {
+        if (trackingEnabled) {
+            const latestLocationDoc = await BookingLocation.findOne({ bookingId: booking._id }).sort({ createdAt: -1 });
+            if (latestLocationDoc) {
                 latestLocation = {
-                    longitude: workerProf.location.coordinates[0],
-                    latitude: workerProf.location.coordinates[1],
-                    heading: 0,
-                    speed: 0,
-                    accuracy: 10,
-                    timestamp: workerProf.updatedAt || new Date(),
+                    latitude: latestLocationDoc.latitude,
+                    longitude: latestLocationDoc.longitude,
+                    heading: latestLocationDoc.heading,
+                    speed: latestLocationDoc.speed,
+                    accuracy: latestLocationDoc.accuracy,
+                    timestamp: latestLocationDoc.timestamp || latestLocationDoc.createdAt,
                 };
+            } else {
+                const workerProf = await WorkerProfile.findOne({ userId: booking.workerId?._id || booking.workerId });
+                if (workerProf && workerProf.location?.coordinates?.length === 2) {
+                    latestLocation = {
+                        longitude: workerProf.location.coordinates[0],
+                        latitude: workerProf.location.coordinates[1],
+                        heading: 0,
+                        speed: 0,
+                        accuracy: 10,
+                        timestamp: workerProf.updatedAt || new Date(),
+                    };
+                }
             }
         }
 
@@ -2000,7 +2003,7 @@ export const getBookingTracking = async (req, res, next) => {
             serviceAddress: booking.serviceAddress,
             addressSnapshot: booking.addressSnapshot,
             latestLocation,
-            trackingEnabled: ['PAID', 'ACCEPTED', 'CONFIRMED', 'WORKER_EN_ROUTE', 'ARRIVED', 'STARTED', 'COMPLETION_REQUESTED', 'COMPLETED'].includes(booking.bookingStatus),
+            trackingEnabled,
         });
     } catch (err) {
         next(err);
@@ -2031,13 +2034,11 @@ export const updateWorkerLocation = async (req, res, next) => {
             return res.status(403).json({ success: false, statusCode: 403, message: 'Only the assigned worker can update location.' });
         }
 
-        // Reject location updates for bookings in a terminal state
-        const ACTIVE_BOOKING_STATUSES = ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'IN_PROGRESS', 'ARRIVED', 'STARTED', 'COMPLETION_REQUESTED'];
-        if (!ACTIVE_BOOKING_STATUSES.includes(booking.bookingStatus)) {
+        if (!isBookingTrackingEligible(booking)) {
             return res.status(400).json({
                 success: false,
                 statusCode: 400,
-                message: `Location updates are not accepted for bookings with status '${booking.bookingStatus}'.`,
+                message: `Location updates are not accepted for bookings with status '${getCanonicalBookingStatus(booking)}'.`,
             });
         }
 
@@ -2142,12 +2143,11 @@ export const getWorkerLocation = async (req, res, next) => {
             return res.status(403).json({ success: false, statusCode: 403, message: 'Access denied.' });
         }
 
-        // Privacy rule: Expose worker location to customer ONLY when booking is in active tracking status
-        if (isCustomer && !['CONFIRMED', 'PAID', 'ACCEPTED', 'WORKER_EN_ROUTE', 'ARRIVED', 'STARTED', 'COMPLETION_REQUESTED', 'COMPLETED'].includes(booking.bookingStatus)) {
+        if (!isBookingTrackingEligible(booking)) {
             return res.status(200).json({
                 success: true,
                 location: null,
-                message: 'Live tracking will be active once service is confirmed.'
+                message: 'Live tracking is unavailable for this booking status.',
             });
         }
 
