@@ -8,6 +8,7 @@ import WorkerAssignment from '../models/WorkerAssignment.js';
 import Booking from '../models/Booking.js';
 import BookingLocation from '../models/BookingLocation.js';
 import ServiceCategory from '../models/ServiceCategory.js';
+import ServiceSubcategory from '../models/ServiceSubcategory.js';
 import { getWorkerServiceCategoryIds } from '../utils/workerServiceCategories.js';
 import Notification from '../models/Notification.js';
 import AuditLog from '../models/AuditLog.js';
@@ -30,6 +31,7 @@ export const submitOnboarding = async (req, res, next) => {
         const validatedData = workerOnboardingSchema.parse(req.body);
         const {
             serviceCategoryIds,
+            serviceSubcategoryIds,
             skills,
             experienceYears,
             bio,
@@ -57,6 +59,23 @@ export const submitOnboarding = async (req, res, next) => {
                 message: 'Select only existing active service categories.',
             });
         }
+        const subcategoryIds = [...new Set((serviceSubcategoryIds || []).map(String))];
+        if (subcategoryIds.length > 0) {
+            const activeSubcategoryCount = await ServiceSubcategory.countDocuments({
+                _id: { $in: subcategoryIds },
+                categoryId: { $in: categoryIds },
+                status: 'ACTIVE',
+                isActive: true,
+                deletedAt: null,
+            });
+            if (activeSubcategoryCount !== subcategoryIds.length) {
+                return res.status(400).json({
+                    success: false,
+                    errorCode: 'SERVICE_SUBCATEGORY_NOT_ALLOWED',
+                    message: 'Select only active subcategories under your selected service categories.',
+                });
+            }
+        }
 
         let profile = await WorkerProfile.findOne({ userId: user.userId });
         if (!profile) {
@@ -66,6 +85,18 @@ export const submitOnboarding = async (req, res, next) => {
             });
         }
         profile.serviceCategoryIds = categoryIds;
+        if (serviceSubcategoryIds !== undefined) {
+            profile.serviceSubcategoryIds = subcategoryIds;
+        } else if (profile.serviceSubcategoryIds?.length) {
+            const retainedSubcategories = await ServiceSubcategory.find({
+                _id: { $in: profile.serviceSubcategoryIds },
+                categoryId: { $in: categoryIds },
+                status: 'ACTIVE',
+                isActive: true,
+                deletedAt: null,
+            }).select('_id');
+            profile.serviceSubcategoryIds = retainedSubcategories.map(item => item._id);
+        }
         if (!profile.primaryServiceCategoryId || !categoryIds.some(id => String(id) === String(profile.primaryServiceCategoryId))) {
             profile.primaryServiceCategoryId = categoryIds[0];
         }
@@ -589,7 +620,7 @@ export const getWorkerServiceCategories = async (req, res, next) => {
         const workerObjectId = new mongoose.Types.ObjectId(workerId);
         const profile = await WorkerProfile.findOne({
             $or: [{ userId: workerObjectId }, { _id: workerObjectId }],
-        }).select('serviceCategoryIds serviceIds primaryServiceCategoryId');
+        }).select('serviceCategoryIds serviceIds primaryServiceCategoryId serviceSubcategoryIds');
         if (!profile) {
             return res.status(404).json({
                 success: false,
@@ -609,7 +640,22 @@ export const getWorkerServiceCategories = async (req, res, next) => {
             }).select('_id name description icon image slug price durationHours minimumBookingDuration sortOrder')
                 .sort({ sortOrder: 1, name: 1 });
 
-        return res.status(200).json({ success: true, workerId, categories });
+        const activeSubcategories = !profile.serviceSubcategoryIds?.length
+            ? []
+            : await ServiceSubcategory.find({
+                _id: { $in: profile.serviceSubcategoryIds },
+                categoryId: { $in: categoryIds },
+                status: 'ACTIVE',
+                isActive: true,
+                deletedAt: null,
+            }).select('_id categoryId name description slug').sort({ name: 1 });
+
+        return res.status(200).json({
+            success: true,
+            workerId,
+            categories,
+            subcategoryIds: activeSubcategories.map(item => String(item._id)),
+        });
     } catch (error) {
         return next(error);
     }

@@ -233,6 +233,7 @@ export default function CreateBookingScreen() {
   const [categoryLoadError, setCategoryLoadError] = useState('');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(rawCategoryId || '');
   const [subcategories, setSubcategories] = useState<BookingSubcategory[]>([]);
+  const [offeredSubcategoryIds, setOfferedSubcategoryIds] = useState<string[]>([]);
   const [subcategoriesLoading, setSubcategoriesLoading] = useState(false);
   const [subcategoriesError, setSubcategoriesError] = useState('');
   const [selectedSubcategoryId, setSelectedSubcategoryId] = useState<string>(rawSubcategoryId || '');
@@ -416,10 +417,14 @@ export default function CreateBookingScreen() {
             ? serviceCategoriesRes.value.data.categories
             : [];
           setCategories(cats);
+          setOfferedSubcategoryIds(Array.isArray(serviceCategoriesRes.value.data.subcategoryIds)
+            ? serviceCategoriesRes.value.data.subcategoryIds.map(String)
+            : []);
           const requestedCategory = cats.find((item) => String(item._id || item.id) === rawCategoryId);
           setSelectedCategoryId(String(requestedCategory?._id || requestedCategory?.id || cats[0]?._id || cats[0]?.id || ''));
         } else {
           setCategories([]);
+          setOfferedSubcategoryIds([]);
           setCategoryLoadError(
             serviceCategoriesRes.status === 'rejected'
               ? serviceCategoriesRes.reason?.response?.data?.message || 'Unable to load this professional’s service categories.'
@@ -482,9 +487,11 @@ export default function CreateBookingScreen() {
         const list: BookingSubcategory[] = Array.isArray(response.data?.subcategories)
           ? response.data.subcategories
           : [];
-        setSubcategories(list);
+        const offeredIds = new Set(offeredSubcategoryIds);
+        const workerOptions = list.filter(item => offeredIds.has(String(item._id || item.id || '')));
+        setSubcategories(workerOptions);
         setSelectedSubcategoryId((current) =>
-          list.some((item) => String(item._id || item.id) === current) ? current : ''
+          workerOptions.some((item) => String(item._id || item.id) === current) ? current : ''
         );
       })
       .catch((error: any) => {
@@ -503,7 +510,7 @@ export default function CreateBookingScreen() {
       active = false;
       subcategoryRequestRef.current += 1;
     };
-  }, [categoryLoading, selectedCategoryId, selectedCategoryIsOffered]);
+  }, [categoryLoading, selectedCategoryId, selectedCategoryIsOffered, offeredSubcategoryIds]);
 
   const instantEstimatedDuration = selectedServiceCategory
     ? Math.max(
@@ -1087,6 +1094,7 @@ export default function CreateBookingScreen() {
       const payload = {
         workerId: String(effectiveWorkerId),
         serviceCategoryId: String(effectiveCatId),
+        subcategoryId: selectedSubcategoryId,
         scheduledStart: quotedStart,
         scheduledEnd: quotedEnd,
         bookingDate: finalDate,

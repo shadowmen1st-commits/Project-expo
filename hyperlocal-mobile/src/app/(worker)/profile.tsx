@@ -65,6 +65,7 @@ type WorkerProfile = {
   yearsOfExperience?: number;
   primaryServiceCategoryId?: string;
   serviceCategoryIds?: Array<string | { _id?: string; id?: string }>;
+  serviceSubcategoryIds?: Array<string | { _id?: string; id?: string }>;
   skills?: string[];
   languages?: string[];
   hourlyRate?: number;
@@ -87,6 +88,7 @@ type ProfileDraft = {
   state: string;
   postalCode: string;
   categoryIds: string[];
+  subcategoryIds: string[];
   skills: string;
   yearsOfExperience: string;
   hourlyRate: string;
@@ -96,6 +98,7 @@ type ProfileDraft = {
   availability: AvailabilitySlot[];
 };
 type ServiceCategory = { id: string; name: string };
+type ServiceSubcategory = { id: string; categoryId: string; name: string; description?: string };
 type PayoutAccount = {
   id: string;
   accountType: string;
@@ -182,6 +185,9 @@ const makeDraft = (profile: WorkerProfile | null, user: { name?: string; phone?:
     ).filter(Boolean),
     ...(profile?.primaryServiceCategoryId ? [profile.primaryServiceCategoryId] : []),
   ])],
+  subcategoryIds: [...new Set((profile?.serviceSubcategoryIds || []).map(subcategory =>
+    typeof subcategory === 'string' ? subcategory : String(subcategory._id || subcategory.id || '')
+  ).filter(Boolean))],
   skills: (profile?.skills || []).join(', '),
   yearsOfExperience: String(profile?.yearsOfExperience ?? ''),
   hourlyRate: profile?.hourlyRate ? String(Math.round(profile.hourlyRate / 100)) : '',
@@ -219,6 +225,9 @@ export default function WorkerProfileScreen() {
   const [draft, setDraft] = useState<ProfileDraft>(() => makeDraft(null, user));
   const [documents, setDocuments] = useState<WorkerDocument[]>([]);
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
+  const [availableSubcategories, setAvailableSubcategories] = useState<ServiceSubcategory[]>([]);
+  const [subcategoryLoadError, setSubcategoryLoadError] = useState('');
+  const [subcategoriesLoading, setSubcategoriesLoading] = useState(false);
   const [payoutAccounts, setPayoutAccounts] = useState<PayoutAccount[]>([]);
   const [categoryLoadError, setCategoryLoadError] = useState('');
   const [payoutLoadError, setPayoutLoadError] = useState('');
@@ -320,6 +329,48 @@ export default function WorkerProfileScreen() {
     void loadProfile();
   }, [loadProfile]));
 
+  useEffect(() => {
+    let active = true;
+    if (draft.categoryIds.length === 0) {
+      setAvailableSubcategories([]);
+      setDraft(current => ({ ...current, subcategoryIds: [] }));
+      setSubcategoryLoadError('');
+      setSubcategoriesLoading(false);
+      return () => { active = false; };
+    }
+
+    setSubcategoriesLoading(true);
+    setSubcategoryLoadError('');
+    Promise.all(draft.categoryIds.map(async categoryId => {
+      const response = await api.get(`/categories/${categoryId}/subcategories`);
+      const items: Array<Record<string, unknown>> = Array.isArray(response.data?.subcategories) ? response.data.subcategories : [];
+      const options: ServiceSubcategory[] = items.map(item => ({
+        id: String(item._id || item.id || ''),
+        categoryId: String(item.categoryId || categoryId),
+        name: String(item.name || ''),
+        description: typeof item.description === 'string' ? item.description : undefined,
+      }));
+      return options.filter(item => item.id && item.name);
+    })).then(results => {
+      if (!active) return;
+      const available = results.flat();
+      const validIds = new Set(available.map(item => item.id));
+      setAvailableSubcategories(available);
+      setDraft(current => ({
+        ...current,
+        subcategoryIds: current.subcategoryIds.filter(id => validIds.has(id)),
+      }));
+    }).catch(error => {
+      if (!active) return;
+      setAvailableSubcategories([]);
+      setSubcategoryLoadError(getApiErrorMessage(error, 'Active service options could not be loaded.'));
+    }).finally(() => {
+      if (active) setSubcategoriesLoading(false);
+    });
+
+    return () => { active = false; };
+  }, [draft.categoryIds]);
+
   const lockedForReview = ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile?.verificationStatus || '');
   const documentMap = useMemo(() => new Map(documents.map(doc => [doc.documentType, doc])), [documents]);
   const categoryNames = categories
@@ -339,6 +390,18 @@ export default function WorkerProfileScreen() {
       categoryIds: current.categoryIds.includes(categoryId)
         ? current.categoryIds.filter(id => id !== categoryId)
         : [...current.categoryIds, categoryId],
+      subcategoryIds: current.categoryIds.includes(categoryId)
+        ? current.subcategoryIds.filter(id => !availableSubcategories.some(option => option.id === id && option.categoryId === categoryId))
+        : current.subcategoryIds,
+    }));
+  };
+
+  const toggleDraftSubcategory = (subcategoryId: string) => {
+    setDraft(current => ({
+      ...current,
+      subcategoryIds: current.subcategoryIds.includes(subcategoryId)
+        ? current.subcategoryIds.filter(id => id !== subcategoryId)
+        : [...current.subcategoryIds, subcategoryId],
     }));
   };
 
@@ -487,6 +550,7 @@ export default function WorkerProfileScreen() {
       await api.put('/worker/verification/professional-details', {
         primaryServiceCategoryId: draft.categoryIds[0] || undefined,
         serviceCategoryIds: draft.categoryIds,
+        serviceSubcategoryIds: draft.subcategoryIds,
         skills: splitList(draft.skills),
         languages: splitList(draft.languages),
         hourlyRate: draft.hourlyRate.trim() ? Math.round(Number(draft.hourlyRate) * 100) : undefined,
@@ -1099,8 +1163,29 @@ export default function WorkerProfileScreen() {
                 </TouchableOpacity>
               ))}
               {!categories.length && <Text style={styles.helperText}>{categoryLoadError || 'No worker categories are available right now.'}</Text>}
+              <Text style={[styles.fieldLabel, { width: '100%', marginTop: 8 }]}>Specific services you provide</Text>
+              {subcategoriesLoading ? <ActivityIndicator size="small" color="#EA5800" /> : null}
+              {subcategoryLoadError ? <Text style={styles.helperText}>{subcategoryLoadError}</Text> : null}
+              {!subcategoriesLoading && !subcategoryLoadError && availableSubcategories.length === 0 ? (
+                <Text style={styles.helperText}>No active specific services are available under the selected categories.</Text>
+              ) : null}
+              {availableSubcategories.map(subcategory => {
+                const selected = draft.subcategoryIds.includes(subcategory.id);
+                return (
+                  <TouchableOpacity key={subcategory.id} style={[styles.categoryChip, selected && styles.categoryChipSelected]} onPress={() => toggleDraftSubcategory(subcategory.id)}>
+                    <Text style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>{subcategory.name}</Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
-          ) : <Text style={styles.readOnlyValue}>{categoryNames}</Text>}
+          ) : (
+            <>
+              <Text style={styles.readOnlyValue}>{categoryNames}</Text>
+              <Text style={styles.helperText}>
+                Specific services: {availableSubcategories.filter(item => draft.subcategoryIds.includes(item.id)).map(item => item.name).join(', ') || 'None selected'}
+              </Text>
+            </>
+          )}
           {field('Skills (comma separated)', 'skills', { placeholder: 'Repairs, installation, maintenance' })}
           {field('Years of experience', 'yearsOfExperience', { keyboardType: 'numeric', placeholder: 'e.g. 5' })}
           {field('Hourly rate (₹)', 'hourlyRate', { keyboardType: 'numeric', placeholder: 'e.g. 350' })}

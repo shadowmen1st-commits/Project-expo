@@ -37,6 +37,7 @@ import {
 import {
     createSubcategory,
     getAdminSubcategories,
+    archiveSubcategory,
     setSubcategoryStatus,
     updateSubcategory,
 } from '../controllers/subcategoryController.js';
@@ -83,6 +84,7 @@ router.get('/subcategories', requirePermission('categories.manage'), getAdminSub
 router.post('/subcategories', requirePermission('categories.manage'), createSubcategory);
 router.patch('/subcategories/:subcategoryId', requirePermission('categories.manage'), updateSubcategory);
 router.patch('/subcategories/:subcategoryId/status', requirePermission('categories.manage'), setSubcategoryStatus);
+router.patch('/subcategories/:subcategoryId/archive', requirePermission('categories.manage'), archiveSubcategory);
 router.post('/commissions', requirePermission('commissions.manage'), createCommissionRule);
 router.get('/commissions', requirePermission('commissions.manage'), getCommissionRules);
 

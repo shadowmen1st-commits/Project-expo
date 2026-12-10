@@ -9,8 +9,10 @@ import { startReplicaSetTestEnvironment, stopTestEnvironment, createTestApp } fr
 import { createCustomer, createApprovedWorker, createAdmin, createPricingConfiguration, createCommissionRule, authHeaderFor } from './helpers/testFixtures.js';
 import { seedClientCategories, CLIENT_SERVICE_CATEGORIES } from '../src/seed/seedClientCategories.js';
 import { seedEmergencyContacts, OFFICIAL_EMERGENCY_CONTACTS } from '../src/seed/seedEmergencyContacts.js';
+import { migrateServiceSubcategories } from '../src/scripts/migrateServiceSubcategories.js';
 import WorkerProfile from '../src/models/WorkerProfile.js';
 import ServiceCategory from '../src/models/ServiceCategory.js';
+import ServiceSubcategory from '../src/models/ServiceSubcategory.js';
 import Booking from '../src/models/Booking.js';
 
 let passed = 0;
@@ -40,13 +42,24 @@ async function main() {
         await createCommissionRule({ adminId: admin._id });
 
         await seedClientCategories();
+        await migrateServiceSubcategories();
         await seedEmergencyContacts();
 
         const seededCats = await ServiceCategory.find({ slug: { $in: CLIENT_SERVICE_CATEGORIES.map((c) => c.slug) } });
+        const seededSubcategories = await ServiceSubcategory.find({
+            categoryId: { $in: seededCats.map(category => category._id) },
+            status: 'ACTIVE',
+            isActive: true,
+        });
         const workerUser = await createApprovedWorker({ category: seededCats[0] });
         await WorkerProfile.findOneAndUpdate(
             { userId: workerUser._id },
-            { serviceCategoryIds: seededCats.map((c) => c._id), isOnline: true, isAvailable: true }
+            {
+                serviceCategoryIds: seededCats.map((c) => c._id),
+                serviceSubcategoryIds: seededSubcategories.map(subcategory => subcategory._id),
+                isOnline: true,
+                isAvailable: true,
+            }
         );
 
         let publicCats = [];
@@ -140,6 +153,7 @@ async function main() {
                     .send({
                         workerId: String(workerUser._id),
                         serviceCategoryId: String(catDoc._id),
+                        subcategoryId: String(catDoc.subcategories[0]._id),
                         subcategoryName: firstSub,
                         bookingType: 'SCHEDULED',
                         scheduledStart: start.toISOString(),

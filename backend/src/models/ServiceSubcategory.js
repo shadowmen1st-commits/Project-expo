@@ -7,8 +7,10 @@ const serviceSubcategorySchema = new Schema(
         normalizedName: { type: String, required: true, trim: true, lowercase: true },
         slug: { type: String, required: true, trim: true, lowercase: true },
         description: { type: String, trim: true, maxlength: 1000, default: '' },
-        status: { type: String, enum: ['ACTIVE', 'INACTIVE'], default: 'ACTIVE' },
+        status: { type: String, enum: ['ACTIVE', 'INACTIVE', 'ARCHIVED'], default: 'ACTIVE' },
         isActive: { type: Boolean, default: true },
+        deletedAt: { type: Date, default: null },
+        deletedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     },
     { timestamps: true }
 );

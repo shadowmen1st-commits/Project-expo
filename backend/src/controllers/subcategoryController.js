@@ -48,6 +48,7 @@ export const getActiveSubcategories = async (req, res, next) => {
             categoryId,
             status: 'ACTIVE',
             isActive: true,
+            deletedAt: null,
         }).sort({ name: 1 }).select('_id categoryId name description slug');
 
         return res.status(200).json({ success: true, subcategories });
@@ -140,6 +141,13 @@ export const updateSubcategory = async (req, res, next) => {
                 message: 'Subcategory was not found.',
             });
         }
+        if (subcategory.status === 'ARCHIVED') {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'SUBCATEGORY_ARCHIVED',
+                message: 'Archived subcategories cannot be edited.',
+            });
+        }
 
         const categoryId = data.categoryId || subcategory.categoryId;
         if (data.categoryId && !(await ServiceCategory.exists({ _id: categoryId }))) {
@@ -191,11 +199,7 @@ export const setSubcategoryStatus = async (req, res, next) => {
             });
         }
 
-        const subcategory = await ServiceSubcategory.findByIdAndUpdate(
-            subcategoryId,
-            { $set: { status, isActive: status === 'ACTIVE' } },
-            { new: true, runValidators: true }
-        );
+        const subcategory = await ServiceSubcategory.findById(subcategoryId);
         if (!subcategory) {
             return res.status(404).json({
                 success: false,
@@ -203,6 +207,54 @@ export const setSubcategoryStatus = async (req, res, next) => {
                 message: 'Subcategory was not found.',
             });
         }
+        if (subcategory.status === 'ARCHIVED') {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'SUBCATEGORY_ARCHIVED',
+                message: 'Archived subcategories cannot be reactivated.',
+            });
+        }
+        subcategory.status = status;
+        subcategory.isActive = status === 'ACTIVE';
+        await subcategory.save();
+        return res.status(200).json({ success: true, subcategory });
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const archiveSubcategory = async (req, res, next) => {
+    try {
+        const { subcategoryId } = req.params;
+        if (!isValidCategoryId(subcategoryId)) {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'INVALID_SUBCATEGORY_ID',
+                message: 'A valid subcategory ID is required.',
+            });
+        }
+
+        const subcategory = await ServiceSubcategory.findById(subcategoryId);
+        if (!subcategory) {
+            return res.status(404).json({
+                success: false,
+                errorCode: 'SUBCATEGORY_NOT_FOUND',
+                message: 'Subcategory was not found.',
+            });
+        }
+        if (subcategory.status === 'ARCHIVED') {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'SUBCATEGORY_ALREADY_ARCHIVED',
+                message: 'This subcategory has already been archived.',
+            });
+        }
+
+        subcategory.status = 'ARCHIVED';
+        subcategory.isActive = false;
+        subcategory.deletedAt = new Date();
+        subcategory.deletedBy = req.user?.userId || req.user?.id || null;
+        await subcategory.save();
         return res.status(200).json({ success: true, subcategory });
     } catch (error) {
         return next(error);

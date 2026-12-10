@@ -22,6 +22,7 @@ export const loginSchema = z.object({
 
 export const workerOnboardingSchema = z.object({
     serviceCategoryIds: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid category ID')).min(1, 'Select at least one category'),
+    serviceSubcategoryIds: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid subcategory ID')).optional(),
     skills: z.array(z.string()).min(1, 'Add at least one skill'),
     experienceYears: z.number().min(0, 'Experience years cannot be negative'),
     bio: z.string().min(10, 'Bio must be at least 10 characters'),

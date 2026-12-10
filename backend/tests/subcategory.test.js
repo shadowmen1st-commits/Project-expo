@@ -15,6 +15,7 @@ import {
 import Booking from '../src/models/Booking.js';
 import ServiceCategory from '../src/models/ServiceCategory.js';
 import ServiceSubcategory from '../src/models/ServiceSubcategory.js';
+import WorkerProfile from '../src/models/WorkerProfile.js';
 import { migrateServiceSubcategories } from '../src/scripts/migrateServiceSubcategories.js';
 
 let passed = 0;
@@ -97,12 +98,28 @@ async function main() {
                 .send({ status: 'INACTIVE' });
             assert.equal(inactive.status, 200);
             assert.equal(inactive.body.subcategory.isActive, false);
+
+            const active = await request(app)
+                .patch(`/api/v1/admin/subcategories/${gasFilling._id}/status`)
+                .set(authHeaderFor(admin))
+                .send({ status: 'ACTIVE' });
+            assert.equal(active.status, 200);
+            assert.equal(active.body.subcategory.isActive, true);
+
+            await request(app)
+                .patch(`/api/v1/admin/subcategories/${gasFilling._id}/status`)
+                .set(authHeaderFor(admin))
+                .send({ status: 'INACTIVE' });
         });
 
         const activeResponse = await createSubcategory({
             categoryId: category._id.toString(),
             name: 'AC Servicing',
             description: 'Routine service',
+        });
+        const unselectedServiceResponse = await createSubcategory({
+            categoryId: category._id.toString(),
+            name: 'Filter Replacement',
         });
         const otherCategorySubcategory = await createSubcategory({
             categoryId: otherCategory._id.toString(),
@@ -130,8 +147,43 @@ async function main() {
         await test('customer subcategory endpoint excludes inactive options', async () => {
             const response = await request(app).get(`/api/v1/categories/${category._id}/subcategories`);
             assert.equal(response.status, 200);
-            assert.deepEqual(response.body.subcategories.map(item => item.name), ['AC Servicing']);
+            assert.deepEqual(response.body.subcategories.map(item => item.name), ['AC Servicing', 'Filter Replacement']);
             assert.ok(!response.body.subcategories.some(item => String(item._id) === String(gasFilling._id)));
+        });
+
+        await test('worker can save only active subcategories under selected parent categories', async () => {
+            const response = await request(app)
+                .put('/api/v1/worker/verification/professional-details')
+                .set(authHeaderFor(worker))
+                .send({
+                    serviceCategoryIds: [String(category._id), String(secondOfferedCategory._id)],
+                    serviceSubcategoryIds: [String(activeResponse.body.subcategory._id)],
+                });
+            assert.equal(response.status, 200, JSON.stringify(response.body));
+            const savedProfile = await WorkerProfile.findOne({ userId: worker._id });
+            assert.deepEqual(savedProfile.serviceSubcategoryIds.map(String), [String(activeResponse.body.subcategory._id)]);
+            const offerings = await request(app).get(`/api/v1/workers/${worker._id}/service-categories`);
+            assert.deepEqual(offerings.body.subcategoryIds, [String(activeResponse.body.subcategory._id)]);
+
+            const invalid = await request(app)
+                .put('/api/v1/worker/verification/professional-details')
+                .set(authHeaderFor(worker))
+                .send({
+                    serviceCategoryIds: [String(category._id)],
+                    serviceSubcategoryIds: [String(otherCategorySubcategory.body.subcategory._id)],
+                });
+            assert.equal(invalid.status, 400);
+            assert.equal(invalid.body.errorCode, 'SERVICE_SUBCATEGORY_NOT_ALLOWED');
+
+            const inactive = await request(app)
+                .put('/api/v1/worker/verification/professional-details')
+                .set(authHeaderFor(worker))
+                .send({
+                    serviceCategoryIds: [String(category._id)],
+                    serviceSubcategoryIds: [String(gasFilling._id)],
+                });
+            assert.equal(inactive.status, 400);
+            assert.equal(inactive.body.errorCode, 'SERVICE_SUBCATEGORY_NOT_ALLOWED');
         });
 
         const oldCategory = await ServiceCategory.create({
@@ -193,6 +245,31 @@ async function main() {
                 }));
             assert.equal(response.status, 400);
             assert.equal(response.body.errorCode, 'WORKER_SERVICE_MISMATCH');
+        });
+
+        await test('booking rejects an active subcategory the worker has not selected', async () => {
+            const response = await request(app)
+                .post('/api/v1/bookings')
+                .set(authHeaderFor(customer))
+                .send(makeBookingPayload({
+                    subcategoryId: unselectedServiceResponse.body.subcategory._id,
+                    scheduledStart: new Date(start.getTime() + 6 * 86400000).toISOString(),
+                    scheduledEnd: new Date(end.getTime() + 6 * 86400000).toISOString(),
+                }));
+            assert.equal(response.status, 400);
+            assert.equal(response.body.errorCode, 'WORKER_SUBCATEGORY_MISMATCH');
+        });
+
+        await test('admin can archive a subcategory without deleting its record', async () => {
+            const response = await request(app)
+                .patch(`/api/v1/admin/subcategories/${unselectedServiceResponse.body.subcategory._id}/archive`)
+                .set(authHeaderFor(admin));
+            assert.equal(response.status, 200);
+            assert.equal(response.body.subcategory.status, 'ARCHIVED');
+            assert.equal(response.body.subcategory.isActive, false);
+            assert.ok(await ServiceSubcategory.findById(unselectedServiceResponse.body.subcategory._id));
+            const publicOptions = await request(app).get(`/api/v1/categories/${category._id}/subcategories`);
+            assert.deepEqual(publicOptions.body.subcategories.map(item => item.name), ['AC Servicing']);
         });
 
         await test('booking rejects an offered category when worker has explicitly saved no categories', async () => {

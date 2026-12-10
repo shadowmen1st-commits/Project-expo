@@ -336,6 +336,7 @@ export const createBooking = async (req, res, next) => {
                 categoryId: serviceCat._id,
                 status: 'ACTIVE',
                 isActive: true,
+                deletedAt: null,
             });
             if (!selectedSubcategory) {
                 res.status(400).json({
@@ -456,6 +457,16 @@ export const createBooking = async (req, res, next) => {
                 statusCode: 400,
                 errorCode: 'WORKER_SERVICE_MISMATCH',
                 message: 'This worker does not offer the selected service category.',
+            });
+            return;
+        }
+        if (selectedSubcategory && !(workerProfile.serviceSubcategoryIds || [])
+            .some((offeredId) => String(offeredId) === String(selectedSubcategory._id))) {
+            res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'WORKER_SUBCATEGORY_MISMATCH',
+                message: 'This worker does not offer the selected service.',
             });
             return;
         }

@@ -62,6 +62,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const [subcategoryDescription, setSubcategoryDescription] = useState('');
     const [subcategoryCategoryId, setSubcategoryCategoryId] = useState('');
     const [editingSubcategoryId, setEditingSubcategoryId] = useState('');
+    const [managedCategoryId, setManagedCategoryId] = useState('');
 
     const [ruleScope, setRuleScope] = useState('GLOBAL');
     const [ruleName, setRuleName] = useState('');
@@ -284,6 +285,17 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         setEditingSubcategoryId('');
     };
 
+    const openSubcategoryManager = (categoryId) => {
+        resetSubcategoryForm();
+        setManagedCategoryId(categoryId);
+        setSubcategoryCategoryId(categoryId);
+    };
+
+    const closeSubcategoryManager = () => {
+        setManagedCategoryId('');
+        resetSubcategoryForm();
+    };
+
     const handleSaveSubcategory = async (e) => {
         e.preventDefault();
         if (!subcategoryCategoryId || !subcategoryName.trim()) return;
@@ -299,6 +311,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             if (response.data.success) {
                 showToast(editingSubcategoryId ? 'Subcategory updated.' : 'Subcategory created.', 'success');
                 resetSubcategoryForm();
+                setSubcategoryCategoryId(managedCategoryId);
                 await fetchCategoriesList();
             }
         } catch (err) {
@@ -322,6 +335,20 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             }
         } catch (err) {
             showToast(err.response?.data?.message || 'Failed to update subcategory status.', 'error');
+        }
+    };
+
+    const handleArchiveSubcategory = async (subcategory) => {
+        if (!window.confirm(`Archive "${subcategory.name}"? Existing bookings will retain their saved service details.`)) return;
+        try {
+            const response = await api.patch(`/admin/subcategories/${subcategory._id}/archive`);
+            if (response.data.success) {
+                if (editingSubcategoryId === subcategory._id) resetSubcategoryForm();
+                showToast('Subcategory archived.', 'success');
+                await fetchCategoriesList();
+            }
+        } catch (err) {
+            showToast(err.response?.data?.message || 'Failed to archive subcategory.', 'error');
         }
     };
 
@@ -1053,6 +1080,13 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                             <div className="flex items-center justify-between pt-2 border-t border-[#F5F0E8] text-xs">
                                                 <div className="flex items-center gap-1">
                                                     <button
+                                                        type="button"
+                                                        onClick={() => openSubcategoryManager(cat._id)}
+                                                        className="text-[10px] font-bold px-2 py-1 rounded-lg border border-[#E7E0D8] text-[#57534E] hover:bg-[#FAF6F0]"
+                                                    >
+                                                        Manage Subcategories ({subcategories.filter(item => String(item.categoryId?._id || item.categoryId) === String(cat._id)).length})
+                                                    </button>
+                                                    <button
                                                         onClick={() => handleToggleCategoryStatus(cat._id, 'ACTIVE')}
                                                         disabled={cat.status === 'ACTIVE'}
                                                         className={`text-[10px] font-bold px-2 py-1 rounded-lg border cursor-pointer ${cat.status === 'ACTIVE' ? 'opacity-50 border-gray-200 text-gray-400' : 'bg-[#16A34A]/10 text-[#16A34A] border-[#16A34A]/30'}`}
@@ -1130,79 +1164,69 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                 </div>
                             </form>
 
-                            <section className="lg:col-span-3 grid grid-cols-1 lg:grid-cols-3 gap-6 border-t border-[#E7E0D8] pt-8">
-                                <div className="lg:col-span-2 space-y-3">
-                                    <div>
-                                        <h2 className="text-lg font-extrabold text-[#1C1917]">Service Subcategories</h2>
-                                        <p className="text-xs text-[#78716C]">Manage the active service options customers can choose for each category.</p>
-                                    </div>
-                                    {sectionDataLoading ? <AdminSectionFallback /> : subcategories.length === 0 ? (
-                                        <div className="bg-white border border-[#E7E0D8] rounded-2xl p-5 text-xs text-[#78716C]">
-                                            No subcategories have been created yet.
+                            {managedCategoryId && (
+                                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-labelledby="subcategory-manager-title">
+                                    <div className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-3xl bg-[#FAF6F0] p-5 shadow-2xl">
+                                        <div className="mb-5 flex items-start justify-between gap-4">
+                                            <div>
+                                                <h2 id="subcategory-manager-title" className="text-lg font-extrabold text-[#1C1917]">Manage Subcategories</h2>
+                                                <p className="mt-1 text-xs text-[#78716C]">Parent category: {categories.find(category => category._id === managedCategoryId)?.name || 'Unavailable category'}</p>
+                                            </div>
+                                            <button type="button" onClick={closeSubcategoryManager} aria-label="Close subcategory manager" className="rounded-lg border border-[#E7E0D8] px-3 py-1 text-sm font-bold text-[#57534E] hover:bg-white">Close</button>
                                         </div>
-                                    ) : (
-                                        <div className="space-y-2">
-                                            {subcategories.map((subcategory) => {
-                                                const parentCategoryId = subcategory.categoryId?._id || subcategory.categoryId;
-                                                const parentCategoryName = subcategory.categoryId?.name
-                                                    || categories.find(category => category._id === parentCategoryId)?.name
-                                                    || 'Unavailable category';
-                                                const isActive = subcategory.status === 'ACTIVE' && subcategory.isActive !== false;
-                                                return (
-                                                    <div key={subcategory._id} className="bg-white border border-[#E7E0D8] rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                                        <div>
-                                                            <div className="flex items-center gap-2">
-                                                                <h3 className="font-bold text-sm text-[#1C1917]">{subcategory.name}</h3>
-                                                                <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full border ${isActive ? 'bg-[#F0FDF4] border-[#86EFAC] text-[#16A34A]' : 'bg-[#FFEDD5] border-[#FED7AA] text-[#C2410C]'}`}>
-                                                                    {isActive ? 'ACTIVE' : 'INACTIVE'}
-                                                                </span>
+                                        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+                                            <div className="space-y-3 lg:col-span-2">
+                                                {sectionDataLoading ? <AdminSectionFallback /> : subcategories.filter(item => String(item.categoryId?._id || item.categoryId) === String(managedCategoryId)).length === 0 ? (
+                                                    <div className="rounded-2xl border border-[#E7E0D8] bg-white p-5 text-xs text-[#78716C]">No subcategories for this parent category yet.</div>
+                                                ) : subcategories
+                                                    .filter(item => String(item.categoryId?._id || item.categoryId) === String(managedCategoryId))
+                                                    .map(subcategory => {
+                                                        const isArchived = subcategory.status === 'ARCHIVED' || Boolean(subcategory.deletedAt);
+                                                        const isActive = subcategory.status === 'ACTIVE' && subcategory.isActive !== false;
+                                                        const status = isArchived ? 'ARCHIVED' : isActive ? 'ACTIVE' : 'INACTIVE';
+                                                        return (
+                                                            <div key={subcategory._id} className="flex flex-col justify-between gap-3 rounded-2xl border border-[#E7E0D8] bg-white p-4 sm:flex-row sm:items-center">
+                                                                <div>
+                                                                    <div className="flex items-center gap-2">
+                                                                        <h3 className="text-sm font-bold text-[#1C1917]">{subcategory.name}</h3>
+                                                                        <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${status === 'ACTIVE' ? 'border-[#86EFAC] bg-[#F0FDF4] text-[#16A34A]' : status === 'INACTIVE' ? 'border-[#FED7AA] bg-[#FFEDD5] text-[#C2410C]' : 'border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626]'}`}>{status}</span>
+                                                                    </div>
+                                                                    <p className="mt-1 text-[11px] text-[#78716C]">Parent category: {categories.find(category => category._id === managedCategoryId)?.name || 'Unavailable category'}</p>
+                                                                    {subcategory.description ? <p className="mt-1 text-xs text-[#57534E]">{subcategory.description}</p> : null}
+                                                                </div>
+                                                                <div className="flex items-center gap-2">
+                                                                    <button type="button" disabled={isArchived} onClick={() => handleEditSubcategory(subcategory)} className="rounded-lg border border-[#E7E0D8] px-3 py-1.5 text-[10px] font-bold text-[#57534E] hover:bg-[#FAF6F0] disabled:opacity-40">Edit</button>
+                                                                    {!isArchived && (
+                                                                        <>
+                                                                            <button type="button" onClick={() => handleToggleSubcategoryStatus(subcategory._id, isActive ? 'INACTIVE' : 'ACTIVE')} className={`rounded-lg border px-3 py-1.5 text-[10px] font-bold ${isActive ? 'border-[#FED7AA] text-[#C2410C] hover:bg-[#FFF7ED]' : 'border-[#86EFAC] text-[#15803D] hover:bg-[#F0FDF4]'}`}>{isActive ? 'Deactivate' : 'Activate'}</button>
+                                                                            <button type="button" onClick={() => handleArchiveSubcategory(subcategory)} className="rounded-lg border border-[#FECACA] px-3 py-1.5 text-[10px] font-bold text-[#DC2626] hover:bg-[#FEF2F2]">Archive</button>
+                                                                        </>
+                                                                    )}
+                                                                </div>
                                                             </div>
-                                                            <p className="text-[11px] text-[#78716C] mt-1">Parent category: {parentCategoryName}</p>
-                                                            {subcategory.description ? <p className="text-xs text-[#57534E] mt-1">{subcategory.description}</p> : null}
-                                                        </div>
-                                                        <div className="flex items-center gap-2">
-                                                            <button type="button" onClick={() => handleEditSubcategory(subcategory)} className="text-[10px] font-bold px-3 py-1.5 rounded-lg border border-[#E7E0D8] text-[#57534E] hover:bg-[#FAF6F0]">
-                                                                Edit
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleToggleSubcategoryStatus(subcategory._id, isActive ? 'INACTIVE' : 'ACTIVE')}
-                                                                className={`text-[10px] font-bold px-3 py-1.5 rounded-lg border ${isActive ? 'border-[#FED7AA] text-[#C2410C] hover:bg-[#FFF7ED]' : 'border-[#86EFAC] text-[#15803D] hover:bg-[#F0FDF4]'}`}
-                                                            >
-                                                                {isActive ? 'Deactivate' : 'Activate'}
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })}
+                                                        );
+                                                    })}
+                                            </div>
+                                            <form onSubmit={handleSaveSubcategory} className="space-y-4 rounded-3xl border border-[#E7E0D8] bg-white p-5 shadow-sm">
+                                                <div className="flex items-center justify-between gap-2 border-b border-[#E7E0D8] pb-2">
+                                                    <h3 className="text-sm font-bold text-[#1C1917]">{editingSubcategoryId ? 'Edit Subcategory' : 'Add Subcategory'}</h3>
+                                                    {editingSubcategoryId ? <button type="button" onClick={() => { resetSubcategoryForm(); setSubcategoryCategoryId(managedCategoryId); }} className="text-[10px] font-bold text-[#78716C] hover:text-[#1C1917]">Cancel</button> : null}
+                                                </div>
+                                                <p className="rounded-xl bg-[#FAF6F0] px-3 py-2 text-xs text-[#57534E]">Parent category: <strong>{categories.find(category => category._id === managedCategoryId)?.name || 'Unavailable category'}</strong></p>
+                                                <div>
+                                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#44403C]">Subcategory Name *</label>
+                                                    <input value={subcategoryName} onChange={(event) => setSubcategoryName(event.target.value)} maxLength={120} className="w-full rounded-xl border border-[#E7E0D8] bg-[#FAF6F0] px-3 py-2 text-xs text-[#1C1917] outline-none" required />
+                                                </div>
+                                                <div>
+                                                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#44403C]">Description</label>
+                                                    <textarea rows={3} value={subcategoryDescription} onChange={(event) => setSubcategoryDescription(event.target.value)} maxLength={1000} className="w-full resize-none rounded-xl border border-[#E7E0D8] bg-[#FAF6F0] px-3 py-2 text-xs text-[#1C1917] outline-none" />
+                                                </div>
+                                                <button type="submit" className="btn-primary-gradient w-full cursor-pointer rounded-xl py-2.5 text-xs font-bold">{editingSubcategoryId ? 'Save Subcategory' : 'Create Subcategory'}</button>
+                                            </form>
                                         </div>
-                                    )}
+                                    </div>
                                 </div>
-                                <form onSubmit={handleSaveSubcategory} className="bg-white border border-[#E7E0D8] rounded-3xl p-6 space-y-4 shadow-sm">
-                                    <div className="flex items-center justify-between gap-2 border-b border-[#E7E0D8] pb-2">
-                                        <h3 className="font-bold text-[#1C1917] text-sm">{editingSubcategoryId ? 'Edit Subcategory' : 'Add Subcategory'}</h3>
-                                        {editingSubcategoryId ? <button type="button" onClick={resetSubcategoryForm} className="text-[10px] font-bold text-[#78716C] hover:text-[#1C1917]">Cancel</button> : null}
-                                    </div>
-                                    <div>
-                                        <label className="block text-[10px] font-semibold text-[#44403C] uppercase tracking-wider mb-1">Parent Category *</label>
-                                        <select value={subcategoryCategoryId} onChange={(event) => setSubcategoryCategoryId(event.target.value)} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-[#1C1917] text-xs outline-none" required>
-                                            <option value="">Select a category</option>
-                                            {categories.map(category => <option key={category._id} value={category._id}>{category.name}</option>)}
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-[10px] font-semibold text-[#44403C] uppercase tracking-wider mb-1">Subcategory Name *</label>
-                                        <input value={subcategoryName} onChange={(event) => setSubcategoryName(event.target.value)} maxLength={120} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-[#1C1917] text-xs outline-none" required />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[10px] font-semibold text-[#44403C] uppercase tracking-wider mb-1">Description</label>
-                                        <textarea rows={3} value={subcategoryDescription} onChange={(event) => setSubcategoryDescription(event.target.value)} maxLength={1000} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-[#1C1917] text-xs outline-none resize-none" />
-                                    </div>
-                                    <button type="submit" className="w-full btn-primary-gradient font-bold text-xs py-2.5 rounded-xl cursor-pointer">
-                                        {editingSubcategoryId ? 'Save Subcategory' : 'Create Subcategory'}
-                                    </button>
-                                </form>
-                            </section>
+                            )}
                         </div>
                     )}
 

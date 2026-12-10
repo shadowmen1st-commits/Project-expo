@@ -55,6 +55,7 @@ const workerProfileSchema = new Schema(
         primaryServiceCategoryId: { type: Schema.Types.ObjectId, ref: 'ServiceCategory' },
         serviceIds: [{ type: Schema.Types.ObjectId, ref: 'ServiceCategory' }], // Sub-services if any, or just category mappings
         serviceCategoryIds: [{ type: Schema.Types.ObjectId, ref: 'ServiceCategory' }], // Preserve legacy field for compatibility
+        serviceSubcategoryIds: [{ type: Schema.Types.ObjectId, ref: 'ServiceSubcategory' }],
         skills: [{ type: String, trim: true }],
         languages: [{ type: String, trim: true }],
         hourlyRate: { type: Number, required: true, default: 0 }, // in paise
@@ -128,6 +129,7 @@ const workerProfileSchema = new Schema(
 
 // Indexes
 workerProfileSchema.index({ serviceCategoryIds: 1 });
+workerProfileSchema.index({ serviceSubcategoryIds: 1 });
 workerProfileSchema.index({ skills: 1 });
 workerProfileSchema.index({ verificationStatus: 1 });
 workerProfileSchema.index({ averageRating: -1 });

@@ -8,6 +8,7 @@ import VerificationSubmission from '../models/VerificationSubmission.js';
 import VerificationReviewEvent from '../models/VerificationReviewEvent.js';
 import User from '../models/User.js';
 import ServiceCategory from '../models/ServiceCategory.js';
+import ServiceSubcategory from '../models/ServiceSubcategory.js';
 import AuditLog from '../models/AuditLog.js';
 import Notification from '../models/Notification.js';
 import { validateFileBuffer } from '../utils/fileValidator.js';
@@ -169,6 +170,7 @@ export const getVerificationStatus = async (req, res, next) => {
                     yearsOfExperience: profile.yearsOfExperience,
                     primaryServiceCategoryId: profile.primaryServiceCategoryId,
                     serviceCategoryIds: profile.serviceCategoryIds,
+                    serviceSubcategoryIds: profile.serviceSubcategoryIds,
                     skills: profile.skills,
                     languages: profile.languages,
                     hourlyRate: profile.hourlyRate,
@@ -273,7 +275,7 @@ export const saveProfileDraft = async (req, res, next) => {
 export const saveProfessionalDetailsDraft = async (req, res, next) => {
     try {
         const workerId = req.user.userId;
-        const { primaryServiceCategoryId, serviceCategoryIds, skills, languages, hourlyRate, dailyRate, serviceRadiusKm, bio, yearsOfExperience, availability } = req.body;
+        const { primaryServiceCategoryId, serviceCategoryIds, serviceSubcategoryIds, skills, languages, hourlyRate, dailyRate, serviceRadiusKm, bio, yearsOfExperience, availability } = req.body;
 
         if (serviceCategoryIds !== undefined && (!Array.isArray(serviceCategoryIds) || serviceCategoryIds.some(id => !mongoose.Types.ObjectId.isValid(id)))) {
             return res.status(400).json({
@@ -287,6 +289,16 @@ export const saveProfessionalDetailsDraft = async (req, res, next) => {
                 statusCode: 400,
                 errorCode: 'SERVICE_NOT_ALLOWED',
                 message: 'Selected service category is invalid or inactive.'
+            });
+        }
+        if (serviceSubcategoryIds !== undefined && (
+            !Array.isArray(serviceSubcategoryIds) ||
+            serviceSubcategoryIds.some(id => !mongoose.Types.ObjectId.isValid(id))
+        )) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'SERVICE_SUBCATEGORY_NOT_ALLOWED',
+                message: 'Selected services must use valid subcategory IDs.',
             });
         }
         const requestedCategoryIds = serviceCategoryIds === undefined && !primaryServiceCategoryId
@@ -322,6 +334,27 @@ export const saveProfessionalDetailsDraft = async (req, res, next) => {
                 errorCode: 'VERIFICATION_ALREADY_SUBMITTED',
                 message: 'Profile is locked for review. Cannot modify draft.'
             });
+        }
+
+        const requestedSubcategoryIds = serviceSubcategoryIds === undefined
+            ? undefined
+            : [...new Set(serviceSubcategoryIds.map(String))];
+        if (requestedSubcategoryIds?.length) {
+            const selectedCategoryIds = requestedCategoryIds || (profile.serviceCategoryIds || []).map(String);
+            const activeSubcategoryCount = await ServiceSubcategory.countDocuments({
+                _id: { $in: requestedSubcategoryIds },
+                categoryId: { $in: selectedCategoryIds },
+                status: 'ACTIVE',
+                isActive: true,
+                deletedAt: null,
+            });
+            if (activeSubcategoryCount !== requestedSubcategoryIds.length) {
+                return res.status(400).json({
+                    statusCode: 400,
+                    errorCode: 'SERVICE_SUBCATEGORY_NOT_ALLOWED',
+                    message: 'Select only active subcategories under your selected service categories.',
+                });
+            }
         }
 
         if (hourlyRate !== undefined && (!Number.isFinite(Number(hourlyRate)) || Number(hourlyRate) < 0)) {
@@ -361,7 +394,18 @@ export const saveProfessionalDetailsDraft = async (req, res, next) => {
                 || (requestedCategoryIds.includes(String(profile.primaryServiceCategoryId))
                     ? profile.primaryServiceCategoryId
                     : requestedCategoryIds[0]);
+            if (requestedSubcategoryIds === undefined && profile.serviceSubcategoryIds?.length) {
+                const retainedSubcategories = await ServiceSubcategory.find({
+                    _id: { $in: profile.serviceSubcategoryIds },
+                    categoryId: { $in: requestedCategoryIds },
+                    status: 'ACTIVE',
+                    isActive: true,
+                    deletedAt: null,
+                }).select('_id');
+                profile.serviceSubcategoryIds = retainedSubcategories.map(item => item._id);
+            }
         }
+        if (requestedSubcategoryIds !== undefined) profile.serviceSubcategoryIds = requestedSubcategoryIds;
         if (skills !== undefined) profile.skills = skills;
         if (languages !== undefined) profile.languages = languages;
         if (hourlyRate !== undefined) profile.hourlyRate = hourlyRate;
