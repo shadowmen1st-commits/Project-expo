@@ -88,16 +88,20 @@ export default function BookingDetailsScreen() {
   };
 
   const handleCancelBooking = async () => {
+    if (cancelling) return;
     Alert.alert('Cancel Booking', 'Are you sure you want to cancel this booking request?', [
       { text: 'No', style: 'cancel' },
       {
         text: 'Yes, Cancel',
         style: 'destructive',
         onPress: async () => {
+          if (cancelling) return;
           setCancelling(true);
           try {
-            await api.post(`/bookings/${rawId}/cancel`);
-            fetchDetails(true);
+            await api.post(`/bookings/${rawId}/cancel`, {
+              reason: 'Cancelled by customer',
+            });
+            await fetchDetails(true);
           } catch (err: any) {
             Alert.alert('Error', err.response?.data?.message || 'Failed to cancel booking.');
           } finally {

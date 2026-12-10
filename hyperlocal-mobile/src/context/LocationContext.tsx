@@ -78,7 +78,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const isServicesEnabled = await Location.hasServicesEnabledAsync().catch(() => false);
         if (!isServicesEnabled) {
           const errText = 'Location services are disabled. Please enable GPS in device settings.';
-          console.error('[LOCATION_ERROR]', errText);
+          console.warn('[LOCATION_UNAVAILABLE]', errText);
           setError(errText);
           setDisplayName('Location Unavailable');
           return;
@@ -95,27 +95,42 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         console.log(`[LOCATION_PERMISSION] status=${currentPermStatus}`);
 
         if (currentPermStatus !== Location.PermissionStatus.GRANTED) {
-          const errText = 'Location permission is required to detect your current location.';
-          console.error('[LOCATION_ERROR]', errText);
+          const isPermanentlyDenied = perm?.canAskAgain === false;
+          const errText = isPermanentlyDenied
+            ? 'Location permission is permanently denied. Please enable it in device settings.'
+            : 'Location permission is required to detect your current location.';
+          console.warn('[LOCATION_PERMISSION_DENIED]', errText);
           setError(errText);
           setDisplayName('Location Unavailable');
           return;
         }
 
-        // 3. Get Fresh GPS Position with timeout
-        const pos = await Promise.race([
-          Location.getCurrentPositionAsync({
-            accuracy: forceHighAccuracy ? Location.Accuracy.High : Location.Accuracy.Balanced,
-          }),
-          new Promise<any>((res) => setTimeout(() => res(null), 2500)),
-        ]).catch(async (posErr) => {
+        // 3. Get Fresh GPS Position with timeout + recent last-known fallback
+        let pos: Location.LocationObject | null = null;
+        try {
+          pos = await Promise.race([
+            Location.getCurrentPositionAsync({
+              accuracy: forceHighAccuracy ? Location.Accuracy.High : Location.Accuracy.Balanced,
+            }),
+            new Promise<null>((res) => setTimeout(() => res(null), 10000)),
+          ]);
+        } catch (posErr: any) {
           console.log('[LOCATION_GPS_RETRY]', posErr?.message);
-          return await Location.getLastKnownPositionAsync().catch(() => null);
-        });
+        }
+
+        if (!pos || !isValidCoordinate(pos.coords?.latitude, pos.coords?.longitude)) {
+          const lastKnown = await Location.getLastKnownPositionAsync({
+            maxAge: 5 * 60 * 1000,
+            requiredAccuracy: 500,
+          }).catch(() => null);
+          if (lastKnown && isValidCoordinate(lastKnown.coords?.latitude, lastKnown.coords?.longitude)) {
+            pos = lastKnown;
+          }
+        }
 
         if (!pos || !isValidCoordinate(pos.coords?.latitude, pos.coords?.longitude)) {
           const errText = 'Unable to detect your current location. Please try again.';
-          console.error('[LOCATION_ERROR]', errText);
+          console.warn('[LOCATION_GPS_TIMEOUT]', errText);
           setError(errText);
           setDisplayName('Location Unavailable');
           return;
