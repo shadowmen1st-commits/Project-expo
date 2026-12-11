@@ -4,6 +4,27 @@ const secureUrl = value => { try { const url = new URL(value); return url.protoc
 const deployedHttpsUrl = value => { try { const url = new URL(value); return url.protocol === 'https:' && !['localhost', '127.0.0.1', '0.0.0.0'].includes(url.hostname); } catch { return false; } };
 const strong = (value, minimum = 32) => present(value) && value.length >= minimum && !placeholder.test(value);
 
+export const isExactHttpsOrigin = value => {
+  if (typeof value !== 'string' || value !== value.trim() || value.includes('*')) return false;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return false;
+    if (!url.hostname || ['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(url.hostname)) return false;
+    if (url.username || url.password) return false;
+    if (url.pathname !== '/' || url.search || url.hash) return false;
+    return url.origin === value;
+  } catch {
+    return false;
+  }
+};
+
+export const parseCorsAllowedOrigins = value => {
+  if (typeof value !== 'string' || value.trim() === '') return [];
+  const parts = value.split(',').map(origin => origin.trim());
+  if (parts.some(origin => !origin)) return [];
+  return Array.from(new Set(parts));
+};
+
 export function validateProductionEnvironment(env) {
   const errors = [];
   const rawAppEnv = present(env.APP_ENV) ? String(env.APP_ENV).trim().toLowerCase() : 'production';
@@ -22,8 +43,8 @@ export function validateProductionEnvironment(env) {
   if (!strong(env.JWT_REFRESH_SECRET)) errors.push('JWT_REFRESH_SECRET must be at least 32 characters and not a placeholder');
   if (env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET) errors.push('JWT access and refresh secrets must differ');
   if (!/^(1|true)$/i.test(String(env.TRUST_PROXY || ''))) errors.push('TRUST_PROXY must explicitly enable one trusted proxy hop');
-  const origins = String(env.CORS_ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean);
-  if (!origins.length || origins.some(origin => !secureUrl(origin) || origin === '*')) errors.push('CORS_ALLOWED_ORIGINS must contain exact non-local HTTPS origins');
+  const origins = parseCorsAllowedOrigins(env.CORS_ALLOWED_ORIGINS);
+  if (!origins.length || origins.some(origin => !isExactHttpsOrigin(origin))) errors.push('CORS_ALLOWED_ORIGINS must contain exact non-local HTTPS origins separated by commas');
   if (env.PAYMENT_ENABLED !== 'false') {
     const expectedMode = isStaging ? 'test' : 'live';
     const expectedPrefix = isStaging ? 'rzp_test_' : 'rzp_live_';

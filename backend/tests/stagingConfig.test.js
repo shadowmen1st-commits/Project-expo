@@ -72,6 +72,28 @@ test('production + Razorpay live keys passes validation when secrets are valid',
   assert.equal(result.environment, 'production');
 });
 
+test('exact HTTPS CORS origins pass and malformed variants fail', () => {
+  assert.equal(validateProductionEnvironment({
+    ...validProdEnv,
+    CORS_ALLOWED_ORIGINS: 'https://app.marketplace.invalid,https://admin.marketplace.invalid',
+  }).valid, true);
+
+  for (const cors of [
+    '',
+    'http://app.marketplace.invalid',
+    'https://localhost:5173',
+    '*',
+    'https://app.marketplace.invalid/admin',
+    'https://app.marketplace.invalid/',
+    'not-a-url',
+  ]) {
+    assert.throws(
+      () => validateProductionEnvironment({ ...validProdEnv, CORS_ALLOWED_ORIGINS: cors }),
+      (err) => err.code === 'PRODUCTION_CONFIG_INVALID'
+    );
+  }
+});
+
 test('missing or weak RAZORPAY_WEBHOOK_SECRET fails in both production and staging', () => {
   for (const base of [validProdEnv, validStagingEnv]) {
     for (const badSecret of ['', 'short', 'your_webhook_secret', 'test_secret_12345678901234567890']) {

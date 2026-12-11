@@ -68,23 +68,11 @@ export const createApp = () => {
     const isOriginAllowed = (origin) => {
         if (!origin) return true;
         if (config.CORS_ALLOWED_ORIGINS && config.CORS_ALLOWED_ORIGINS.includes(origin)) return true;
-        
-        // Environment provided origins via process.env.ALLOWED_ORIGINS
-        if (process.env.ALLOWED_ORIGINS) {
-            const allowedOrigins = process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim());
-            if (allowedOrigins.includes(origin)) return true;
+        if (config.NODE_ENV !== 'production') {
+            if (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) return true;
+            if (/^https?:\/\/192\.168\.\d+\.\d+(:\d+)?$/.test(origin) || /^https?:\/\/10\.\d+\.\d+\.\d+(:\d+)?$/.test(origin) || /^https?:\/\/172\.(1[6-9]|2[0-9]|3[0-1])\.\d+\.\d+(:\d+)?$/.test(origin) || /^exp:\/\//.test(origin)) return true;
+            if (/^capacitor:\/\/localhost$/.test(origin)) return true;
         }
-
-        if (config.NODE_ENV !== 'production' && (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin))) return true;
-        if (/^capacitor:\/\/localhost$/.test(origin) || /^https:\/\/localhost$/.test(origin)) return true;
-        if (/^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$/.test(origin)) return true;
-        if (/^https:\/\/(www\.)?shadowmen\.in$/.test(origin)) return true;
-        if (/^https:\/\/[a-zA-Z0-9-]+\.onrender\.com$/.test(origin)) return true;
-        if (/^https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com$/.test(origin)) return true;
-        if (/^https:\/\/[a-zA-Z0-9-]+\.ngrok-free\.app$/.test(origin)) return true;
-        if (/^https:\/\/[a-zA-Z0-9-]+\.loca\.lt$/.test(origin)) return true;
-        if (/^https:\/\/[a-zA-Z0-9-]+\.pinggy\.link$/.test(origin)) return true;
-        if (config.NODE_ENV !== 'production' && (/^https?:\/\/192\.168\.\d+\.\d+(:\d+)?$/.test(origin) || /^https?:\/\/10\.\d+\.\d+\.\d+(:\d+)?$/.test(origin) || /^https?:\/\/172\.(1[6-9]|2[0-9]|3[0-1])\.\d+\.\d+(:\d+)?$/.test(origin) || /^exp:\/\//.test(origin))) return true;
         return false;
     };
 

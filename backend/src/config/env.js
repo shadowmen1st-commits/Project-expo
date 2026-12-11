@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 import path from 'path';
-import { validateProductionEnvironment } from './productionConfigValidator.js';
+import { parseCorsAllowedOrigins, validateProductionEnvironment } from './productionConfigValidator.js';
 
 const isRenderRuntime = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID || process.env.RENDER_EXTERNAL_URL);
 const explicitEnvFile = process.env.SHADOWMEN_ENV_FILE;
@@ -116,9 +116,12 @@ const defaultDevOrigins = [
     'http://127.0.0.1:5173'
 ];
 
+const configuredCorsOrigins = CORS_ALLOWED_ORIGINS
+    ? parseCorsAllowedOrigins(CORS_ALLOWED_ORIGINS)
+    : [CUSTOMER_APP_URL, WEB_ADMIN_URL, FRONTEND_URL];
 const parsedCorsOrigins = Array.from(new Set([
-    ...(CORS_ALLOWED_ORIGINS ? CORS_ALLOWED_ORIGINS.split(',').map(s => s.trim()) : [CUSTOMER_APP_URL, WEB_ADMIN_URL, FRONTEND_URL]),
-    ...defaultDevOrigins
+    ...configuredCorsOrigins,
+    ...(NODE_ENV === 'production' ? [] : defaultDevOrigins)
 ])).filter(Boolean);
 
 export const config = {
