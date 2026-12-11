@@ -15,6 +15,37 @@ export class PayoutAccountService {
             throw err;
         }
 
+        if (!['BANK_ACCOUNT', 'VPA'].includes(accountType)) {
+            const err = new Error('Invalid payout account type.');
+            err.statusCode = 400;
+            err.errorCode = 'INVALID_PAYOUT_ACCOUNT_TYPE';
+            throw err;
+        }
+        if (accountType === 'BANK_ACCOUNT') {
+            const accountNumberSafe = typeof accountNumber === 'string' ? accountNumber.trim() : '';
+            const ifscSafe = typeof ifsc === 'string' ? ifsc.trim().toUpperCase() : '';
+            if (!/^\d{6,18}$/.test(accountNumberSafe)) {
+                const err = new Error('Bank account number must contain 6 to 18 digits.');
+                err.statusCode = 400;
+                err.errorCode = 'INVALID_BANK_ACCOUNT_NUMBER';
+                throw err;
+            }
+            if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifscSafe)) {
+                const err = new Error('A valid 11-character IFSC is required.');
+                err.statusCode = 400;
+                err.errorCode = 'INVALID_IFSC';
+                throw err;
+            }
+        } else {
+            const vpaSafe = typeof vpa === 'string' ? vpa.trim() : '';
+            if (!/^[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,64}$/.test(vpaSafe)) {
+                const err = new Error('A valid UPI VPA is required.');
+                err.statusCode = 400;
+                err.errorCode = 'INVALID_UPI_VPA';
+                throw err;
+            }
+        }
+
         const fingerprintSource = `${workerId.toString()}:${accountType}:${beneficiaryName}:${accountNumber || vpa || ''}:${ifsc || ''}:${vpa || ''}`.toLowerCase();
         const fingerprint = crypto.createHash('sha256').update(fingerprintSource).digest('hex');
         const existing = await WorkerPayoutAccount.findOne({ fingerprint });

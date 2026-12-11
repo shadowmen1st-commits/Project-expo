@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import config from '../../config/env.js';
 
-const keyValue = () => process.env.PAYOUT_DATA_ENCRYPTION_KEY || config.PAYOUT_DATA_ENCRYPTION_KEY || (process.env.NODE_ENV === 'production' ? '' : config.ENCRYPTION_KEY) || '';
+const keyValue = () => process.env.PAYOUT_DATA_ENCRYPTION_KEY || config.PAYOUT_DATA_ENCRYPTION_KEY || '';
 const keyVersion = () => process.env.PAYOUT_DATA_ENCRYPTION_KEY_VERSION || config.PAYOUT_DATA_ENCRYPTION_KEY_VERSION || 'v1';
 
 function getKeyBuffer() {
@@ -9,11 +9,35 @@ function getKeyBuffer() {
     if (!key) {
         throw new Error('PAYOUT_DATA_ENCRYPTION_KEY must be configured.');
     }
-    const normalized = key.replace(/[^a-zA-Z0-9]/g, '');
-    if (normalized.length >= 32) {
-        return crypto.createHash('sha256').update(normalized).digest();
+    return deriveKeyBuffer(key);
+}
+
+function deriveKeyBuffer(key) {
+    const value = String(key).trim();
+    if (/^[a-fA-F0-9]{64}$/.test(value)) {
+        return Buffer.from(value, 'hex');
     }
-    return crypto.createHash('sha256').update(key).digest();
+    if (!value) throw new Error('Payout encryption key is empty.');
+    if (Buffer.byteLength(value, 'utf8') === 32) {
+        return Buffer.from(value, 'utf8');
+    }
+    throw new Error('PAYOUT_DATA_ENCRYPTION_KEY must be 32 bytes (64 hex characters or 32 ASCII characters).');
+}
+
+function getKeyBufferForVersion(requestedVersion) {
+    if (requestedVersion === keyVersion()) return getKeyBuffer();
+    const keyRing = process.env.PAYOUT_DATA_ENCRYPTION_KEYS || '';
+    if (!keyRing) throw new Error(`Encryption key version ${requestedVersion} is unavailable.`);
+    let ring;
+    try {
+        ring = JSON.parse(keyRing);
+    } catch {
+        throw new Error('PAYOUT_DATA_ENCRYPTION_KEYS must be valid JSON.');
+    }
+    if (!ring || typeof ring !== 'object' || !ring[requestedVersion]) {
+        throw new Error(`Encryption key version ${requestedVersion} is unavailable.`);
+    }
+    return deriveKeyBuffer(ring[requestedVersion]);
 }
 
 export const EncryptionService = {
@@ -49,7 +73,7 @@ export const EncryptionService = {
             throw new Error('Encrypted value format is invalid.');
         }
         if (storedKeyVersion !== requestedKeyVersion) throw new Error('Encryption key version is unavailable.');
-        const key = getKeyBuffer();
+        const key = getKeyBufferForVersion(storedKeyVersion);
         const iv = Buffer.from(ivHex, 'hex');
         const ciphertext = Buffer.from(cipherHex, 'hex');
         const tag = Buffer.from(tagHex, 'hex');

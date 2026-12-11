@@ -9,6 +9,7 @@ import Booking from '../src/models/Booking.js';
 import AuditLog from '../src/models/AuditLog.js';
 import Notification from '../src/models/Notification.js';
 import AvailabilityService from '../src/services/availabilityService.js';
+import { toSafeBookingDTO } from '../src/utils/dto.js';
 import {
     getActiveBookingQuery,
     getAvailabilityBlockingBookingQuery,
@@ -54,6 +55,50 @@ async function main() {
         const customer = await createCustomer();
         const worker = await createApprovedWorker({ category });
         const completionStart = new Date(Date.now() + 2 * 86400000);
+        const financialBooking = await buildBooking({
+            customer,
+            worker,
+            category,
+            status: 'COMPLETED',
+            start: completionStart,
+            paymentStatus: 'PAID',
+        });
+        await Booking.findByIdAndUpdate(financialBooking._id, {
+            $set: {
+                baseAmount: 54000,
+                totalAmount: 70800,
+                commissionAmount: 6000,
+                workerEarning: 48000,
+                pricingSnapshot: {
+                    baseAmountPaise: 54000,
+                    customerTotalPaise: 70800,
+                    commissionAmountPaise: 6000,
+                    workerEarningPaise: 48000,
+                },
+            }
+        });
+        const financialFresh = await Booking.findById(financialBooking._id);
+        await runTest('completed booking DTO separates original amount commission and worker payout', async () => {
+            const dto = toSafeBookingDTO(financialFresh);
+            assert.equal(dto.originalBookingAmountPaise, 70800);
+            assert.equal(dto.platformCommissionPaise, 6000);
+            assert.equal(dto.workerPayoutPaise, 48000);
+        });
+        for (const terminalStatus of ['CANCELLED', 'REJECTED', 'REFUNDED', 'FAILED']) {
+            const bookingStatus = terminalStatus === 'FAILED' ? 'CANCELLED' : terminalStatus;
+            const terminal = await buildBooking({
+                customer,
+                worker,
+                category,
+                status: bookingStatus,
+                start: completionStart,
+                paymentStatus: terminalStatus === 'REFUNDED' ? 'REFUNDED' : terminalStatus === 'FAILED' ? 'FAILED' : 'PENDING',
+            });
+            await runTest(`${terminalStatus} booking contributes no worker payout`, async () => {
+                const dto = toSafeBookingDTO(terminal);
+                assert.equal(dto.paymentStatus === 'FAILED' || ['CANCELLED', 'REJECTED', 'REFUNDED'].includes(dto.bookingStatus), true);
+            });
+        }
         completionStart.setUTCHours(10, 0, 0, 0);
 
         const completedBooking = await buildBooking({

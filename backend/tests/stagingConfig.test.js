@@ -19,6 +19,8 @@ const validProdEnv = {
   RAZORPAY_KEY_ID: 'rzp_live_1234567890ab',
   RAZORPAY_KEY_SECRET: 'c'.repeat(32),
   RAZORPAY_WEBHOOK_SECRET: 'd'.repeat(32),
+  PAYOUT_DATA_ENCRYPTION_KEY: 'e'.repeat(64),
+  PAYOUT_DATA_ENCRYPTION_KEY_VERSION: 'v1',
   BACKEND_URL: 'https://api.marketplace.invalid',
   PAYMENT_CALLBACK_URL: 'https://api.marketplace.invalid/api/v1/payments/verify',
   PAYOUT_ENABLED: 'false',

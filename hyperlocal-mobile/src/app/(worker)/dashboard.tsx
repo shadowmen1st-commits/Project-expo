@@ -193,13 +193,13 @@ export default function WorkerDashboard() {
     (j) => j && (j.bookingStatus || j.status) === 'COMPLETED'
   );
   const fallbackEarnings = completedJobs.reduce(
-    (sum, j) => sum + (j?.workerEarning || j?.totalAmount || 0),
+    (sum, j) => sum + Number(j?.workerPayoutPaise ?? j?.pricingSnapshot?.workerEarningPaise ?? j?.workerEarning ?? 0),
     0
   );
   const totalEarningsVal =
     wallet?.balances?.totalEarned != null
       ? (wallet.balances.totalEarned / 100).toFixed(0)
-      : fallbackEarnings.toFixed(0);
+      : (fallbackEarnings / 100).toFixed(0);
 
   const ratingVal =
     profile?.averageRating != null

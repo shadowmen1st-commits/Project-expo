@@ -229,9 +229,27 @@ export default function WorkerBookingsScreen() {
             const dateDisplay = item.preferredDate || formatBookingDateIST(item.scheduledStart || item.bookingDate);
             const timeDisplay = item.preferredTime || formatBookingTimeIST(item.scheduledStart, item.bookingTime);
             const durationDisplay = !isCustomWork && item.durationMinutes ? `(${Math.round(item.durationMinutes / 60)} hrs)` : '';
-            const earningVal = isCustomWork && item.customerBudgetPaise && !item.workerEarning && !item.totalAmount
-              ? Math.round(item.customerBudgetPaise / 100).toLocaleString('en-IN')
-              : formatBookingAmount(item.workerEarning || item.totalAmount || 0);
+            const originalAmountPaise = Number(
+              item.originalBookingAmountPaise ??
+              item.pricingSnapshot?.customerTotalPaise ??
+              item.totalAmount ??
+              0
+            );
+            const commissionPaise = Number(
+              item.platformCommissionPaise ??
+              item.pricingSnapshot?.commissionAmountPaise ??
+              item.commissionAmount ??
+              0
+            );
+            const workerPayoutPaise = Number(
+              item.workerPayoutPaise ??
+              item.pricingSnapshot?.workerEarningPaise ??
+              item.workerEarning ??
+              0
+            );
+            const originalAmountVal = formatBookingAmount(originalAmountPaise);
+            const commissionVal = formatBookingAmount(commissionPaise);
+            const workerPayoutVal = formatBookingAmount(workerPayoutPaise);
 
             const isPaidPendingAccept = status === 'PAID' || (status === 'REQUESTED' && (isCustomWork || item.paymentMethod === 'CASH'));
             const isConfirmedOrAccepted = status === 'CONFIRMED' || status === 'ACCEPTED';
@@ -337,14 +355,28 @@ export default function WorkerBookingsScreen() {
                 {/* Footer & Actions */}
                 <View style={styles.cardFooter}>
                   <View>
-                    <Text style={styles.earningLabel}>
-                      {isCustomWork ? 'Customer Budget' : 'Worker Payout'}
-                    </Text>
-                    <Text style={styles.priceText}>
-                      {isCustomWork && !item.customerBudgetPaise && !item.workerEarning && !item.totalAmount
-                        ? 'Open Quote'
-                        : `₹${earningVal}`}
-                    </Text>
+                    {['CANCELLED', 'REJECTED', 'REFUNDED', 'FAILED'].includes(status) ? (
+                      <>
+                        <Text style={styles.earningLabel}>Booking Status</Text>
+                        <Text style={[styles.priceText, { color: '#DC2626' }]}>{status}</Text>
+                        <Text style={styles.earningLabel}>No worker earning</Text>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={styles.earningLabel}>Original Booking Amount</Text>
+                        <Text style={styles.detailText}>₹{originalAmountVal}</Text>
+                        {commissionPaise > 0 ? (
+                          <>
+                            <Text style={styles.earningLabel}>Platform Commission</Text>
+                            <Text style={styles.detailText}>₹{commissionVal}</Text>
+                          </>
+                        ) : null}
+                        <Text style={styles.earningLabel}>Worker Payout</Text>
+                        <Text style={styles.priceText}>
+                          {isCustomWork && !workerPayoutPaise ? 'Open Quote' : `₹${workerPayoutVal}`}
+                        </Text>
+                      </>
+                    )}
                   </View>
 
                   {/* Contextual Action Buttons */}

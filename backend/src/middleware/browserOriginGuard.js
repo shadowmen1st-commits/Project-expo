@@ -4,7 +4,7 @@ const cookieAuth = req => /(?:^|;\s*)(?:access_token|refreshToken)=/.test(String
 const isOriginAllowed = (origin, allowedOrigins) => {
   if (!origin) return false;
   if (allowedOrigins.includes(origin)) return true;
-  if (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) return true;
+  if (process.env.NODE_ENV !== 'production' && (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin))) return true;
   if (/^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$/.test(origin)) return true;
   if (/^https:\/\/(www\.)?shadowmen\.in$/.test(origin)) return true;
   if (/^https:\/\/[a-zA-Z0-9-]+\.onrender\.com$/.test(origin)) return true;

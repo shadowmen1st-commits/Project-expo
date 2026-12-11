@@ -336,20 +336,29 @@ export const WorkerDashboard = () => {
                                                 )}
                                                 <div className="text-[11px] text-[#44403C] space-y-1 bg-[#FAF6F0] p-2.5 rounded-xl border border-[#E7E0D8] mt-2">
                                                     <div className="flex justify-between">
-                                                        <span>Service Base Value:</span>
-                                                        <span>₹{((booking.baseAmount || 0) / 100).toFixed(2)}</span>
+                                                        <span>Original Booking Amount:</span>
+                                                        <span>₹{(((booking.originalBookingAmountPaise ?? booking.pricingSnapshot?.customerTotalPaise ?? booking.totalAmount) || 0) / 100).toFixed(2)}</span>
                                                     </div>
-                                                    <div className="flex justify-between text-[#DC2626]">
-                                                        <span>Platform Commission:</span>
-                                                        <span>-₹{((booking.commissionAmount || 0) / 100).toFixed(2)} ({booking.commissionPercentage || 10}%)</span>
-                                                    </div>
-                                                    <div className="flex justify-between font-extrabold text-[#EAB308] text-xs pt-1 border-t border-[#E7E0D8]">
-                                                        <span>Expected Net Earning:</span>
-                                                        <span>₹{((booking.workerEarning || 0) / 100).toFixed(2)}</span>
-                                                    </div>
-                                                    <div className="text-[9px] text-[#78716C] italic pt-0.5">
-                                                        *Expected earning — released only after verified payment and authorised completion.
-                                                    </div>
+                                                    {['CANCELLED', 'REJECTED', 'REFUNDED', 'FAILED'].includes(booking.bookingStatus) ? (
+                                                        <div className="flex justify-between font-extrabold text-[#DC2626] text-xs pt-1 border-t border-[#E7E0D8]">
+                                                            <span>Worker Payout:</span>
+                                                            <span>No earning — {booking.bookingStatus}</span>
+                                                        </div>
+                                                    ) : (
+                                                        <>
+                                                            <div className="flex justify-between text-[#DC2626]">
+                                                                <span>Platform Commission:</span>
+                                                                <span>-₹{(((booking.platformCommissionPaise ?? booking.pricingSnapshot?.commissionAmountPaise ?? booking.commissionAmount) || 0) / 100).toFixed(2)} ({booking.commissionPercentage || 0}%)</span>
+                                                            </div>
+                                                            <div className="flex justify-between font-extrabold text-[#EAB308] text-xs pt-1 border-t border-[#E7E0D8]">
+                                                                <span>Worker Payout:</span>
+                                                                <span>₹{(((booking.workerPayoutPaise ?? booking.pricingSnapshot?.workerEarningPaise ?? booking.workerEarning) || 0) / 100).toFixed(2)}</span>
+                                                            </div>
+                                                            <div className="text-[9px] text-[#78716C] italic pt-0.5">
+                                                                *Worker payout — released only after verified payment and authorised completion.
+                                                            </div>
+                                                        </>
+                                                    )}
                                                 </div>
                                             </div>
                                         </div>

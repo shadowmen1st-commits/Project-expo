@@ -96,7 +96,17 @@ export const createWorkerPayout = async (req, res, next) => {
         }
         const { providerIdempotencyKey, providerPayoutId, status, ...body } = req.body;
         const payout = await PayoutReservationService.createWithdrawalRequest({ workerId: req.user.userId, ...body, idempotencyKey: req.headers['idempotency-key'], requestMeta: { actorId: req.user.userId, requestId: req.requestId } });
-        res.status(201).json({ success: true, data: toSafePayoutDto(payout) });
+        const reservation = await PayoutReservationService.reserveFunds(payout, { actorId: req.user.userId, requestId: req.requestId });
+        if (reservation.reason === 'ALREADY_RESERVED') {
+            return res.status(201).json({ success: true, data: toSafePayoutDto(reservation.payout) });
+        }
+        if (!reservation.success) {
+            const error = new Error('Payout reservation could not be completed.');
+            error.statusCode = reservation.reason === 'INSUFFICIENT_AVAILABLE_BALANCE' ? 409 : 400;
+            error.errorCode = reservation.reason || 'PAYOUT_RESERVATION_FAILED';
+            throw error;
+        }
+        res.status(201).json({ success: true, data: toSafePayoutDto(reservation.payout) });
     } catch (error) { next(error); }
 };
 

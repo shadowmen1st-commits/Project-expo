@@ -83,6 +83,9 @@ for (const [key, val] of requiredCore) {
         missing.push(key);
     }
 }
+if (['production', 'staging'].includes(NODE_ENV) && !PAYOUT_DATA_ENCRYPTION_KEY) {
+    missing.push('PAYOUT_DATA_ENCRYPTION_KEY');
+}
 
 // In production, we strictly require payment provider secrets and forbid mock mode
 if (NODE_ENV === 'production') {

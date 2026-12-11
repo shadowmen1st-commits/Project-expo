@@ -1,6 +1,6 @@
 const placeholder = /(change[_-]?me|your[_-]|example|placeholder|\.\.\.|test[_-]?secret|fixture|rzp_test_mock)/i;
 const present = value => typeof value === 'string' && value.trim().length > 0;
-const secureUrl = value => { try { const url = new URL(value); if (['localhost', '127.0.0.1', '0.0.0.0'].includes(url.hostname)) return true; return url.protocol === 'https:'; } catch { return false; } };
+const secureUrl = value => { try { const url = new URL(value); return url.protocol === 'https:' && !['localhost', '127.0.0.1', '0.0.0.0'].includes(url.hostname); } catch { return false; } };
 const deployedHttpsUrl = value => { try { const url = new URL(value); return url.protocol === 'https:' && !['localhost', '127.0.0.1', '0.0.0.0'].includes(url.hostname); } catch { return false; } };
 const strong = (value, minimum = 32) => present(value) && value.length >= minimum && !placeholder.test(value);
 
@@ -44,6 +44,12 @@ export function validateProductionEnvironment(env) {
           : 'RAZORPAY_KEY_ID must be a live-mode key in production'
       );
     }
+  }
+  const payoutKey = env.PAYOUT_DATA_ENCRYPTION_KEY;
+  if (!present(payoutKey)) {
+    errors.push('PAYOUT_DATA_ENCRYPTION_KEY is required');
+  } else if (!/^[0-9a-fA-F]{64}$/.test(payoutKey) && (String(payoutKey).length !== 32 || Buffer.byteLength(String(payoutKey), 'utf8') !== 32)) {
+    errors.push('PAYOUT_DATA_ENCRYPTION_KEY must be 32 bytes (64 hex characters or 32 ASCII characters)');
   }
   if (env.PAYOUT_ENABLED === 'true') {
     const forbiddenPayoutModes = isStaging ? ['mock'] : ['mock', 'test'];

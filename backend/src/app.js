@@ -75,7 +75,7 @@ export const createApp = () => {
             if (allowedOrigins.includes(origin)) return true;
         }
 
-        if (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) return true;
+        if (config.NODE_ENV !== 'production' && (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin))) return true;
         if (/^capacitor:\/\/localhost$/.test(origin) || /^https:\/\/localhost$/.test(origin)) return true;
         if (/^https:\/\/[a-zA-Z0-9-]+\.vercel\.app$/.test(origin)) return true;
         if (/^https:\/\/(www\.)?shadowmen\.in$/.test(origin)) return true;
