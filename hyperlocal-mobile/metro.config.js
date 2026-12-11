@@ -7,6 +7,20 @@ const path = require('path');
 
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(__dirname);
+const { createExpoWebApiProxy } = require('./scripts/expoWebApiProxy.cjs');
+
+config.server = {
+  ...(config.server || {}),
+  enhanceMiddleware: (middleware) => {
+    const expoWebApiProxy = createExpoWebApiProxy();
+    return (req, res, next) => {
+      if (req.url && (req.url.startsWith('/api') || req.url.startsWith('/health') || req.url.startsWith('/ready'))) {
+        return expoWebApiProxy(req, res, next);
+      }
+      return middleware(req, res, next);
+    };
+  },
+};
 
 // Disable broken package exports on this version of Metro/Windows
 config.resolver.unstable_enablePackageExports = false;

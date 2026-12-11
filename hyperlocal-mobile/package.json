@@ -59,6 +59,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
+    "test:expo-web-proxy": "node --test tests/expoWebApiProxy.test.cjs",
     "lint": "expo lint"
   },
   "private": true

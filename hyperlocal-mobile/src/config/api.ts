@@ -38,7 +38,9 @@ export const normalizeSocketUrl = (url?: string, apiBaseUrl?: string) => {
   return cleaned.replace(/\/+$/, '');
 };
 
-export const API_BASE_URL = normalizeApiUrl(process.env.EXPO_PUBLIC_API_URL);
+export const API_BASE_URL = Platform.OS === 'web' && __DEV__
+  ? '/api/v1'
+  : normalizeApiUrl(process.env.EXPO_PUBLIC_API_URL);
 export const SOCKET_BASE_URL = normalizeSocketUrl(process.env.EXPO_PUBLIC_SOCKET_URL, API_BASE_URL);
 
 console.log('[API_CONFIG]', {
@@ -131,15 +133,28 @@ export const checkServerHealth = async (): Promise<{ ok: boolean; status?: numbe
       });
       return { ok: fallbackRes.status === 200, status: fallbackRes.status, data: fallbackRes.data };
     } catch (fallbackErr: any) {
-      const safeErrorMsg = fallbackErr.message || err.message || 'Server unreachable';
+      const targetErr = fallbackErr || err;
+      const status = targetErr?.response?.status || err?.response?.status || 0;
+      const code = targetErr?.code || err?.code || '';
+      const safeErrorMsg = targetErr?.message || err?.message || 'Server unreachable';
+      let failureType: 'timeout' | 'http_error' | 'cors_or_network' | 'offline' = 'cors_or_network';
+      if (code === 'ECONNABORTED' || /timeout/i.test(safeErrorMsg)) {
+        failureType = 'timeout';
+      } else if (status >= 400) {
+        failureType = 'http_error';
+      } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        failureType = 'offline';
+      }
       console.log('[SERVER_HEALTH]', {
         reachable: false,
-        status: fallbackErr.response?.status || 0,
+        status,
+        failureType,
         url: healthEndpoint,
         error: safeErrorMsg,
       });
       return {
         ok: false,
+        status,
         error: safeErrorMsg,
       };
     }
