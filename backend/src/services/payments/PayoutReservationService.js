@@ -16,8 +16,19 @@ const eligibilityError = (eligibility, requestMeta = {}) => {
     const priority = [
         ['PAYOUT_ACCOUNT_NOT_ACTIVE', 'PAYOUT_ACCOUNT_NOT_ACTIVE', 409],
         ['PAYOUT_ACCOUNT_NOT_VERIFIED', 'PAYOUT_ACCOUNT_NOT_VERIFIED', 409],
+        ['PAYOUT_ACCOUNT_NOT_OWNED', 'PAYOUT_ACCOUNT_NOT_OWNED', 403],
+        ['KYC_REQUIRED', 'KYC_REQUIRED', 403],
+        ['INVALID_AMOUNT', 'INVALID_AMOUNT', 400],
+        ['INVALID_CURRENCY', 'INVALID_CURRENCY', 400],
         ['PAYOUT_MINIMUM_NOT_MET', 'PAYOUT_MINIMUM_NOT_MET', 400],
         ['INSUFFICIENT_AVAILABLE_BALANCE', 'INSUFFICIENT_AVAILABLE_BALANCE', 409],
+        ['PAYOUT_POLICY_UNAVAILABLE', 'PAYOUT_POLICY_UNAVAILABLE', 503],
+        ['ABOVE_MAXIMUM', 'PAYOUT_MAXIMUM_EXCEEDED', 400],
+        ['ACTIVE_DISPUTE', 'ACTIVE_DISPUTE', 409],
+        ['DAILY_LIMIT_EXCEEDED', 'DAILY_LIMIT_EXCEEDED', 409],
+        ['MONTHLY_LIMIT_EXCEEDED', 'MONTHLY_LIMIT_EXCEEDED', 409],
+        ['DAILY_REQUEST_LIMIT_EXCEEDED', 'DAILY_REQUEST_LIMIT_EXCEEDED', 409],
+        ['COOLDOWN_ACTIVE', 'COOLDOWN_ACTIVE', 409],
     ];
     const matched = priority.find(([reason]) => reasons.includes(reason));
     const code = matched ? matched[1] : 'ELIGIBILITY_FAILED';
@@ -25,8 +36,19 @@ const eligibilityError = (eligibility, requestMeta = {}) => {
     const messages = {
         PAYOUT_ACCOUNT_NOT_ACTIVE: 'This payout account is not active.',
         PAYOUT_ACCOUNT_NOT_VERIFIED: 'Payout account verification is pending.',
+        PAYOUT_ACCOUNT_NOT_OWNED: 'This payout account is not owned by the worker.',
+        KYC_REQUIRED: 'Worker verification must be approved before requesting payout.',
         PAYOUT_MINIMUM_NOT_MET: 'The payout amount is below the minimum allowed.',
         INSUFFICIENT_AVAILABLE_BALANCE: 'The payout amount exceeds your available balance.',
+        INVALID_AMOUNT: 'Enter a valid payout amount.',
+        INVALID_CURRENCY: 'Only INR payouts are supported.',
+        PAYOUT_POLICY_UNAVAILABLE: 'Payout eligibility is temporarily unavailable.',
+        PAYOUT_MAXIMUM_EXCEEDED: 'The payout amount exceeds the maximum allowed.',
+        ACTIVE_DISPUTE: 'Payout requests are unavailable while an active dispute exists.',
+        DAILY_LIMIT_EXCEEDED: 'The daily payout limit has been reached.',
+        MONTHLY_LIMIT_EXCEEDED: 'The monthly payout limit has been reached.',
+        DAILY_REQUEST_LIMIT_EXCEEDED: 'The maximum number of payout requests for today has been reached.',
+        COOLDOWN_ACTIVE: 'Please wait before requesting another payout.',
         ELIGIBILITY_FAILED: 'Withdrawal request could not be completed.',
     };
     console.warn('[PAYOUT_ELIGIBILITY_REJECTED]', {
