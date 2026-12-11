@@ -23,6 +23,8 @@ const eligibilityError = (eligibility, requestMeta = {}) => {
         ['PAYOUT_MINIMUM_NOT_MET', 'PAYOUT_MINIMUM_NOT_MET', 400],
         ['INSUFFICIENT_AVAILABLE_BALANCE', 'INSUFFICIENT_AVAILABLE_BALANCE', 409],
         ['PAYOUT_POLICY_UNAVAILABLE', 'PAYOUT_POLICY_UNAVAILABLE', 503],
+        ['PAYOUT_POLICY_LOOKUP_FAILED', 'PAYOUT_POLICY_LOOKUP_FAILED', 503],
+        ['PAYOUT_POLICY_INVALID', 'PAYOUT_POLICY_INVALID', 503],
         ['ABOVE_MAXIMUM', 'PAYOUT_MAXIMUM_EXCEEDED', 400],
         ['ACTIVE_DISPUTE', 'ACTIVE_DISPUTE', 409],
         ['DAILY_LIMIT_EXCEEDED', 'DAILY_LIMIT_EXCEEDED', 409],
@@ -43,6 +45,8 @@ const eligibilityError = (eligibility, requestMeta = {}) => {
         INVALID_AMOUNT: 'Enter a valid payout amount.',
         INVALID_CURRENCY: 'Only INR payouts are supported.',
         PAYOUT_POLICY_UNAVAILABLE: 'Payout eligibility is temporarily unavailable.',
+        PAYOUT_POLICY_LOOKUP_FAILED: 'Payout eligibility is temporarily unavailable.',
+        PAYOUT_POLICY_INVALID: 'Payout eligibility is temporarily unavailable.',
         PAYOUT_MAXIMUM_EXCEEDED: 'The payout amount exceeds the maximum allowed.',
         ACTIVE_DISPUTE: 'Payout requests are unavailable while an active dispute exists.',
         DAILY_LIMIT_EXCEEDED: 'The daily payout limit has been reached.',
@@ -71,7 +75,7 @@ export class PayoutReservationService {
             if (prior.requestFingerprint !== fingerprint) throw fail('IDEMPOTENCY_CONFLICT', 409);
             return prior;
         }
-        const eligibility = await WithdrawalEligibilityService.evaluate({ workerId, amountPaise, payoutAccountId, currency });
+        const eligibility = await WithdrawalEligibilityService.evaluate({ workerId, amountPaise, payoutAccountId, currency, requestId: requestMeta.requestId });
         if (!eligibility.allowed) throw eligibilityError(eligibility, requestMeta);
         const account = await WorkerPayoutAccount.findById(payoutAccountId);
         try {
@@ -101,7 +105,7 @@ export class PayoutReservationService {
                     return;
                 }
                 if (requestMeta.failAfter === 'status') throw fail('INJECTED_FAILURE');
-                const eligibility = await WithdrawalEligibilityService.evaluate({ workerId: current.workerId, amountPaise: current.amountPaise, payoutAccountId: current.payoutAccountId, currency: current.currency, session });
+                const eligibility = await WithdrawalEligibilityService.evaluate({ workerId: current.workerId, amountPaise: current.amountPaise, payoutAccountId: current.payoutAccountId, currency: current.currency, session, requestId: requestMeta.requestId });
                 if (!eligibility.allowed) throw eligibilityError(eligibility, requestMeta);
                 const wallet = await WorkerWallet.findOne({ workerId: current.workerId }).session(session);
                 if (!wallet || wallet.availableBalancePaise < current.amountPaise) throw fail('INSUFFICIENT_AVAILABLE_BALANCE', 409);
