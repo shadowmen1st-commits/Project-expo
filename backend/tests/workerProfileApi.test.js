@@ -12,6 +12,10 @@ import {
   normalizeVerificationProfileResponse,
   normalizeWalletDetailsResponse,
   normalizeWorkerBookingsResponse,
+  normalizeCollectionResponse,
+  paiseToRupees,
+  formatPaiseAsInr,
+  normalizeLedgerHistory,
 } from '../../hyperlocal-mobile/src/utils/workerDashboardState.mjs';
 
 let passed = 0;
@@ -216,8 +220,33 @@ async function main() {
       assert.deepEqual(normalizeWorkerBookingsResponse({ success: true, bookings: [null, { id: 'b1' }] }), [{ id: 'b1' }]);
 
       assert.equal(normalizeWalletDetailsResponse(undefined), null);
-      assert.deepEqual(normalizeWalletDetailsResponse({ success: true, balances: { totalEarned: 500 } }), { success: true, balances: { totalEarned: 500 } });
-      assert.deepEqual(normalizeWalletDetailsResponse({ success: true, data: { balances: { totalEarned: 750 } } }), { balances: { totalEarned: 750 } });
+      const directWallet = normalizeWalletDetailsResponse({ success: true, balances: { totalEarned: 500 } });
+      assert.equal(directWallet.balances.totalEarned, 500);
+      const wrappedWallet = normalizeWalletDetailsResponse({
+        success: true,
+        data: {
+          success: true,
+          balances: { available: 135000, pending: 0, reserved: 0, totalEarned: 135000, totalWithdrawn: 0 },
+          history: [],
+        },
+      });
+      assert.equal(wrappedWallet.balances.available, 135000);
+      assert.equal(paiseToRupees(wrappedWallet.balances.available), 1350);
+      assert.equal(formatPaiseAsInr(wrappedWallet.balances.available), '₹1,350.00');
+      assert.equal(formatPaiseAsInr(wrappedWallet.balances.pending), '₹0.00');
+      assert.deepEqual(normalizeCollectionResponse({ success: true, data: [] }), []);
+      assert.deepEqual(normalizeCollectionResponse({ success: true, data: { data: [{ id: 'p1' }] } }), [{ id: 'p1' }]);
+
+      const ledger = normalizeLedgerHistory({
+        history: [
+          { id: '1', reference: 'TX-1', direction: 'CREDIT', amount: 12550 },
+          { id: '1', reference: 'TX-1', direction: 'CREDIT', amount: 12550 },
+          { id: '2', reference: 'TX-2', direction: 'DEBIT', amount: 5000 },
+        ],
+      });
+      assert.equal(ledger.length, 2);
+      assert.equal(ledger[0].direction, 'CREDIT');
+      assert.equal(ledger[1].direction, 'DEBIT');
     });
   } finally {
     await stopTestEnvironment();

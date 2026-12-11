@@ -17,6 +17,12 @@ import Header from '../../components/Header';
 import Button from '../../components/Button';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
+import {
+  formatPaiseAsInr,
+  normalizeCollectionResponse,
+  normalizeLedgerHistory,
+  normalizeWalletDetailsResponse,
+} from '../../utils/workerDashboardState.mjs';
 
 export default function WorkerEarningsScreen() {
   const [wallet, setWallet] = useState<any>(null);
@@ -27,16 +33,12 @@ export default function WorkerEarningsScreen() {
   const [payoutAccounts, setPayoutAccounts] = useState<any[]>([]);
   const [payouts, setPayouts] = useState<any[]>([]);
   const [payoutFormVisible, setPayoutFormVisible] = useState(false);
-  const [accountType, setAccountType] = useState<'BANK_ACCOUNT' | 'VPA'>('BANK_ACCOUNT');
-  const [beneficiaryName, setBeneficiaryName] = useState('');
-  const [accountNumber, setAccountNumber] = useState('');
-  const [ifsc, setIfsc] = useState('');
-  const [bankName, setBankName] = useState('');
-  const [vpa, setVpa] = useState('');
   const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
 
   const fetchWalletData = useCallback(async () => {
     try {
+      setErrorMessage('');
       const [walletRes, bookingRes, accountsRes, payoutsRes] = await Promise.allSettled([
         api.get('/wallet/details').catch(() => api.get('/v1/wallet/details')),
         api.get('/bookings/worker?status=COMPLETED').catch(() => null),
@@ -45,7 +47,10 @@ export default function WorkerEarningsScreen() {
       ]);
 
       if (walletRes.status === 'fulfilled' && walletRes.value?.data) {
-        setWallet(walletRes.value.data);
+        setWallet(normalizeWalletDetailsResponse(walletRes.value.data));
+      } else {
+        setWallet(null);
+        setErrorMessage('Unable to load wallet balances.');
       }
 
       if (bookingRes.status === 'fulfilled' && bookingRes.value?.data) {
@@ -54,10 +59,10 @@ export default function WorkerEarningsScreen() {
         setCompletedBookings(list);
       }
       if (accountsRes.status === 'fulfilled' && accountsRes.value?.data) {
-        setPayoutAccounts(accountsRes.value.data.data || []);
+        setPayoutAccounts(normalizeCollectionResponse(accountsRes.value.data));
       }
       if (payoutsRes.status === 'fulfilled' && payoutsRes.value?.data) {
-        setPayouts(payoutsRes.value.data.data || []);
+        setPayouts(normalizeCollectionResponse(payoutsRes.value.data));
       }
     } catch (err) {
       console.error('Failed fetching wallet details:', err);
@@ -85,37 +90,20 @@ export default function WorkerEarningsScreen() {
       Alert.alert('Insufficient Balance', 'You currently do not have any available balance to withdraw. Complete bookings to earn balance.');
       return;
     }
+    const verifiedAccount = payoutAccounts.find((item) =>
+      item.status === 'ACTIVE' &&
+      item.verificationStatus === 'VERIFIED' &&
+      item.validationStatus === 'VALID'
+    );
+    if (!verifiedAccount) {
+      Alert.alert(
+        'Payout Account Verification Pending',
+        'Your payout account must be verified and validated before withdrawals are available.'
+      );
+      return;
+    }
     setWithdrawAmount((availablePaise / 100).toFixed(2));
     setPayoutFormVisible(true);
-  };
-
-  const createPayoutAccount = async () => {
-    if (!beneficiaryName.trim()) {
-      Alert.alert('Missing Details', 'Beneficiary name is required.');
-      return;
-    }
-    if (accountType === 'BANK_ACCOUNT' && (!accountNumber.trim() || !ifsc.trim())) {
-      Alert.alert('Missing Details', 'Account number and IFSC are required.');
-      return;
-    }
-    if (accountType === 'VPA' && !vpa.trim()) {
-      Alert.alert('Missing Details', 'UPI VPA is required.');
-      return;
-    }
-    const payload: any = {
-      accountType,
-      displayName: accountType === 'VPA' ? 'UPI Payout' : 'Bank Payout',
-      beneficiaryName: beneficiaryName.trim()
-    };
-    if (accountType === 'BANK_ACCOUNT') {
-      payload.accountNumber = accountNumber.trim();
-      payload.ifsc = ifsc.trim();
-      payload.bankName = bankName.trim();
-    } else {
-      payload.vpa = vpa.trim();
-    }
-    const res = await api.post('/workers/payout-accounts', payload);
-    return res.data.data;
   };
 
   const submitPayout = async () => {
@@ -130,16 +118,23 @@ export default function WorkerEarningsScreen() {
     }
     setWithdrawing(true);
     try {
-      let account = payoutAccounts.find((item) => item.isDefault && item.verificationStatus === 'VERIFIED')
-        || payoutAccounts.find((item) => item.verificationStatus === 'VERIFIED');
+      const account = payoutAccounts.find((item) =>
+        item.isDefault &&
+        item.status === 'ACTIVE' &&
+        item.verificationStatus === 'VERIFIED' &&
+        item.validationStatus === 'VALID'
+      ) || payoutAccounts.find((item) =>
+        item.status === 'ACTIVE' &&
+        item.verificationStatus === 'VERIFIED' &&
+        item.validationStatus === 'VALID'
+      );
       if (!account) {
-        account = await createPayoutAccount();
-        if (account.verificationStatus !== 'VERIFIED') {
-          Alert.alert('Account Verification Required', 'Your payout account was submitted. It must be approved before requesting payout.');
-          setPayoutFormVisible(false);
-          fetchWalletData();
-          return;
-        }
+        Alert.alert(
+          'Account Verification Required',
+          'Your payout account must be active, verified, and validated before requesting payout.'
+        );
+        setPayoutFormVisible(false);
+        return;
       }
       const preferredMode = account.accountType === 'VPA' ? 'UPI' : 'IMPS';
       await api.post('/workers/payouts', {
@@ -158,28 +153,19 @@ export default function WorkerEarningsScreen() {
     }
   };
 
-  const availableBal = wallet?.balances?.available != null
-    ? (wallet.balances.available / 100).toFixed(2)
-    : '0.00';
-
-  const totalEarned = wallet?.balances?.totalEarned != null
-    ? (wallet.balances.totalEarned / 100).toFixed(2)
-    : (((completedBookings || []).reduce(
-        (sum, b) => sum + Number(b?.workerPayoutPaise ?? b?.pricingSnapshot?.workerEarningPaise ?? b?.workerEarning ?? 0),
-        0
-      )) / 100).toFixed(2);
-
-  const pendingBal = wallet?.balances?.pending != null
-    ? (wallet.balances.pending / 100).toFixed(2)
-    : '0.00';
-  const processingBal = wallet?.balances?.reserved != null
-    ? (wallet.balances.reserved / 100).toFixed(2)
-    : '0.00';
-  const withdrawnBal = wallet?.balances?.totalWithdrawn != null
-    ? (wallet.balances.totalWithdrawn / 100).toFixed(2)
-    : '0.00';
-
-  const historyList = wallet?.history || [];
+  const availablePaise = wallet?.balances?.available ?? 0;
+  const totalEarnedPaise = wallet?.balances?.totalEarned ?? 0;
+  const pendingPaise = wallet?.balances?.pending ?? 0;
+  const processingPaise = wallet?.balances?.reserved ?? 0;
+  const withdrawnPaise = wallet?.balances?.totalWithdrawn ?? 0;
+  const availableBal = formatPaiseAsInr(availablePaise).replace(/^[-]?₹/, '');
+  const totalEarned = formatPaiseAsInr(totalEarnedPaise).replace(/^[-]?₹/, '');
+  const pendingBal = formatPaiseAsInr(pendingPaise).replace(/^[-]?₹/, '');
+  const processingBal = formatPaiseAsInr(processingPaise).replace(/^[-]?₹/, '');
+  const withdrawnBal = formatPaiseAsInr(withdrawnPaise).replace(/^[-]?₹/, '');
+  const historyList = normalizeLedgerHistory(wallet?.history);
+  const primaryPayoutAccount = payoutAccounts.find((item) => item.isDefault) || payoutAccounts[0];
+  const payoutAccountStatus = primaryPayoutAccount?.verificationStatus;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -188,6 +174,13 @@ export default function WorkerEarningsScreen() {
         contentContainerStyle={styles.scrollContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#EA580C']} />}
       >
+        {errorMessage ? (
+          <View style={styles.errorCard}>
+            <Ionicons name="warning-outline" size={18} color="#B91C1C" />
+            <Text style={styles.errorText}>{errorMessage}</Text>
+          </View>
+        ) : null}
+
         {/* Wallet Balance Hero Card */}
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>Available for Payout</Text>
@@ -232,6 +225,29 @@ export default function WorkerEarningsScreen() {
           </View>
         </View>
 
+        {primaryPayoutAccount ? (
+          <View style={styles.sectionCard}>
+            <Text style={styles.sectionTitle}>Payout Account</Text>
+            <Text style={styles.txTitle}>
+              {primaryPayoutAccount.accountType === 'VPA'
+                ? (primaryPayoutAccount.vpa || 'UPI account')
+                : (primaryPayoutAccount.bankName || 'Bank account')}
+            </Text>
+            <Text style={[
+              styles.txDate,
+              { color: payoutAccountStatus === 'VERIFIED' ? '#16A34A' : '#D97706', marginTop: 6 }
+            ]}>
+              {payoutAccountStatus === 'VERIFIED'
+                ? 'Verified'
+                : payoutAccountStatus === 'UNDER_REVIEW'
+                  ? 'Verification pending - under review'
+                  : payoutAccountStatus === 'REJECTED'
+                    ? 'Verification rejected'
+                    : 'Verification pending'}
+            </Text>
+          </View>
+        ) : null}
+
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Payout History</Text>
           {payouts.length > 0 ? payouts.map((payout: any) => (
@@ -243,11 +259,13 @@ export default function WorkerEarningsScreen() {
                 <Text style={styles.txTitle}>{payout.payoutNumber || 'Payout'}</Text>
                 <Text style={styles.txDate}>{payout.status || 'UNKNOWN'} • {payout.requestedAt ? new Date(payout.requestedAt).toLocaleDateString() : 'Recent'}</Text>
               </View>
-              <Text style={styles.txAmount}>₹{(((payout.amount || payout.amountPaise || 0)) / 100).toFixed(2)}</Text>
+              <Text style={styles.txAmount}>
+                {formatPaiseAsInr(payout.amountPaise ?? payout.amount ?? 0)}
+              </Text>
             </View>
           )) : (
             <View style={styles.emptyHistory}>
-              <Text style={styles.emptyHistoryText}>No payout requests yet.</Text>
+              <Text style={styles.emptyHistoryText}>No payout requests yet</Text>
             </View>
           )}
         </View>
@@ -259,12 +277,13 @@ export default function WorkerEarningsScreen() {
             <ActivityIndicator size="small" color="#EA580C" style={{ marginVertical: 20 }} />
           ) : historyList.length > 0 ? (
             historyList.map((tx: any, idx: number) => {
-              const isCredit = tx.direction === 'CREDIT' || !tx.direction;
-              const amountRupees = ((tx.amount || 0) / 100).toFixed(2);
+              const isCredit = tx.direction === 'CREDIT';
+              const transactionKey = tx.id || tx._id || tx.reference || `tx-${idx}`;
+              const amountLabel = formatPaiseAsInr(Math.abs(Number(tx.amountPaise ?? tx.amount ?? 0)));
               const dateStr = tx.createdAt ? new Date(tx.createdAt).toLocaleDateString() : 'Recent';
 
               return (
-                <View key={tx.id || idx} style={styles.txRow}>
+                <View key={transactionKey} style={styles.txRow}>
                   <View style={[styles.txIconContainer, { backgroundColor: isCredit ? '#DCFCE7' : '#FEE2E2' }]}>
                     <Ionicons
                       name={isCredit ? 'arrow-down' : 'arrow-up'}
@@ -273,33 +292,13 @@ export default function WorkerEarningsScreen() {
                     />
                   </View>
                   <View style={{ flex: 1, marginLeft: 12 }}>
-                    <Text style={styles.txTitle}>{tx.description || tx.reference || 'Booking Earning'}</Text>
-                    <Text style={styles.txDate}>{dateStr}</Text>
+                    <Text style={styles.txTitle}>{tx.description || 'Ledger transaction'}</Text>
+                    <Text style={styles.txDate}>
+                      {dateStr} • {tx.reference || 'TXN-UNKNOWN'} • {tx.transactionType || 'UNKNOWN'}
+                    </Text>
                   </View>
                   <Text style={[styles.txAmount, { color: isCredit ? '#16A34A' : '#EF4444' }]}>
-                    {isCredit ? '+' : '-'}₹{amountRupees}
-                  </Text>
-                </View>
-              );
-            })
-          ) : completedBookings.length > 0 ? (
-            completedBookings.map((b: any) => {
-              const earningVal = b.workerEarning || b.totalAmount || 0;
-              const dateStr = b.completedAt
-                ? new Date(b.completedAt).toLocaleDateString()
-                : (b.bookingDate || 'Completed');
-
-              return (
-                <View key={b.id || b._id} style={styles.txRow}>
-                  <View style={styles.txIconContainer}>
-                    <Ionicons name="checkmark-circle" size={18} color="#16A34A" />
-                  </View>
-                  <View style={{ flex: 1, marginLeft: 12 }}>
-                    <Text style={styles.txTitle}>Booking #{b.bookingNumber || String(b.id || b._id).substring(0, 8)}</Text>
-                    <Text style={styles.txDate}>{dateStr} • {b.category?.name || 'Service'}</Text>
-                  </View>
-                  <Text style={[styles.txAmount, { color: '#16A34A' }]}>
-                    +₹{earningVal.toFixed(2)}
+                    {isCredit ? '+' : '-'}{amountLabel}
                   </Text>
                 </View>
               );
@@ -318,26 +317,28 @@ export default function WorkerEarningsScreen() {
           <View style={styles.modalCard}>
             <Text style={styles.sectionTitle}>Request Payout</Text>
             <Text style={styles.modalLabel}>Available: ₹{availableBal}</Text>
-            <View style={styles.modeRow}>
-              <TouchableOpacity style={[styles.modeButton, accountType === 'BANK_ACCOUNT' && styles.modeButtonActive]} onPress={() => setAccountType('BANK_ACCOUNT')}>
-                <Text style={[styles.modeText, accountType === 'BANK_ACCOUNT' && styles.modeTextActive]}>Bank Transfer</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.modeButton, accountType === 'VPA' && styles.modeButtonActive]} onPress={() => setAccountType('VPA')}>
-                <Text style={[styles.modeText, accountType === 'VPA' && styles.modeTextActive]}>UPI</Text>
-              </TouchableOpacity>
-            </View>
-            <TextInput style={styles.input} placeholder="Beneficiary name" value={beneficiaryName} onChangeText={setBeneficiaryName} />
-            {accountType === 'BANK_ACCOUNT' ? (
-              <>
-                <TextInput style={styles.input} placeholder="Bank account number" value={accountNumber} onChangeText={setAccountNumber} keyboardType="number-pad" />
-                <TextInput style={styles.input} placeholder="IFSC" value={ifsc} onChangeText={(value) => setIfsc(value.toUpperCase())} autoCapitalize="characters" />
-                <TextInput style={styles.input} placeholder="Bank name (optional)" value={bankName} onChangeText={setBankName} />
-              </>
+            {payoutAccountStatus === 'VERIFIED' ? (
+              <Text style={styles.modalLabel}>
+                Payout account: {primaryPayoutAccount?.accountType === 'VPA'
+                  ? (primaryPayoutAccount?.vpaMasked || 'Verified UPI account')
+                  : (primaryPayoutAccount?.bankName || 'Verified bank account')}
+              </Text>
             ) : (
-              <TextInput style={styles.input} placeholder="UPI ID (name@bank)" value={vpa} onChangeText={setVpa} autoCapitalize="none" />
+              <View style={styles.errorCard}>
+                <Ionicons name="time-outline" size={18} color="#B45309" />
+                <Text style={styles.errorText}>
+                  Payout account verification is pending. You cannot submit a withdrawal until it is approved and validated.
+                </Text>
+              </View>
             )}
             <TextInput style={styles.input} placeholder="Amount in INR" value={withdrawAmount} onChangeText={setWithdrawAmount} keyboardType="decimal-pad" />
-            <Button title="Submit Payout Request" onPress={submitPayout} loading={withdrawing} style={styles.withdrawBtn} />
+            <Button
+              title="Submit Payout Request"
+              onPress={submitPayout}
+              loading={withdrawing}
+              disabled={payoutAccountStatus !== 'VERIFIED' || primaryPayoutAccount?.status !== 'ACTIVE' || primaryPayoutAccount?.validationStatus !== 'VALID'}
+              style={styles.withdrawBtn}
+            />
             <TouchableOpacity onPress={() => setPayoutFormVisible(false)} style={styles.cancelButton}>
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
@@ -410,13 +411,31 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0'
+    borderColor: '#E2E8F0',
+    marginBottom: 16
   },
   sectionTitle: {
     fontSize: 15,
     fontWeight: '700',
     color: '#0F172A',
     marginBottom: 12
+  },
+  errorCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 16
+  },
+  errorText: {
+    flex: 1,
+    color: '#991B1B',
+    fontSize: 13,
+    fontWeight: '600'
   },
   txRow: {
     flexDirection: 'row',

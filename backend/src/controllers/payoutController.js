@@ -53,8 +53,11 @@ export const setDefaultWorkerPayoutAccount = async (req, res, next) => {
     try {
         const account = await WorkerPayoutAccount.findOne({ _id: req.params.id, workerId: req.user.userId });
         if (!account) return res.status(404).json({ success: false, message: 'Payout account not found.' });
-        if (account.status !== 'ACTIVE' || account.verificationStatus !== 'VERIFIED' || account.validationStatus !== 'VALID') {
-            return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_UNVERIFIED', message: 'Only approved payout accounts can be set as default.' });
+        if (account.status !== 'ACTIVE') {
+            return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_NOT_ACTIVE', message: 'Only active payout accounts can be set as default.' });
+        }
+        if (account.verificationStatus !== 'VERIFIED' || account.validationStatus !== 'VALID') {
+            return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_NOT_VERIFIED', message: 'Payout account verification is pending.' });
         }
         await WorkerPayoutAccount.updateMany({ workerId: req.user.userId }, { isDefault: false });
         account.isDefault = true;

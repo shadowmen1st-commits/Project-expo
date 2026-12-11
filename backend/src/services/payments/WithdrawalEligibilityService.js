@@ -31,12 +31,12 @@ export class WithdrawalEligibilityService {
         const reasons = [];
         if (!profile || profile.verificationStatus !== 'APPROVED') reasons.push('KYC_REQUIRED');
         if (!payoutAccount || payoutAccount.workerId.toString() !== workerId.toString()) reasons.push('PAYOUT_ACCOUNT_NOT_OWNED');
-        if (payoutAccount && payoutAccount.status !== 'ACTIVE') reasons.push('PAYOUT_ACCOUNT_DISABLED');
-        if (payoutAccount && (payoutAccount.verificationStatus !== 'VERIFIED' || payoutAccount.validationStatus !== 'VALID')) reasons.push('PAYOUT_ACCOUNT_UNVERIFIED');
+        if (payoutAccount && payoutAccount.status !== 'ACTIVE') reasons.push('PAYOUT_ACCOUNT_NOT_ACTIVE');
+        if (payoutAccount && (payoutAccount.verificationStatus !== 'VERIFIED' || payoutAccount.validationStatus !== 'VALID')) reasons.push('PAYOUT_ACCOUNT_NOT_VERIFIED');
         if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) reasons.push('INVALID_AMOUNT');
         if (currency !== 'INR' || wallet?.currency && wallet.currency !== currency) reasons.push('INVALID_CURRENCY');
         if (!policy) reasons.push('PAYOUT_POLICY_UNAVAILABLE');
-        if (policy && amountPaise < policy.minimumPayoutPaise) reasons.push('BELOW_MINIMUM');
+        if (policy && amountPaise < policy.minimumPayoutPaise) reasons.push('PAYOUT_MINIMUM_NOT_MET');
         if (policy && amountPaise > policy.maximumPayoutPaise) reasons.push('ABOVE_MAXIMUM');
         if ((wallet?.availableBalancePaise || 0) < amountPaise) reasons.push('INSUFFICIENT_AVAILABLE_BALANCE');
         if (activeDispute) reasons.push('ACTIVE_DISPUTE');

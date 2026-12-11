@@ -21,8 +21,70 @@ export function normalizeWorkerBookingsResponse(payload) {
 
 export function normalizeWalletDetailsResponse(payload) {
   if (!payload || typeof payload !== 'object') return null;
-  const inner = payload.data && typeof payload.data === 'object' && payload.data.balances
-    ? payload.data
-    : payload;
-  return inner && typeof inner === 'object' ? inner : null;
+  const candidates = [
+    payload,
+    payload.data,
+    payload.data?.data,
+  ];
+  const inner = candidates.find((candidate) =>
+    candidate && typeof candidate === 'object' && candidate.balances && typeof candidate.balances === 'object'
+  );
+  if (!inner) return null;
+  const balances = inner.balances;
+  return {
+    success: inner.success ?? payload.success,
+    balances: {
+      available: Number(balances.available ?? 0),
+      pending: Number(balances.pending ?? 0),
+      reserved: Number(balances.reserved ?? balances.processing ?? 0),
+      totalEarned: Number(balances.totalEarned ?? 0),
+      totalWithdrawn: Number(balances.totalWithdrawn ?? 0),
+    },
+    history: Array.isArray(inner.history) ? inner.history.filter(Boolean) : [],
+  };
+}
+
+export function normalizeCollectionResponse(payload) {
+  if (Array.isArray(payload)) return payload.filter(Boolean);
+  if (!payload || typeof payload !== 'object') return [];
+  const candidates = [payload.data, payload.data?.data, payload.items, payload.results];
+  const list = candidates.find(Array.isArray);
+  return Array.isArray(list) ? list.filter(Boolean) : [];
+}
+
+export function paiseToRupees(paise) {
+  const numeric = Number(paise);
+  return Number.isFinite(numeric) ? numeric / 100 : 0;
+}
+
+export function formatPaiseAsInr(paise) {
+  const numeric = paiseToRupees(paise);
+  const [whole, fraction] = numeric.toFixed(2).split('.');
+  const sign = numeric < 0 ? '-' : '';
+  const absoluteWhole = sign ? whole.slice(1) : whole;
+  const lastThree = absoluteWhole.slice(-3);
+  const leading = absoluteWhole.slice(0, -3);
+  const groupedLeading = leading
+    ? leading.replace(/\B(?=(\d{2})+(?!\d))/g, ',')
+    : '';
+  const groupedWhole = leading ? `${groupedLeading},${lastThree}` : lastThree;
+  return `${sign}₹${groupedWhole}.${fraction}`;
+}
+
+export function normalizeLedgerHistory(payload) {
+  const history = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? payload.history
+      : [];
+  if (!Array.isArray(history)) return [];
+  const seen = new Set();
+  return history.filter((entry) => {
+    if (!entry || typeof entry !== 'object') return false;
+    const key = String(entry.id ?? entry._id ?? entry.reference ?? '');
+    if (!key) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }

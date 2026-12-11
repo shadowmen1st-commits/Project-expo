@@ -8,7 +8,34 @@ import LedgerPostingService from './LedgerPostingService.js';
 import AuditLog from '../../models/AuditLog.js';
 import Notification from '../../models/Notification.js';
 
-const fail = (code, statusCode = 400) => Object.assign(new Error('Withdrawal request could not be completed.'), { errorCode: code, statusCode });
+const fail = (code, statusCode = 400, message = 'Withdrawal request could not be completed.') =>
+    Object.assign(new Error(message), { errorCode: code, statusCode });
+
+const eligibilityError = (eligibility, requestMeta = {}) => {
+    const reasons = Array.isArray(eligibility.reasons) ? eligibility.reasons : [];
+    const priority = [
+        ['PAYOUT_ACCOUNT_NOT_ACTIVE', 'PAYOUT_ACCOUNT_NOT_ACTIVE', 409],
+        ['PAYOUT_ACCOUNT_NOT_VERIFIED', 'PAYOUT_ACCOUNT_NOT_VERIFIED', 409],
+        ['PAYOUT_MINIMUM_NOT_MET', 'PAYOUT_MINIMUM_NOT_MET', 400],
+        ['INSUFFICIENT_AVAILABLE_BALANCE', 'INSUFFICIENT_AVAILABLE_BALANCE', 409],
+    ];
+    const matched = priority.find(([reason]) => reasons.includes(reason));
+    const code = matched ? matched[1] : 'ELIGIBILITY_FAILED';
+    const statusCode = matched ? matched[2] : 400;
+    const messages = {
+        PAYOUT_ACCOUNT_NOT_ACTIVE: 'This payout account is not active.',
+        PAYOUT_ACCOUNT_NOT_VERIFIED: 'Payout account verification is pending.',
+        PAYOUT_MINIMUM_NOT_MET: 'The payout amount is below the minimum allowed.',
+        INSUFFICIENT_AVAILABLE_BALANCE: 'The payout amount exceeds your available balance.',
+        ELIGIBILITY_FAILED: 'Withdrawal request could not be completed.',
+    };
+    console.warn('[PAYOUT_ELIGIBILITY_REJECTED]', {
+        requestId: requestMeta.requestId || null,
+        reasons,
+        selectedErrorCode: code,
+    });
+    return Object.assign(fail(code, statusCode, messages[code]), { reasons });
+};
 
 export class PayoutReservationService {
     static async createWithdrawalRequest({ workerId, payoutAccountId, amountPaise, preferredMode, currency = 'INR', idempotencyKey, requestMeta = {} }) {
@@ -23,7 +50,7 @@ export class PayoutReservationService {
             return prior;
         }
         const eligibility = await WithdrawalEligibilityService.evaluate({ workerId, amountPaise, payoutAccountId, currency });
-        if (!eligibility.allowed) throw Object.assign(fail('ELIGIBILITY_FAILED'), { reasons: eligibility.reasons });
+        if (!eligibility.allowed) throw eligibilityError(eligibility, requestMeta);
         const account = await WorkerPayoutAccount.findById(payoutAccountId);
         try {
             const payout = await WorkerPayout.create({ payoutNumber: `PAYOUT-${crypto.randomBytes(8).toString('hex').toUpperCase()}`, workerId, payoutAccountId, provider: account.provider, amountPaise, currency, status: 'REQUESTED', source: 'WORKER_REQUEST', mode: preferredMode || 'IMPS', purpose: 'Worker withdrawal', narrationSafe: 'Worker withdrawal request', idempotencyKey: internalKey, requestFingerprint: fingerprint, availableBalanceSnapshotPaise: eligibility.snapshot.availableBalancePaise, reservedBalanceSnapshotPaise: eligibility.snapshot.reservedBalancePaise, feeAmountPaise: 0, taxAmountPaise: 0, netTransferAmountPaise: amountPaise });
@@ -53,7 +80,7 @@ export class PayoutReservationService {
                 }
                 if (requestMeta.failAfter === 'status') throw fail('INJECTED_FAILURE');
                 const eligibility = await WithdrawalEligibilityService.evaluate({ workerId: current.workerId, amountPaise: current.amountPaise, payoutAccountId: current.payoutAccountId, currency: current.currency, session });
-                if (!eligibility.allowed) throw Object.assign(fail('ELIGIBILITY_FAILED', 409), { reasons: eligibility.reasons });
+                if (!eligibility.allowed) throw eligibilityError(eligibility, requestMeta);
                 const wallet = await WorkerWallet.findOne({ workerId: current.workerId }).session(session);
                 if (!wallet || wallet.availableBalancePaise < current.amountPaise) throw fail('INSUFFICIENT_AVAILABLE_BALANCE', 409);
                 if (requestMeta.failAfter === 'eligibility') throw fail('INJECTED_FAILURE');
