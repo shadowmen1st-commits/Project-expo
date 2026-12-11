@@ -1,6 +1,11 @@
 import axios from 'axios';
 
-const configuredApiUrl = (import.meta.env.VITE_API_URL || 'https://project-expo-md7o.onrender.com/api').replace(/\/+$/, '');
+const developmentApiUrl = 'http://localhost:5001/api';
+const productionApiUrl = 'https://project-expo-md7o.onrender.com/api';
+const configuredApiUrl = (
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? developmentApiUrl : productionApiUrl)
+).replace(/\/+$/, '');
 const API_BASE_URL = configuredApiUrl.endsWith('/api/v1')
   ? configuredApiUrl.slice(0, -'/v1'.length)
   : configuredApiUrl;

@@ -1,5 +1,18 @@
+import crypto from 'crypto';
+
 const unsafe = new Set(['POST','PUT','PATCH','DELETE']);
 const cookieAuth = req => /(?:^|;\s*)(?:access_token|refreshToken)=/.test(String(req.headers.cookie || ''));
+const LOCAL_DEV_ORIGINS = new Set(['http://localhost:3000', 'http://127.0.0.1:3000']);
+
+export const isTrustedLocalDevProxy = (req, candidateOrigin) => {
+  const configured = String(process.env.LOCAL_DEV_PROXY_TOKEN || '');
+  const provided = String(req.headers['x-local-dev-proxy-token'] || '');
+  if (!configured || !provided || !LOCAL_DEV_ORIGINS.has(candidateOrigin)) return false;
+  const a = Buffer.from(configured, 'utf8');
+  const b = Buffer.from(provided, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+};
 
 const isOriginAllowed = (origin, allowedOrigins) => {
   if (!origin) return false;
@@ -18,7 +31,7 @@ export const browserOriginGuard = allowedOrigins => (req,res,next) => {
   if (!req.headers.origin && !req.headers.referer) return next();
 
   const candidate = req.headers.origin || (() => { try { return new URL(req.headers.referer).origin; } catch { return ''; } })();
-  if (!candidate || !isOriginAllowed(candidate, allowedOrigins)) return res.status(403).json({statusCode:403,errorCode:'CSRF_ORIGIN_REJECTED',message:'Request origin is not allowed.'});
+  if (!candidate || (!isOriginAllowed(candidate, allowedOrigins) && !isTrustedLocalDevProxy(req, candidate))) return res.status(403).json({statusCode:403,errorCode:'CSRF_ORIGIN_REJECTED',message:'Request origin is not allowed.'});
   next();
 };
 export default browserOriginGuard;

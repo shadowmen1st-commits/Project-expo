@@ -34,6 +34,10 @@ try {
   if (!response?.ok) throw new Error(`Frontend did not become ready: ${logs}`);
   const html = await response.text();
   if (!html.includes('id="root"') || !html.includes('/src/main.')) throw new Error('Main application HTML was not returned.');
+  const developmentEnv = await readFile(path.join(root, '.env.development'), 'utf8');
+  const productionEnv = await readFile(path.join(root, '.env.production'), 'utf8');
+  if (!developmentEnv.includes('VITE_API_URL=http://localhost:5001/api')) throw new Error('Development API is not local.');
+  if (!productionEnv.includes('VITE_API_URL=https://project-expo-md7o.onrender.com/api')) throw new Error('Production API URL changed unexpectedly.');
   const files = [
     'src/components/chat/Chat.jsx', 'src/components/chat/NotificationCentre.jsx', 'src/pages/SupportPortal.jsx',
     'src/components/AdminSupportPanel.jsx', 'src/components/AdminChatModerationPanel.jsx', 'src/pages/WorkerDashboard.jsx',

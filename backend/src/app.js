@@ -25,7 +25,7 @@ import { getActiveSubcategories } from './controllers/subcategoryController.js';
 import { getPublicEmergencyContacts } from './controllers/emergencyContactController.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { rawBodyMiddleware } from './middleware/rawBody.js';
-import browserOriginGuard from './middleware/browserOriginGuard.js';
+import browserOriginGuard, { isTrustedLocalDevProxy } from './middleware/browserOriginGuard.js';
 import mongoose from 'mongoose';
 import NotificationOutbox from './models/NotificationOutbox.js';
 import verificationRoutes from './routes/verificationRoutes.js';
@@ -76,31 +76,33 @@ export const createApp = () => {
         return false;
     };
 
-    app.use(cors({
-        origin: (origin, callback) => {
-            if (isOriginAllowed(origin)) {
-                callback(null, true);
-            } else {
-                const error = new Error(`CORS origin not allowed: ${origin}`);
-                error.statusCode = 403;
-                error.errorCode = 'CORS_ORIGIN_REJECTED';
-                callback(error);
-            }
-        },
-        credentials: true,
-        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-        allowedHeaders: [
-            'Content-Type',
-            'Authorization',
-            'Accept',
-            'Origin',
-            'X-Requested-With',
-            'Idempotency-Key',
-            'X-Request-Id',
-            'Cache-Control',
-            'Pragma'
-        ],
-        optionsSuccessStatus: 200
+    app.use(cors((req, callback) => {
+        const origin = req.headers.origin;
+        if (isOriginAllowed(origin) || isTrustedLocalDevProxy(req, origin)) {
+            callback(null, {
+                origin: true,
+                credentials: true,
+                methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+                allowedHeaders: [
+                    'Content-Type',
+                    'Authorization',
+                    'Accept',
+                    'Origin',
+                    'X-Requested-With',
+                    'Idempotency-Key',
+                    'X-Request-Id',
+                    'Cache-Control',
+                    'Pragma',
+                    'X-Local-Dev-Proxy-Token',
+                ],
+                optionsSuccessStatus: 200,
+            });
+        } else {
+            const error = new Error(`CORS origin not allowed: ${origin}`);
+            error.statusCode = 403;
+            error.errorCode = 'CORS_ORIGIN_REJECTED';
+            callback(error);
+        }
     }));
 
     // Health Check (Public - after CORS)
