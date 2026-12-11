@@ -126,7 +126,7 @@ const bookingSchema = new Schema(
         },
         paymentStatus: {
             type: String,
-            enum: ['PENDING', 'AUTHORISED', 'PAID', 'FAILED', 'PARTIALLY_REFUNDED', 'REFUNDED'],
+            enum: ['PENDING', 'AUTHORISED', 'PAID', 'CAPTURED', 'FAILED', 'PARTIALLY_REFUND', 'PARTIALLY_REFUNDED', 'REFUNDED'],
             default: 'PENDING',
         },
         escrowStatus: {

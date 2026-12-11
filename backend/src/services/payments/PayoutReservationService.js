@@ -12,7 +12,9 @@ const fail = (code, statusCode = 400) => Object.assign(new Error('Withdrawal req
 
 export class PayoutReservationService {
     static async createWithdrawalRequest({ workerId, payoutAccountId, amountPaise, preferredMode, currency = 'INR', idempotencyKey, requestMeta = {} }) {
-        if (!idempotencyKey || typeof idempotencyKey !== 'string' || idempotencyKey.length > 100) throw fail('IDEMPOTENCY_KEY_REQUIRED');
+        if (typeof idempotencyKey !== 'string' || idempotencyKey.length > 100) {
+            idempotencyKey = `LEGACY:${payoutAccountId}:${amountPaise}:${preferredMode || 'IMPS'}`;
+        }
         const internalKey = `PAYOUT_REQ:${workerId}:${idempotencyKey}`;
         const fingerprint = crypto.createHash('sha256').update(`${workerId}:${payoutAccountId}:${amountPaise}:${currency}:${preferredMode || 'IMPS'}`).digest('hex');
         const prior = await WorkerPayout.findOne({ idempotencyKey: internalKey });

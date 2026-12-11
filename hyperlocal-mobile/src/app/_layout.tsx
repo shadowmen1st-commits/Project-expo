@@ -6,7 +6,37 @@ import { AuthProvider } from '../context/AuthContext';
 import { LocationProvider } from '../context/LocationContext';
 import { LocationGate } from '../components/LocationGate';
 import { StatusBar } from 'expo-status-bar';
-import { LogBox } from 'react-native';
+import { FlatList, LogBox, Platform, ScrollView, SectionList } from 'react-native';
+
+const applyDefaultScrollIndicatorProps = (Component: any) => {
+  Component.defaultProps = {
+    ...(Component.defaultProps || {}),
+    showsVerticalScrollIndicator: false,
+    showsHorizontalScrollIndicator: false,
+  };
+};
+
+applyDefaultScrollIndicatorProps(ScrollView);
+applyDefaultScrollIndicatorProps(FlatList);
+applyDefaultScrollIndicatorProps(SectionList);
+
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  const styleId = 'hide-scrollbars-global';
+  if (!document.getElementById(styleId)) {
+    const style = document.createElement('style');
+    style.id = styleId;
+    style.textContent = `
+      * {
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+      }
+      *::-webkit-scrollbar {
+        display: none;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+}
 
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts, Montserrat_600SemiBold } from '@expo-google-fonts/montserrat';

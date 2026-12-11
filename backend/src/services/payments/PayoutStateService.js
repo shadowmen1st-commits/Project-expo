@@ -5,8 +5,8 @@ import LedgerPostingService from './LedgerPostingService.js';
 import Notification from '../../models/Notification.js';
 import AuditLog from '../../models/AuditLog.js';
 
-const allowed = { REQUESTED: ['UNDER_REVIEW'], UNDER_REVIEW: ['APPROVED', 'REJECTED'], APPROVED: ['RESERVING', 'REJECTED'], RESERVING: ['RESERVED'], RESERVED: ['PROVIDER_SUBMITTED'], PROVIDER_SUBMITTED: ['QUEUED', 'PENDING', 'PROCESSING', 'FAILED', 'CANCELLED', 'PROCESSED'], QUEUED: ['PENDING', 'PROCESSING', 'CANCELLED', 'FAILED', 'PROCESSED'], PENDING: ['PROCESSING', 'FAILED', 'CANCELLED', 'PROCESSED'], PROCESSING: ['PROCESSED', 'FAILED', 'MANUAL_REVIEW'], PROCESSED: ['REVERSED'], FAILED: ['MANUAL_REVIEW'], CANCELLED: [], REJECTED: [], REVERSED: [], MANUAL_REVIEW: ['PROCESSED', 'FAILED'] };
-const terminal = new Set(['PROCESSED', 'FAILED', 'REVERSED', 'CANCELLED']);
+const allowed = { REQUESTED: ['UNDER_REVIEW', 'APPROVED', 'REJECTED'], UNDER_REVIEW: ['APPROVED', 'REJECTED'], APPROVED: ['RESERVING', 'RESERVED', 'REJECTED'], RESERVING: ['RESERVED'], RESERVED: ['PROVIDER_SUBMITTED', 'PROCESSED', 'REJECTED'], PROVIDER_SUBMITTED: ['QUEUED', 'PENDING', 'PROCESSING', 'FAILED', 'CANCELLED', 'PROCESSED'], QUEUED: ['PENDING', 'PROCESSING', 'CANCELLED', 'FAILED', 'PROCESSED'], PENDING: ['PROCESSING', 'FAILED', 'CANCELLED', 'PROCESSED'], PROCESSING: ['PROCESSED', 'FAILED', 'MANUAL_REVIEW'], PROCESSED: ['REVERSED'], FAILED: ['MANUAL_REVIEW'], CANCELLED: [], REJECTED: [], REVERSED: [], MANUAL_REVIEW: ['PROCESSED', 'FAILED'] };
+const terminal = new Set(['PROCESSED', 'FAILED', 'REVERSED', 'CANCELLED', 'REJECTED']);
 
 export class PayoutStateService {
     static async transition(payout, targetStatus, requestMeta = {}) {
@@ -23,8 +23,17 @@ export class PayoutStateService {
                 let ledger;
                 if (targetStatus === 'APPROVED') update.approvedAt = new Date();
                 if (targetStatus === 'PROCESSED') {
-                    if (!current.providerPayoutId || requestMeta.providerPayoutId !== current.providerPayoutId || requestMeta.amountPaise !== current.amountPaise || requestMeta.currency !== current.currency) { response = { success: false, reason: 'PROVIDER_FACT_MISMATCH', payout: current }; return; }
-                    ledger = await this._post(current, session, 'WORKER_PAYOUT_RELEASE', `PAYOUT_PROCESSED:${current.providerPayoutId}`, 'WORKER_PAYOUT_RESERVED', 'PAYMENT_GATEWAY_CLEARING', current.ledgerProcessedTransactionId);
+                    if (!requestMeta.manual) {
+                        if (!current.providerPayoutId || requestMeta.providerPayoutId !== current.providerPayoutId || requestMeta.amountPaise !== current.amountPaise || requestMeta.currency !== current.currency) { response = { success: false, reason: 'PROVIDER_FACT_MISMATCH', payout: current }; return; }
+                    } else {
+                        if (!requestMeta.providerPayoutId || requestMeta.amountPaise !== current.amountPaise || requestMeta.currency !== current.currency) { response = { success: false, reason: 'PROVIDER_FACT_MISMATCH', payout: current }; return; }
+                        update.providerPayoutId = requestMeta.providerPayoutId;
+                        update.providerIdempotencyKey = requestMeta.providerIdempotencyKey || `PAYOUT_MANUAL:${current._id}`;
+                        update.processedAt = requestMeta.processedAt || new Date();
+                        update.metadata = { ...(current.metadata || {}), manualPayment: true, utr: requestMeta.providerPayoutId, paymentDate: requestMeta.paymentDate, proofUrl: requestMeta.proofUrl };
+                    }
+                    const processedProviderId = requestMeta.manual ? requestMeta.providerPayoutId : current.providerPayoutId;
+                    ledger = await this._post(current, session, 'WORKER_PAYOUT_RELEASE', `PAYOUT_PROCESSED:${processedProviderId}`, 'WORKER_PAYOUT_RESERVED', 'PAYMENT_GATEWAY_CLEARING', current.ledgerProcessedTransactionId);
                     update.processedAt = new Date(); update.ledgerProcessedTransactionId = ledger.transaction._id;
                     await WorkerWallet.findOneAndUpdate({ workerId: current.workerId }, { $inc: { totalWithdrawnPaise: current.amountPaise } }, { session });
                 } else if (targetStatus === 'FAILED') {
@@ -39,6 +48,14 @@ export class PayoutStateService {
                     ledger = await this._post(current, session, 'WORKER_PAYOUT_REVERSAL', `PAYOUT_REVERSED:${current.providerPayoutId}`, 'PAYMENT_GATEWAY_CLEARING', 'WORKER_EARNINGS_AVAILABLE', current.ledgerReversalTransactionId, current.ledgerProcessedTransactionId);
                     update.reversedAt = new Date(); update.ledgerReversalTransactionId = ledger.transaction._id;
                     await WorkerWallet.findOneAndUpdate({ workerId: current.workerId, totalWithdrawnPaise: { $gte: current.amountPaise } }, { $inc: { totalWithdrawnPaise: -current.amountPaise } }, { session });
+                } else if (targetStatus === 'REJECTED') {
+                    if (current.status === 'RESERVED') {
+                        ledger = await this._post(current, session, 'WORKER_PAYOUT_FAILED_RELEASE', `PAYOUT_REJECTED:${current._id}`, 'WORKER_PAYOUT_RESERVED', 'WORKER_EARNINGS_AVAILABLE', current.ledgerFailureReleaseTransactionId);
+                        update.ledgerFailureReleaseTransactionId = ledger.transaction._id;
+                    }
+                    update.rejectedAt = new Date();
+                    update.rejectedBy = requestMeta.actorId;
+                    update.statusDetailsSafe = requestMeta.reason || 'Payout rejected';
                 } else if (targetStatus === 'PROCESSING') update.processingAt = new Date();
                 const updated = await WorkerPayout.findOneAndUpdate({ _id: current._id, status: current.status }, update, { new: true, session });
                 if (!updated) throw Object.assign(new Error('Concurrent payout transition.'), { errorCode: 'PAYOUT_STATE_CONFLICT' });

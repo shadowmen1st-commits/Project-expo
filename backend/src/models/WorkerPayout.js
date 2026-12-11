@@ -26,6 +26,7 @@ const workerPayoutSchema = new Schema({
     requestedAt: { type: Date, default: Date.now },
     reviewedAt: { type: Date },
     approvedAt: { type: Date },
+    rejectedAt: { type: Date },
     reservedAt: { type: Date },
     providerSubmittedAt: { type: Date },
     processingAt: { type: Date },

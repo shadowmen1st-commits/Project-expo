@@ -7,7 +7,9 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
-  RefreshControl
+  RefreshControl,
+  TextInput,
+  Modal
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
@@ -22,12 +24,24 @@ export default function WorkerEarningsScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
+  const [payoutAccounts, setPayoutAccounts] = useState<any[]>([]);
+  const [payouts, setPayouts] = useState<any[]>([]);
+  const [payoutFormVisible, setPayoutFormVisible] = useState(false);
+  const [accountType, setAccountType] = useState<'BANK_ACCOUNT' | 'VPA'>('BANK_ACCOUNT');
+  const [beneficiaryName, setBeneficiaryName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [ifsc, setIfsc] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [vpa, setVpa] = useState('');
+  const [withdrawAmount, setWithdrawAmount] = useState('');
 
   const fetchWalletData = useCallback(async () => {
     try {
-      const [walletRes, bookingRes] = await Promise.allSettled([
+      const [walletRes, bookingRes, accountsRes, payoutsRes] = await Promise.allSettled([
         api.get('/wallet/details').catch(() => api.get('/v1/wallet/details')),
-        api.get('/bookings/worker?status=COMPLETED').catch(() => null)
+        api.get('/bookings/worker?status=COMPLETED').catch(() => null),
+        api.get('/workers/payout-accounts').catch(() => null),
+        api.get('/workers/payouts').catch(() => null)
       ]);
 
       if (walletRes.status === 'fulfilled' && walletRes.value?.data) {
@@ -38,6 +52,12 @@ export default function WorkerEarningsScreen() {
         const raw = bookingRes.value.data;
         const list = Array.isArray(raw) ? raw : raw.bookings || raw.jobs || raw.data || [];
         setCompletedBookings(list);
+      }
+      if (accountsRes.status === 'fulfilled' && accountsRes.value?.data) {
+        setPayoutAccounts(accountsRes.value.data.data || []);
+      }
+      if (payoutsRes.status === 'fulfilled' && payoutsRes.value?.data) {
+        setPayouts(payoutsRes.value.data.data || []);
       }
     } catch (err) {
       console.error('Failed fetching wallet details:', err);
@@ -60,36 +80,82 @@ export default function WorkerEarningsScreen() {
 
   const handleWithdraw = async () => {
     const availablePaise = wallet?.balances?.available || 0;
-    const availableRupees = (availablePaise / 100).toFixed(2);
 
     if (availablePaise <= 0) {
       Alert.alert('Insufficient Balance', 'You currently do not have any available balance to withdraw. Complete bookings to earn balance.');
       return;
     }
+    setWithdrawAmount((availablePaise / 100).toFixed(2));
+    setPayoutFormVisible(true);
+  };
 
-    Alert.alert(
-      'Request Payout',
-      `Available balance: ₹${availableRupees}\n\nConfirm payout withdrawal request?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Request All',
-          onPress: async () => {
-            setWithdrawing(true);
-            try {
-              await api.post('/wallet/withdraw', { amount: availablePaise });
-              Alert.alert('Payout Requested', 'Your payout request has been submitted for administrative processing.');
-              fetchWalletData();
-            } catch (e: any) {
-              const msg = e.response?.data?.message || 'Payout request failed.';
-              Alert.alert('Error', msg);
-            } finally {
-              setWithdrawing(false);
-            }
-          }
+  const createPayoutAccount = async () => {
+    if (!beneficiaryName.trim()) {
+      Alert.alert('Missing Details', 'Beneficiary name is required.');
+      return;
+    }
+    if (accountType === 'BANK_ACCOUNT' && (!accountNumber.trim() || !ifsc.trim())) {
+      Alert.alert('Missing Details', 'Account number and IFSC are required.');
+      return;
+    }
+    if (accountType === 'VPA' && !vpa.trim()) {
+      Alert.alert('Missing Details', 'UPI VPA is required.');
+      return;
+    }
+    const payload: any = {
+      accountType,
+      displayName: accountType === 'VPA' ? 'UPI Payout' : 'Bank Payout',
+      beneficiaryName: beneficiaryName.trim()
+    };
+    if (accountType === 'BANK_ACCOUNT') {
+      payload.accountNumber = accountNumber.trim();
+      payload.ifsc = ifsc.trim();
+      payload.bankName = bankName.trim();
+    } else {
+      payload.vpa = vpa.trim();
+    }
+    const res = await api.post('/workers/payout-accounts', payload);
+    return res.data.data;
+  };
+
+  const submitPayout = async () => {
+    const amountPaise = Math.round(Number(withdrawAmount) * 100);
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+      Alert.alert('Invalid Amount', 'Enter a valid payout amount.');
+      return;
+    }
+    if (amountPaise > (wallet?.balances?.available || 0)) {
+      Alert.alert('Insufficient Balance', 'Amount exceeds available balance.');
+      return;
+    }
+    setWithdrawing(true);
+    try {
+      let account = payoutAccounts.find((item) => item.isDefault && item.verificationStatus === 'VERIFIED')
+        || payoutAccounts.find((item) => item.verificationStatus === 'VERIFIED');
+      if (!account) {
+        account = await createPayoutAccount();
+        if (account.verificationStatus !== 'VERIFIED') {
+          Alert.alert('Account Verification Required', 'Your payout account was submitted. It must be approved before requesting payout.');
+          setPayoutFormVisible(false);
+          fetchWalletData();
+          return;
         }
-      ]
-    );
+      }
+      const preferredMode = account.accountType === 'VPA' ? 'UPI' : 'IMPS';
+      await api.post('/workers/payouts', {
+        amountPaise,
+        payoutAccountId: account.id,
+        preferredMode,
+        currency: 'INR'
+      }, { headers: { 'Idempotency-Key': `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}` } });
+      setPayoutFormVisible(false);
+      Alert.alert('Payout Requested', 'Your payout request has been submitted for administrative processing.');
+      fetchWalletData();
+    } catch (e: any) {
+      Alert.alert('Payout Request Failed', e.response?.data?.message || e.message || 'Unable to submit payout.');
+    } finally {
+      setWithdrawing(false);
+    }
   };
 
   const availableBal = wallet?.balances?.available != null
@@ -102,6 +168,12 @@ export default function WorkerEarningsScreen() {
 
   const pendingBal = wallet?.balances?.pending != null
     ? (wallet.balances.pending / 100).toFixed(2)
+    : '0.00';
+  const processingBal = wallet?.balances?.reserved != null
+    ? (wallet.balances.reserved / 100).toFixed(2)
+    : '0.00';
+  const withdrawnBal = wallet?.balances?.totalWithdrawn != null
+    ? (wallet.balances.totalWithdrawn / 100).toFixed(2)
     : '0.00';
 
   const historyList = wallet?.history || [];
@@ -137,6 +209,44 @@ export default function WorkerEarningsScreen() {
             <Text style={styles.statVal}>{completedBookings.length}</Text>
             <Text style={styles.statLbl}>Jobs Completed</Text>
           </View>
+        </View>
+
+        <View style={styles.statsRow}>
+          <View style={styles.statCard}>
+            <Ionicons name="time-outline" size={24} color="#D97706" />
+            <Text style={styles.statVal}>₹{pendingBal}</Text>
+            <Text style={styles.statLbl}>Pending</Text>
+          </View>
+          <View style={styles.statCard}>
+            <Ionicons name="sync-outline" size={24} color="#2563EB" />
+            <Text style={styles.statVal}>₹{processingBal}</Text>
+            <Text style={styles.statLbl}>Processing</Text>
+          </View>
+          <View style={styles.statCard}>
+            <Ionicons name="arrow-up-circle-outline" size={24} color="#16A34A" />
+            <Text style={styles.statVal}>₹{withdrawnBal}</Text>
+            <Text style={styles.statLbl}>Withdrawn</Text>
+          </View>
+        </View>
+
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Payout History</Text>
+          {payouts.length > 0 ? payouts.map((payout: any) => (
+            <View key={payout.id || payout._id} style={styles.txRow}>
+              <View style={styles.txIconContainer}>
+                <Ionicons name="wallet-outline" size={18} color="#EA580C" />
+              </View>
+              <View style={{ flex: 1, marginLeft: 12 }}>
+                <Text style={styles.txTitle}>{payout.payoutNumber || 'Payout'}</Text>
+                <Text style={styles.txDate}>{payout.status || 'UNKNOWN'} • {payout.requestedAt ? new Date(payout.requestedAt).toLocaleDateString() : 'Recent'}</Text>
+              </View>
+              <Text style={styles.txAmount}>₹{(((payout.amount || payout.amountPaise || 0)) / 100).toFixed(2)}</Text>
+            </View>
+          )) : (
+            <View style={styles.emptyHistory}>
+              <Text style={styles.emptyHistoryText}>No payout requests yet.</Text>
+            </View>
+          )}
         </View>
 
         {/* Recent Transactions List */}
@@ -200,6 +310,37 @@ export default function WorkerEarningsScreen() {
           )}
         </View>
       </ScrollView>
+      <Modal visible={payoutFormVisible} transparent animationType="slide" onRequestClose={() => setPayoutFormVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.sectionTitle}>Request Payout</Text>
+            <Text style={styles.modalLabel}>Available: ₹{availableBal}</Text>
+            <View style={styles.modeRow}>
+              <TouchableOpacity style={[styles.modeButton, accountType === 'BANK_ACCOUNT' && styles.modeButtonActive]} onPress={() => setAccountType('BANK_ACCOUNT')}>
+                <Text style={[styles.modeText, accountType === 'BANK_ACCOUNT' && styles.modeTextActive]}>Bank Transfer</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.modeButton, accountType === 'VPA' && styles.modeButtonActive]} onPress={() => setAccountType('VPA')}>
+                <Text style={[styles.modeText, accountType === 'VPA' && styles.modeTextActive]}>UPI</Text>
+              </TouchableOpacity>
+            </View>
+            <TextInput style={styles.input} placeholder="Beneficiary name" value={beneficiaryName} onChangeText={setBeneficiaryName} />
+            {accountType === 'BANK_ACCOUNT' ? (
+              <>
+                <TextInput style={styles.input} placeholder="Bank account number" value={accountNumber} onChangeText={setAccountNumber} keyboardType="number-pad" />
+                <TextInput style={styles.input} placeholder="IFSC" value={ifsc} onChangeText={(value) => setIfsc(value.toUpperCase())} autoCapitalize="characters" />
+                <TextInput style={styles.input} placeholder="Bank name (optional)" value={bankName} onChangeText={setBankName} />
+              </>
+            ) : (
+              <TextInput style={styles.input} placeholder="UPI ID (name@bank)" value={vpa} onChangeText={setVpa} autoCapitalize="none" />
+            )}
+            <TextInput style={styles.input} placeholder="Amount in INR" value={withdrawAmount} onChangeText={setWithdrawAmount} keyboardType="decimal-pad" />
+            <Button title="Submit Payout Request" onPress={submitPayout} loading={withdrawing} style={styles.withdrawBtn} />
+            <TouchableOpacity onPress={() => setPayoutFormVisible(false)} style={styles.cancelButton}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -319,5 +460,64 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 4,
     paddingHorizontal: 20
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.55)',
+    justifyContent: 'flex-end'
+  },
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+    paddingBottom: 36
+  },
+  modalLabel: {
+    color: '#64748B',
+    fontSize: 13,
+    marginBottom: 12
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12
+  },
+  modeButton: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingVertical: 10,
+    alignItems: 'center'
+  },
+  modeButtonActive: {
+    borderColor: '#EA580C',
+    backgroundColor: '#FFF7ED'
+  },
+  modeText: {
+    color: '#64748B',
+    fontWeight: '700',
+    fontSize: 13
+  },
+  modeTextActive: {
+    color: '#EA580C'
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+    color: '#0F172A'
+  },
+  cancelButton: {
+    alignItems: 'center',
+    paddingVertical: 10
+  },
+  cancelText: {
+    color: '#64748B',
+    fontWeight: '700'
   }
 });

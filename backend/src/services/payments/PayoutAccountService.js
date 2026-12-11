@@ -88,9 +88,12 @@ export class PayoutAccountService {
     }
 
     static async toSafeDto(account) {
+        const worker = account.workerId && typeof account.workerId === 'object' ? account.workerId : null;
         return {
             id: account._id,
-            workerId: account.workerId,
+            workerId: worker?._id || account.workerId,
+            workerName: worker?.name || null,
+            workerEmail: worker?.email || null,
             accountType: account.accountType,
             displayName: account.displayName,
             beneficiaryName: account.beneficiaryName,

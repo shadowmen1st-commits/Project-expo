@@ -439,26 +439,36 @@ export class LedgerPostingService {
         if (!res.alreadyProcessed) {
             // Update booking escrow status to RELEASE_PENDING
             await Booking.findByIdAndUpdate(booking._id, { escrowStatus: 'RELEASE_PENDING' });
+        }
 
-            // Create WorkerEarning record
-            const holdHours = config.PAYMENT_SETTLEMENT_HOLD_HOURS || 24;
-            const availableAt = new Date(Date.now() + holdHours * 60 * 60 * 1000);
+        // Backfill is mandatory for retries and for ledger allocations posted before
+        // the WorkerEarning model existed. The bookingId and idempotencyKey
+        // unique indexes prevent duplicate earning records.
+        const holdHours = config.PAYMENT_SETTLEMENT_HOLD_HOURS || 24;
+        const availableAt = new Date(Date.now() + holdHours * 60 * 60 * 1000);
+        let workerEarningRecord = await WorkerEarning.findOne({ bookingId: booking._id });
+        if (!workerEarningRecord) {
             const earningNumber = `ERN-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+            try {
+                workerEarningRecord = await WorkerEarning.create({
+                    earningNumber,
+                    workerId: booking.workerId,
+                    bookingId: booking._id,
+                    ledgerTransactionId: res.transaction._id,
+                    amountPaise: workerEarning,
+                    currency: 'INR',
+                    status: 'PENDING',
+                    earnedAt: new Date(),
+                    availableAt,
+                    idempotencyKey: `WORKER_EARNING:${booking._id}`,
+                });
+            } catch (error) {
+                if (error.code !== 11000) throw error;
+                workerEarningRecord = await WorkerEarning.findOne({ bookingId: booking._id });
+            }
+        }
 
-            const workerEarningRecord = new WorkerEarning({
-                earningNumber,
-                workerId: booking.workerId,
-                bookingId: booking._id,
-                ledgerTransactionId: res.transaction._id,
-                amountPaise: workerEarning,
-                currency: 'INR',
-                status: 'PENDING',
-                earnedAt: new Date(),
-                availableAt,
-                idempotencyKey: `WORKER_EARNING:${booking._id}`,
-            });
-            await workerEarningRecord.save();
-
+        if (!res.alreadyProcessed) {
             // Create audit log
             await AuditLog.create({
                 actor: actor?.userId || 'SYSTEM',
@@ -471,13 +481,14 @@ export class LedgerPostingService {
             });
 
             // Send notification to worker
-            await new Notification({
+            await Notification.create({
                 recipientId: booking.workerId,
                 title: 'Pending Earning Credited',
                 message: `Booking ${booking.bookingNumber} is completed. Expected earning of ₹${(workerEarning / 100).toFixed(2)} is pending and will be available on ${availableAt.toLocaleString()}.`,
                 type: 'SUCCESS',
                 bookingId: booking._id,
-            }).save();
+                idempotencyKey: `earning-pending-${booking._id}`,
+            });
         }
 
         return res;

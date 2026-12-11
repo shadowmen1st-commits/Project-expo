@@ -39,6 +39,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const [commissionRules, setCommissionRules] = useState([]);
     const [auditLogs, setAuditLogs] = useState([]);
     const [payoutRequests, setPayoutRequests] = useState([]);
+    const [payoutAccounts, setPayoutAccounts] = useState([]);
 
     // User management state
     const [managedUsers, setManagedUsers] = useState([]);
@@ -86,6 +87,11 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
 
     const [ledgerAccounts, setLedgerAccounts] = useState([]);
     const [ledgerTransactions, setLedgerTransactions] = useState([]);
+    const [payoutActionModal, setPayoutActionModal] = useState(null);
+    const [payoutReason, setPayoutReason] = useState('');
+    const [payoutUtr, setPayoutUtr] = useState('');
+    const [payoutAccountActionModal, setPayoutAccountActionModal] = useState(null);
+    const [payoutAccountReason, setPayoutAccountReason] = useState('');
 
     const fetchAnalytics = async () => {
         const res = await api.get('/admin/analytics');
@@ -229,10 +235,12 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
 
     const fetchPayoutsList = async () => {
         try {
-            const res = await api.get('/admin/payouts');
-            if (res.data.success) {
-                setPayoutRequests(res.data.data || res.data.requests || []);
-            }
+            const [payoutRes, accountRes] = await Promise.all([
+                api.get('/admin/payouts'),
+                api.get('/admin/payout-accounts'),
+            ]);
+            if (payoutRes.data.success) setPayoutRequests(payoutRes.data.data || payoutRes.data.requests || []);
+            if (accountRes.data.success) setPayoutAccounts(accountRes.data.data || []);
         } catch (err) {
             console.error(err);
             setError(err.response?.data?.message || 'Failed to load payout requests.');
@@ -560,11 +568,32 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         return handleFinalVerifyAction(selectedReview?._id, action);
     };
 
+    const handleProcessPayoutAccount = async (accountId, action) => {
+        try {
+            const body = action === 'reject' ? { reason: payoutAccountReason.trim() } : {};
+            const res = await api.post(`/admin/payout-accounts/${accountId}/${action}`, body);
+            if (res.data.success) {
+                setSuccess(`Payout account ${action === 'approve' ? 'approved' : 'rejected'} successfully.`);
+                setPayoutAccountActionModal(null);
+                setPayoutAccountReason('');
+                fetchPayoutsList();
+            }
+        } catch (err) {
+            setError(err.response?.data?.message || 'Failed to process payout account.');
+        }
+    };
+
     const handleProcessPayout = async (txnId, action) => {
         try {
-            const res = await api.post(`/admin/payouts/${txnId}/${action}`);
+            let body = {};
+            if (action === 'reject') body = { reason: payoutReason.trim() };
+            if (action === 'mark-paid') body = { utr: payoutUtr.trim(), paymentDate: new Date().toISOString() };
+            const res = await api.post(`/admin/payouts/${txnId}/${action}`, body);
             if (res.data.success) {
                 setSuccess(`Payout action completed: ${action}.`);
+                setPayoutActionModal(null);
+                setPayoutReason('');
+                setPayoutUtr('');
                 fetchPayoutsList();
                 fetchAnalytics();
             }
@@ -678,6 +707,19 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                     {activeSection === 'analytics' && (
                         <div className="space-y-6">
                             <h1 className="text-xl font-extrabold text-[#1C1917]">Platform Metrics Dashboard</h1>
+
+                            <div className="bg-white border border-[#E7E0D8] rounded-2xl p-5 shadow-sm">
+                                <div className="flex flex-wrap items-center justify-between gap-4">
+                                    <div>
+                                        <span className="block text-[10px] text-[#A8A29E] font-semibold uppercase">Service Area Configuration</span>
+                                        <h2 className="text-sm font-bold text-[#1C1917] mt-0.5">Main Location: Rajouri Garden, Delhi</h2>
+                                        <p className="text-xs text-[#78716C] mt-0.5">Latitude: 28.6419 · Longitude: 77.1219 · Service Radius: 40 KM</p>
+                                    </div>
+                                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#DCFCE7] text-[#15803D]">
+                                        ACTIVE
+                                    </span>
+                                </div>
+                            </div>
 
                             {metrics ? <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                                 <div className="bg-white border border-[#E7E0D8] rounded-2xl p-5 flex items-center gap-4 shadow-sm">
@@ -1496,6 +1538,29 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                         <div className="space-y-6">
                             <h1 className="text-xl font-extrabold text-[#1C1917]">Worker Payout Requests</h1>
 
+                            <div className="space-y-3">
+                                <h2 className="text-sm font-extrabold text-[#1C1917]">Payout Account Verification</h2>
+                                {payoutAccounts.filter((account) => ['PENDING', 'UNDER_REVIEW', 'REQUIRES_UPDATE'].includes(account.verificationStatus)).length === 0 ? (
+                                    <div className="bg-white border border-[#E7E0D8] rounded-2xl p-5 text-center text-[#78716C] text-xs">No payout accounts awaiting verification.</div>
+                                ) : (
+                                    payoutAccounts.filter((account) => ['PENDING', 'UNDER_REVIEW', 'REQUIRES_UPDATE'].includes(account.verificationStatus)).map((account) => (
+                                        <div key={account.id} className="grid grid-cols-5 items-center gap-3 rounded-2xl border border-[#E7E0D8] bg-white px-5 py-4 text-xs">
+                                            <div>
+                                                <div className="font-bold text-[#1C1917]">{account.workerName || 'Worker'}</div>
+                                                <div className="text-[10px] text-[#A8A29E] break-all">{account.workerId}</div>
+                                            </div>
+                                            <span className="font-semibold text-[#44403C]">{account.accountType === 'VPA' ? 'UPI' : 'Bank Transfer'}</span>
+                                            <span className="text-[#78716C]">{account.accountType === 'VPA' ? account.vpaMasked : `•••• ${account.accountNumberLast4}${account.ifscMasked ? ` · ${account.ifscMasked}` : ''}`}</span>
+                                            <span className="text-[10px] font-bold text-[#D97706]">{account.verificationStatus}</span>
+                                            <div className="flex justify-end gap-2">
+                                                <button onClick={() => handleProcessPayoutAccount(account.id, 'approve')} className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg">Approve</button>
+                                                <button onClick={() => { setPayoutAccountReason(''); setPayoutAccountActionModal({ accountId: account.id }); }} className="bg-[#DC2626] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg">Reject</button>
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+
                             {sectionDataLoading ? <AdminSectionFallback /> : payoutRequests.length === 0 ? (
                                 <div className="bg-white border border-[#E7E0D8] rounded-3xl p-8 text-center text-[#78716C] text-sm shadow-sm">
                                     No pending payout withdrawal requests.
@@ -1511,15 +1576,16 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                     </div>
                                     {payoutRequests.map((req) => (
                                         <div key={req._id} className="grid grid-cols-5 items-center px-6 py-4 border-b border-[#E7E0D8] text-xs font-semibold">
-                                            <span className="text-[#1C1917]">{req.userId?.name || 'Worker'}</span>
-                                            <span className="text-[#16A34A] font-bold">₹{(req.amount / 100).toFixed(2)}</span>
+                                            <span className="text-[#1C1917]">{req.workerId?.name || req.userId?.name || 'Worker'}</span>
+                                            <span className="text-[#16A34A] font-bold">₹{(((req.amount || req.amountPaise || 0)) / 100).toFixed(2)}</span>
                                             <span className="text-[#78716C]">Masked payout account</span>
                                             <span className="inline-block bg-[#FEFCE8] text-[#EAB308] text-[10px] font-bold px-2 py-0.5 rounded-full w-max">
                                                 {req.status}
                                             </span>
                                             <div className="flex justify-end gap-2">
-                                                {req.status === 'UNDER_REVIEW' && <button onClick={() => handleProcessPayout(req._id, 'approve')} className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Approve</button>}
-                                                {req.status === 'RESERVED' && <button onClick={() => handleProcessPayout(req._id, 'process')} className="bg-[#EAB308] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Submit Provider</button>}
+                                                {['REQUESTED', 'UNDER_REVIEW'].includes(req.status) && <button onClick={() => handleProcessPayout(req._id, 'approve')} className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Approve</button>}
+                                                {['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'RESERVED'].includes(req.status) && <button onClick={() => { setPayoutReason(''); setPayoutActionModal({ payoutId: req._id, action: 'reject' }); }} className="bg-[#DC2626] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Reject</button>}
+                                                {['APPROVED', 'RESERVED'].includes(req.status) && <button onClick={() => { setPayoutUtr(''); setPayoutActionModal({ payoutId: req._id, action: 'mark-paid' }); }} className="bg-[#EAB308] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Mark Paid</button>}
                                             </div>
                                         </div>
                                     ))}
@@ -1666,6 +1732,66 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
 
                 </div>
             </main>
+
+            {payoutAccountActionModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">
+                    <div className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-7 border border-[#E7E0D8]">
+                        <h2 className="font-extrabold text-[#1C1917] text-base mb-4">Reject Payout Account</h2>
+                        <input
+                            autoFocus
+                            value={payoutAccountReason}
+                            onChange={(e) => setPayoutAccountReason(e.target.value)}
+                            placeholder="Rejection reason (required)"
+                            className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm mb-5"
+                        />
+                        <div className="flex gap-3">
+                            <button onClick={() => setPayoutAccountActionModal(null)} className="flex-1 bg-[#FAF6F0] border border-[#E7E0D8] text-[#44403C] font-bold text-xs py-2.5 rounded-xl">Cancel</button>
+                            <button
+                                disabled={payoutAccountReason.trim().length < 3}
+                                onClick={() => handleProcessPayoutAccount(payoutAccountActionModal.accountId, 'reject')}
+                                className="flex-1 bg-[#DC2626] text-white font-bold text-xs py-2.5 rounded-xl disabled:opacity-50"
+                            >Reject</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {payoutActionModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">
+                    <div className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-7 border border-[#E7E0D8]">
+                        <h2 className="font-extrabold text-[#1C1917] text-base mb-4">
+                            {payoutActionModal.action === 'reject' ? 'Reject Payout' : 'Mark Payout Paid'}
+                        </h2>
+                        {payoutActionModal.action === 'reject' ? (
+                            <input
+                                autoFocus
+                                value={payoutReason}
+                                onChange={(e) => setPayoutReason(e.target.value)}
+                                placeholder="Rejection reason (required)"
+                                className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm mb-5"
+                            />
+                        ) : (
+                            <input
+                                autoFocus
+                                value={payoutUtr}
+                                onChange={(e) => setPayoutUtr(e.target.value)}
+                                placeholder="UTR / transaction reference"
+                                className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm mb-5"
+                            />
+                        )}
+                        <div className="flex gap-3">
+                            <button onClick={() => setPayoutActionModal(null)} className="flex-1 bg-[#FAF6F0] border border-[#E7E0D8] text-[#44403C] font-bold text-xs py-2.5 rounded-xl">Cancel</button>
+                            <button
+                                disabled={payoutActionModal.action === 'reject' ? payoutReason.trim().length < 3 : payoutUtr.trim().length < 4}
+                                onClick={() => handleProcessPayout(payoutActionModal.payoutId, payoutActionModal.action)}
+                                className="flex-1 bg-[#EAB308] text-white font-bold text-xs py-2.5 rounded-xl disabled:opacity-50"
+                            >
+                                Confirm
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* ── Delete User Confirmation Modal ──────────────────────────── */}
             {userDeleteConfirm && (

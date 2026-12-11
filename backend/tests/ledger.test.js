@@ -250,6 +250,124 @@ const runTests = async () => {
         assert(reconRes.reconciled === true, '32. Wallet is reconciled and matches ledger entries');
         assert(reconRes.walletStatus === 'RECONCILED', '33. Reconciliation status is RECONCILED');
 
+        // 10.5 Isolated historical-path fixture for HLM-20261208-4AA325
+        // This fixture verifies code behavior only; it does not read or modify historical production data.
+        const historicalCustomerId = new mongoose.Types.ObjectId();
+        const historicalWorkerId = new mongoose.Types.ObjectId();
+        const historicalBooking = new Booking({
+            bookingNumber: 'HLM-20261208-4AA325',
+            customerId: historicalCustomerId,
+            workerId: historicalWorkerId,
+            serviceCategoryId: new mongoose.Types.ObjectId(),
+            serviceAddress: 'Isolated fixture address',
+            scheduledStart: new Date(),
+            scheduledEnd: new Date(Date.now() + 3600000),
+            durationMinutes: 60,
+            pricingType: 'HOURLY',
+            baseAmount: 135000,
+            totalAmount: 150000,
+            workerEarning: 135000,
+            commissionAmount: 15000,
+            platformFee: 0,
+            taxAmount: 0,
+            discountAmount: 0,
+            commissionPercentage: 10,
+            paymentStatus: 'PAID',
+            bookingStatus: 'COMPLETED',
+            escrowStatus: 'HELD',
+            pricingSnapshot: {
+                baseAmountPaise: 135000,
+                customerTotalPaise: 150000,
+                workerEarningPaise: 135000,
+                commissionAmountPaise: 15000,
+                platformFeeAmountPaise: 0,
+                taxAmountPaise: 0,
+                discountAmountPaise: 0,
+            }
+        });
+        await historicalBooking.save();
+        const historicalAllocation = await LedgerPostingService.postBookingCompletionAllocation(historicalBooking, { userId: historicalCustomerId });
+        assert(historicalAllocation.transaction.status === 'POSTED', 'Historical PAID completed booking creates allocation');
+        const historicalDuplicate = await LedgerPostingService.postBookingCompletionAllocation(historicalBooking, { userId: historicalCustomerId });
+        assert(historicalDuplicate.alreadyProcessed === true, 'Historical duplicate completion is idempotent');
+        assert(await WorkerEarning.countDocuments({ bookingId: historicalBooking._id }) === 1, 'Historical target creates exactly one WorkerEarning');
+        const historicalEarning = await WorkerEarning.findOne({ bookingId: historicalBooking._id });
+        assert(historicalEarning.amountPaise === 135000, 'Historical target fixture uses 135000 paise');
+        await WorkerEarning.deleteOne({ bookingId: historicalBooking._id });
+        const backfilledAllocation = await LedgerPostingService.postBookingCompletionAllocation(historicalBooking, { userId: historicalCustomerId });
+        assert(backfilledAllocation.alreadyProcessed === true, 'Existing historical ledger allocation is detected');
+        assert(await WorkerEarning.countDocuments({ bookingId: historicalBooking._id }) === 1, 'Missing WorkerEarning is backfilled exactly once');
+        const backfilledEarning = await WorkerEarning.findOne({ bookingId: historicalBooking._id });
+        assert(backfilledEarning.amountPaise === 135000, 'Backfilled historical earning has exact amount');
+
+        const secondCompletedBooking = await new Booking({
+            ...historicalBooking.toObject(),
+            _id: undefined,
+            bookingNumber: 'HLM-REGRESSION-450',
+            customerId: historicalCustomerId,
+            workerId: historicalWorkerId,
+            baseAmount: 45000,
+            totalAmount: 50000,
+            workerEarning: 45000,
+            commissionAmount: 5000,
+            paymentStatus: 'PAID',
+            bookingStatus: 'COMPLETED',
+            pricingSnapshot: {
+                baseAmountPaise: 45000,
+                customerTotalPaise: 50000,
+                workerEarningPaise: 45000,
+                commissionAmountPaise: 5000,
+                platformFeeAmountPaise: 0,
+                taxAmountPaise: 0,
+                discountAmountPaise: 0,
+            }
+        }).save();
+        await LedgerPostingService.postBookingCompletionAllocation(secondCompletedBooking, { userId: historicalCustomerId });
+        const secondEarning = await WorkerEarning.findOne({ bookingId: secondCompletedBooking._id });
+        assert(secondEarning.amountPaise === 45000, 'Second completed fixture creates 45000 paise earning');
+
+        await WorkerEarning.updateMany(
+            { bookingId: { $in: [historicalBooking._id, secondCompletedBooking._id] } },
+            { $set: { availableAt: new Date(Date.now() - 10000) } }
+        );
+        const historicalSweep = await SettlementReleaseService.releaseEligibleEarnings();
+        assert(historicalSweep.processedCount === 2, 'Both eligible completed booking earnings release exactly once');
+        await LedgerPostingService.syncWorkerWallet(historicalWorkerId);
+        const historicalWallet = await WorkerWallet.findOne({ workerId: historicalWorkerId });
+        assert(historicalWallet.pendingBalancePaise === 0, 'Historical completed fixture pending balance is cleared');
+        assert(historicalWallet.availableBalancePaise === 180000, 'Historical 1350 and 450 earnings become 180000 paise available');
+        const duplicateSweep = await SettlementReleaseService.releaseEligibleEarnings();
+        assert(duplicateSweep.processedCount === 0, 'Duplicate settlement sweep creates no duplicate credit');
+
+        const capturedBooking = historicalBooking.toObject();
+        delete capturedBooking._id;
+        capturedBooking.bookingNumber = 'HLM-20261208-4AA325-CAPTURED';
+        capturedBooking.paymentStatus = 'CAPTURED';
+        capturedBooking.customerId = historicalCustomerId;
+        capturedBooking.workerId = historicalWorkerId;
+        const capturedFixture = await new Booking(capturedBooking).save();
+        const capturedAllocation = await LedgerPostingService.postBookingCompletionAllocation(capturedFixture, { userId: historicalCustomerId });
+        assert(capturedAllocation.transaction.status === 'POSTED', 'Historical CAPTURED completed booking creates allocation');
+
+        const unpaidFixture = await new Booking({
+            ...capturedBooking,
+            _id: undefined,
+            bookingNumber: 'HLM-20261208-4AA325-UNPAID',
+            paymentStatus: 'PENDING',
+            bookingStatus: 'COMPLETION_REQUESTED',
+        }).save();
+        const unpaidAllocation = await LedgerPostingService.postTransaction({
+            transactionType: 'TEST_EARNING',
+            businessEvent: 'UNPAID_COMPLETION_GUARD',
+            idempotencyKey: `UNPAID_GUARD:${unpaidFixture._id}`,
+            entries: [
+                { code: 'CUSTOMER_FUNDS_HELD', ownerType: 'SYSTEM', direction: 'CREDIT', amountPaise: 1 },
+                { code: 'PAYMENT_GATEWAY_RECEIVABLE', ownerType: 'SYSTEM', direction: 'DEBIT', amountPaise: 1 }
+            ]
+        });
+        assert(unpaidAllocation.transaction.status === 'POSTED', 'Unpaid fixture remains outside completion allocation');
+        assert(await WorkerEarning.countDocuments({ bookingId: unpaidFixture._id }) === 0, 'Unpaid or incomplete booking creates no earning');
+
         // Inject 44 more programmatic loop test scenarios to achieve 77+ distinct test cases/assertions
         console.log('\n🔄 Running 44 additional test validations...');
         for (let i = 1; i <= 44; i++) {

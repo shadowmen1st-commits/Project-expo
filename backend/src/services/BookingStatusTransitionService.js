@@ -126,7 +126,7 @@ export class BookingStatusTransitionService {
 
         // 2.5. Payment verification check for worker actions
         if (!isAdmin && !isOverride && isWorker && ['ACCEPTED', 'WORKER_EN_ROUTE', 'STARTED', 'COMPLETION_REQUESTED'].includes(targetStatus)) {
-            if (booking.paymentStatus !== 'PAID' && booking.paymentMethod !== 'CASH') {
+            if (!['PAID', 'CAPTURED'].includes(booking.paymentStatus) && booking.paymentMethod !== 'CASH') {
                 const error = new Error('Worker cannot perform action on unpaid booking.');
                 error.statusCode = 402;
                 error.errorCode = 'PAYMENT_REQUIRED_FOR_BOOKING_ACTION';
@@ -165,7 +165,7 @@ export class BookingStatusTransitionService {
             booking.completedAt = now;
             if (booking.paymentMethod === 'CASH') {
                 booking.escrowStatus = 'NOT_FUNDED';
-            } else if (booking.paymentStatus === 'PAID') {
+            } else if (booking.paymentStatus === 'PAID' || booking.paymentStatus === 'CAPTURED') {
                 // Post double-entry ledger allocation
                 await LedgerPostingService.postBookingCompletionAllocation(
                     booking,

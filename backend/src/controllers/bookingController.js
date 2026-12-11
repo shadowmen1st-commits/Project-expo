@@ -25,6 +25,7 @@ import WorkerProfile from '../models/WorkerProfile.js';
 import ServiceCategory from '../models/ServiceCategory.js';
 import ServiceSubcategory from '../models/ServiceSubcategory.js';
 import { getWorkerServiceCategoryIds } from '../utils/workerServiceCategories.js';
+import { checkPlatformServiceArea, PLATFORM_SERVICE_AREA } from '../config/serviceArea.js';
 import { toSafeBookingDTO } from '../utils/dto.js';
 import {
     getBookingStatusFilter,
@@ -525,6 +526,24 @@ export const createBooking = async (req, res, next) => {
             error.statusCode = 409;
             error.errorCode = bookingType === 'INSTANT' ? 'SLOT_UNAVAILABLE' : 'BOOKING_CONFLICT';
             throw error;
+        }
+
+        // 2b. Validate Platform Service Area (40 km radius around Rajouri Garden, New Delhi)
+        if (finalAddressSnapshot?.latitude != null && finalAddressSnapshot?.longitude != null) {
+            const areaCheck = checkPlatformServiceArea(
+                finalAddressSnapshot.latitude,
+                finalAddressSnapshot.longitude
+            );
+            if (!areaCheck.serviceable) {
+                res.status(409).json({
+                    success: false,
+                    statusCode: 409,
+                    errorCode: 'SERVICE_AREA_UNAVAILABLE',
+                    message: `Service is currently available only within ${PLATFORM_SERVICE_AREA.radiusKm} km of ${PLATFORM_SERVICE_AREA.name}, ${PLATFORM_SERVICE_AREA.state}.`,
+                    serviceArea: areaCheck,
+                });
+                return;
+            }
         }
 
         // 3. Validate Backend Availability & Double-Booking Overlap

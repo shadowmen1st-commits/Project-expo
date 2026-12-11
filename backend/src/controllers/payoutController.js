@@ -51,8 +51,14 @@ export const getWorkerPayoutAccount = async (req, res, next) => {
 
 export const setDefaultWorkerPayoutAccount = async (req, res, next) => {
     try {
+        const account = await WorkerPayoutAccount.findOne({ _id: req.params.id, workerId: req.user.userId });
+        if (!account) return res.status(404).json({ success: false, message: 'Payout account not found.' });
+        if (account.status !== 'ACTIVE' || account.verificationStatus !== 'VERIFIED' || account.validationStatus !== 'VALID') {
+            return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_UNVERIFIED', message: 'Only approved payout accounts can be set as default.' });
+        }
         await WorkerPayoutAccount.updateMany({ workerId: req.user.userId }, { isDefault: false });
-        const account = await WorkerPayoutAccount.findOneAndUpdate({ _id: req.params.id, workerId: req.user.userId }, { isDefault: true }, { new: true });
+        account.isDefault = true;
+        await account.save();
         res.status(200).json({ success: true, data: await PayoutAccountService.toSafeDto(account) });
     } catch (error) { next(error); }
 };
@@ -61,6 +67,9 @@ export const validateWorkerPayoutAccount = async (req, res, next) => {
     try {
         const account = await WorkerPayoutAccount.findOne({ _id: req.params.id, workerId: req.user.userId });
         if (!account) return res.status(404).json({ success: false, message: 'Payout account not found.' });
+        if (account.verificationStatus === 'VERIFIED') {
+            return res.status(409).json({ success: false, errorCode: 'VERIFIED_ACCOUNT_IMMUTABLE', message: 'Verified payout account details cannot be changed. Re-verification is required.' });
+        }
         account.verificationStatus = 'UNDER_REVIEW';
         account.validationStatus = 'PENDING';
         await account.save();
@@ -108,14 +117,20 @@ export const getWorkerPayout = async (req, res, next) => {
 
 export const listAdminPayoutAccounts = async (req, res, next) => {
     try {
-        const accounts = await WorkerPayoutAccount.find().sort({ createdAt: -1 });
+        const query = {};
+        if (req.query.status === 'AWAITING_VERIFICATION') {
+            query.verificationStatus = { $in: ['PENDING', 'UNDER_REVIEW', 'REQUIRES_UPDATE'] };
+        } else if (req.query.status) {
+            query.verificationStatus = req.query.status;
+        }
+        const accounts = await WorkerPayoutAccount.find(query).populate('workerId', 'name email').sort({ createdAt: -1 });
         res.status(200).json({ success: true, data: await Promise.all(accounts.map((account) => PayoutAccountService.toSafeDto(account))) });
     } catch (error) { next(error); }
 };
 
 export const getAdminPayoutAccount = async (req, res, next) => {
     try {
-        const account = await WorkerPayoutAccount.findById(req.params.id);
+        const account = await WorkerPayoutAccount.findById(req.params.id).populate('workerId', 'name email');
         if (!account) return res.status(404).json({ success: false, message: 'Payout account not found.' });
         res.status(200).json({ success: true, data: await PayoutAccountService.toSafeDto(account) });
     } catch (error) { next(error); }
@@ -123,23 +138,68 @@ export const getAdminPayoutAccount = async (req, res, next) => {
 
 export const approveAdminPayoutAccount = async (req, res, next) => {
     try {
-        const account = await WorkerPayoutAccount.findByIdAndUpdate(req.params.id, { verificationStatus: 'VERIFIED', validationStatus: 'VALID', verifiedAt: new Date() }, { new: true });
-        await AuditLog.create({ actor: req.user.userId, action: 'PAYOUT_ACCOUNT_APPROVED', resourceType: 'WorkerPayoutAccount', resourceId: account._id.toString(), beforeSnapshot: {}, afterSnapshot: { verificationStatus: account.verificationStatus }, requestId: req.requestId });
+        const account = await WorkerPayoutAccount.findById(req.params.id);
+        if (!account) return res.status(404).json({ success: false, message: 'Payout account not found.' });
+        if (account.status !== 'ACTIVE') return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_NOT_ACTIVE', message: 'Inactive payout accounts cannot be approved.' });
+        const beforeStatus = account.verificationStatus;
+        account.verificationStatus = 'VERIFIED';
+        account.validationStatus = 'VALID';
+        account.verifiedAt = new Date();
+        account.rejectionReasonSafe = undefined;
+        account.rejectedAt = undefined;
+        await account.save();
+        await AuditLog.create({ actor: req.user.userId, action: 'PAYOUT_ACCOUNT_APPROVED', resourceType: 'WorkerPayoutAccount', resourceId: account._id.toString(), beforeSnapshot: { verificationStatus: beforeStatus }, afterSnapshot: { verificationStatus: account.verificationStatus }, requestId: req.requestId });
+        await Notification.create({
+            recipientId: account.workerId,
+            title: 'Payout Account Approved',
+            message: 'Your payout account was approved and can now be used for withdrawals.',
+            type: 'SUCCESS',
+            idempotencyKey: `payout-account-approved-${account._id}`,
+        });
         res.status(200).json({ success: true, data: await PayoutAccountService.toSafeDto(account) });
     } catch (error) { next(error); }
 };
 
 export const rejectAdminPayoutAccount = async (req, res, next) => {
     try {
-        const account = await WorkerPayoutAccount.findByIdAndUpdate(req.params.id, { verificationStatus: 'REJECTED', rejectedAt: new Date(), rejectionReasonSafe: req.body.reason || 'Not approved' }, { new: true });
-        await AuditLog.create({ actor: req.user.userId, action: 'PAYOUT_ACCOUNT_REJECTED', resourceType: 'WorkerPayoutAccount', resourceId: account._id.toString(), beforeSnapshot: {}, afterSnapshot: { verificationStatus: account.verificationStatus }, requestId: req.requestId });
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+        if (reason.length < 3) {
+            return res.status(400).json({ success: false, errorCode: 'REJECTION_REASON_REQUIRED', message: 'Rejection reason (at least 3 characters) is required.' });
+        }
+        const account = await WorkerPayoutAccount.findById(req.params.id);
+        if (!account) return res.status(404).json({ success: false, message: 'Payout account not found.' });
+        if (account.verificationStatus === 'VERIFIED') {
+            return res.status(409).json({ success: false, errorCode: 'VERIFIED_ACCOUNT_IMMUTABLE', message: 'Verified payout account details cannot be changed.' });
+        }
+        const beforeStatus = account.verificationStatus;
+        account.verificationStatus = 'REJECTED';
+        account.validationStatus = 'INVALID';
+        account.rejectedAt = new Date();
+        account.rejectionReasonSafe = reason;
+        account.isDefault = false;
+        await account.save();
+        await AuditLog.create({ actor: req.user.userId, action: 'PAYOUT_ACCOUNT_REJECTED', resourceType: 'WorkerPayoutAccount', resourceId: account._id.toString(), beforeSnapshot: { verificationStatus: beforeStatus }, afterSnapshot: { verificationStatus: account.verificationStatus }, requestId: req.requestId });
+        await Notification.create({
+            recipientId: account.workerId,
+            title: 'Payout Account Rejected',
+            message: `Your payout account was rejected: ${reason}`,
+            type: 'WARNING',
+            idempotencyKey: `payout-account-rejected-${account._id}`,
+        });
         res.status(200).json({ success: true, data: await PayoutAccountService.toSafeDto(account) });
     } catch (error) { next(error); }
 };
 
 export const revalidateAdminPayoutAccount = async (req, res, next) => {
     try {
-        const account = await WorkerPayoutAccount.findByIdAndUpdate(req.params.id, { verificationStatus: 'UNDER_REVIEW', validationStatus: 'PENDING' }, { new: true });
+        const account = await WorkerPayoutAccount.findById(req.params.id);
+        if (!account) return res.status(404).json({ success: false, message: 'Payout account not found.' });
+        if (account.verificationStatus === 'VERIFIED') {
+            return res.status(409).json({ success: false, errorCode: 'VERIFIED_ACCOUNT_IMMUTABLE', message: 'Verified payout account details cannot be changed.' });
+        }
+        account.verificationStatus = 'UNDER_REVIEW';
+        account.validationStatus = 'PENDING';
+        await account.save();
         res.status(200).json({ success: true, data: await PayoutAccountService.toSafeDto(account) });
     } catch (error) { next(error); }
 };
@@ -169,13 +229,58 @@ export const getAdminPayout = async (req, res, next) => {
 export const approveAdminPayout = async (req, res, next) => {
     try {
         const payout = await PayoutStateService.transition({ _id: req.params.id }, 'APPROVED', { actorId: req.user.userId, requestId: req.requestId });
+        if (!payout.success) return res.status(409).json({ success: false, errorCode: 'PAYOUT_STATE_CONFLICT', message: 'Payout cannot be approved from its current state.', data: payout });
         res.status(200).json({ success: true, data: payout.payout });
     } catch (error) { next(error); }
 };
 
 export const rejectAdminPayout = async (req, res, next) => {
     try {
-        const payout = await PayoutStateService.transition({ _id: req.params.id }, 'REJECTED', { actorId: req.user.userId, requestId: req.requestId });
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+        if (!reason || reason.length < 3) {
+            return res.status(400).json({ success: false, errorCode: 'REJECTION_REASON_REQUIRED', message: 'Rejection reason (at least 3 characters) is required.' });
+        }
+        const payout = await PayoutStateService.transition({ _id: req.params.id }, 'REJECTED', { actorId: req.user.userId, requestId: req.requestId, reason });
+        res.status(200).json({ success: true, data: payout.payout });
+    } catch (error) { next(error); }
+};
+
+export const markAdminPayoutPaid = async (req, res, next) => {
+    try {
+        const utr = String(req.body?.utr || req.body?.transactionReference || '').trim();
+        if (!utr || utr.length < 4) {
+            return res.status(400).json({ success: false, errorCode: 'UTR_REQUIRED', message: 'Valid UTR / transaction reference (at least 4 characters) is required.' });
+        }
+        const paymentDate = req.body?.paymentDate ? new Date(req.body.paymentDate) : new Date();
+        if (Number.isNaN(paymentDate.getTime())) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_PAYMENT_DATE', message: 'Invalid payment date.' });
+        }
+        let payoutRecord = await WorkerPayout.findById(req.params.id);
+        if (!payoutRecord) return res.status(404).json({ success: false, message: 'Payout not found.' });
+        if (payoutRecord.status === 'APPROVED') {
+            const reservation = await PayoutReservationService.reserveFunds(payoutRecord, { actorId: req.user.userId, requestId: req.requestId });
+            if (!reservation.success) return res.status(409).json({ success: false, errorCode: 'PAYOUT_RESERVATION_FAILED', message: 'Payout funds could not be reserved.', data: reservation });
+            payoutRecord = reservation.payout;
+        }
+        if (payoutRecord.status !== 'RESERVED') {
+            return res.status(409).json({ success: false, errorCode: 'PAYOUT_NOT_RESERVABLE', message: 'Payout must be approved and reserved before manual payment.' });
+        }
+        const payout = await PayoutStateService.transition(
+            { _id: req.params.id },
+            'PROCESSED',
+            {
+                actorId: req.user.userId,
+                requestId: req.requestId,
+                manual: true,
+                providerVerified: true,
+                providerPayoutId: utr,
+                providerIdempotencyKey: `PAYOUT_MANUAL:${payoutRecord._id}:${utr}`,
+                amountPaise: payoutRecord.amountPaise,
+                currency: payoutRecord.currency,
+                paymentDate,
+                proofUrl: typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : undefined,
+            }
+        );
         res.status(200).json({ success: true, data: payout.payout });
     } catch (error) { next(error); }
 };

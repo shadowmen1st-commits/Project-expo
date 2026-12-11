@@ -8,10 +8,12 @@ export class SettlementReleaseService {
      */
     static async releaseEligibleEarnings(requestMeta = {}) {
         const now = new Date();
-        const pendingEarnings = await WorkerEarning.find({
+        const query = {
             status: 'PENDING',
             availableAt: { $lte: now },
-        });
+        };
+        if (requestMeta.workerId) query.workerId = requestMeta.workerId;
+        const pendingEarnings = await WorkerEarning.find(query);
 
         let processedCount = 0;
         let totalReleasedAmount = 0;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import supertest from 'supertest';
 process.env.NODE_ENV='test'; process.env.PAYMENT_PROVIDER_MODE='mock'; process.env.PAYOUT_PROVIDER='mock'; process.env.PAYOUT_PROVIDER_MODE='mock'; process.env.PAYOUT_DATA_ENCRYPTION_KEY='0123456789abcdef0123456789abcdef'; process.env.PAYOUT_DATA_ENCRYPTION_KEY_VERSION='v1'; process.env.MONGODB_URI='mongodb://unused/test';
 
 const { default: mongoose } = await import('mongoose');
@@ -26,6 +27,10 @@ const { default: Processing } = await import('../src/services/payments/PayoutPro
 const { default: Webhooks } = await import('../src/services/payments/PayoutWebhookService.js');
 const { default: State } = await import('../src/services/payments/PayoutStateService.js');
 const { default: Reconciliation } = await import('../src/services/payments/PayoutReconciliationService.js');
+const { markAdminPayoutPaid } = await import('../src/controllers/payoutController.js');
+const { approveAdminPayoutAccount, rejectAdminPayoutAccount, listAdminPayoutAccounts } = await import('../src/controllers/payoutController.js');
+const { signAccessToken } = await import('../src/utils/authUtils.js');
+const { createTestApp } = await import('./helpers/testEnvironment.js');
 
 let passed=0, failed=0; const failures=[];
 async function test(name, fn){ try { await fn(); passed++; console.log(`PASS ${name}`); } catch(e){ failed++; failures.push(`${name}: ${e.message}`); console.error(`FAIL ${name}: ${e.message}`); } }
@@ -68,6 +73,20 @@ async function main(){
  await test('DTO masks VPA',()=>assert.ok(vpaDto.vpaMasked.includes('***')));
  await test('DTO omits encrypted VPA',()=>assert.equal(vpaDto.encryptedVpa,undefined));
  await test('audit snapshot contains no bank number',async()=>assert.ok(!(JSON.stringify(await AuditLog.find({resourceId:bank._id.toString()}).lean())).includes('123456789012')));
+
+ const pendingAccount=await PayoutAccountService.createAccount({workerId:worker._id,accountType:'VPA',displayName:'Pending UPI',beneficiaryName:'Worker',vpa:'pending.worker@upi',provider:'mock'});
+ const makeResponse=()=>{const res={statusCode:200,body:null,status(code){this.statusCode=code;return this;},json(value){this.body=value;return this;}};return res;};
+ await test('admin can approve pending payout account',async()=>{const res=makeResponse();await approveAdminPayoutAccount({params:{id:pendingAccount._id.toString()},body:{},user:{userId:admin._id},requestId:'approve-account'},res,(error)=>{throw error;});const account=await WorkerPayoutAccount.findById(pendingAccount._id);assert.equal(account.verificationStatus,'VERIFIED');assert.equal(account.validationStatus,'VALID');});
+ await test('payout account approval notifies worker',async()=>assert.equal(await Notification.countDocuments({recipientId:worker._id,idempotencyKey:`payout-account-approved-${pendingAccount._id}`}),1));
+ const rejectedAccount=await PayoutAccountService.createAccount({workerId:worker._id,accountType:'BANK_ACCOUNT',displayName:'Rejected Bank',beneficiaryName:'Worker',accountNumber:'777766665555',ifsc:'ABCD0007777',bankName:'Test Bank',provider:'mock'});
+ await test('payout account rejection requires reason',async()=>{const res=makeResponse();await rejectAdminPayoutAccount({params:{id:rejectedAccount._id.toString()},body:{reason:'  '},user:{userId:admin._id},requestId:'reject-account'},res,(error)=>{throw error;});assert.equal(res.statusCode,400);assert.equal(res.body.errorCode,'REJECTION_REASON_REQUIRED');});
+ await test('admin can reject payout account with reason',async()=>{const res=makeResponse();await rejectAdminPayoutAccount({params:{id:rejectedAccount._id.toString()},body:{reason:'Bank details do not match beneficiary'},user:{userId:admin._id},requestId:'reject-account'},res,(error)=>{throw error;});const account=await WorkerPayoutAccount.findById(rejectedAccount._id);assert.equal(account.verificationStatus,'REJECTED');assert.equal(account.validationStatus,'INVALID');assert.equal(account.rejectionReasonSafe,'Bank details do not match beneficiary');});
+ await test('payout account rejection notifies worker',async()=>assert.equal(await Notification.countDocuments({recipientId:worker._id,idempotencyKey:`payout-account-rejected-${rejectedAccount._id}`}),1));
+ await test('verified payout account cannot be rejected',async()=>{const res=makeResponse();await rejectAdminPayoutAccount({params:{id:pendingAccount._id.toString()},body:{reason:'Change is not allowed'},user:{userId:admin._id},requestId:'reject-verified'},res,(error)=>{throw error;});assert.equal(res.statusCode,409);assert.equal(res.body.errorCode,'VERIFIED_ACCOUNT_IMMUTABLE');});
+ const app=await createTestApp();
+ await test('unauthenticated payout account admin access denied',async()=>{const res=await supertest(app).get('/api/v1/admin/payout-accounts');assert.equal(res.status,401);});
+ await test('worker cannot access admin payout account verification',async()=>{const token=signAccessToken({userId:worker._id.toString(),role:'WORKER'});const res=await supertest(app).get('/api/v1/admin/payout-accounts').set('Authorization',`Bearer ${token}`);assert.equal(res.status,403);});
+ await test('admin can list payout accounts',async()=>{const token=signAccessToken({userId:admin._id.toString(),role:'ADMIN'});const res=await supertest(app).get('/api/v1/admin/payout-accounts?status=AWAITING_VERIFICATION').set('Authorization',`Bearer ${token}`);assert.equal(res.status,200);assert.equal(res.body.success,true);});
 
  const base={workerId:worker._id,amountPaise:20000,payoutAccountId:bank._id,currency:'INR'};
  await test('eligible verified worker succeeds',async()=>assert.equal((await Eligibility.evaluate(base)).allowed,true));
@@ -151,6 +170,24 @@ async function main(){
  await test('cancellation restores reserved funds',async()=>assert.equal((await WorkerWallet.findOne({workerId:worker._id})).availableBalancePaise,1000000));
  await test('cancellation journal is balanced',async()=>{const tx=await LedgerTransaction.findOne({idempotencyKey:`PAYOUT_CANCELLED:${cancelSubmitted.providerPayoutId}`});assert.equal(tx.totalDebitPaise,tx.totalCreditPaise);});
  await test('local cancellation without provider verification fails',async()=>{const result=await State.transition(failureSubmitted,'CANCELLED',{});assert.equal(result.success,false);});
+ const approvalRequest=await Reservation.createWithdrawalRequest({...base,amountPaise:50000,idempotencyKey:'admin-approval-case'});
+ await test('admin approves requested payout directly',async()=>assert.equal((await State.transition(approvalRequest,'APPROVED',{actorId:admin._id,requestId:'test-admin'})).payout.status,'APPROVED'));
+ await test('manual payout requires UTR',async()=>{let statusCode;let body;await markAdminPayoutPaid({params:{id:approvalRequest._id.toString()},body:{},user:{userId:admin._id},requestId:'test-utr'}, {status(code){statusCode=code;return this;},json(value){body=value;}}, (error)=>{throw error;});assert.equal(statusCode,400);assert.equal(body.errorCode,'UTR_REQUIRED');});
+ await test('approved payout reserves atomically',async()=>{const result=await Reservation.reserveFunds(await WorkerPayout.findById(approvalRequest._id),{actorId:admin._id});assert.equal(result.success,true);assert.equal(result.payout.status,'RESERVED');});
+ const manualPaid=await State.transition({_id:approvalRequest._id},'PROCESSED',{manual:true,providerVerified:true,providerPayoutId:'UTRTEST123456',providerIdempotencyKey:`PAYOUT_MANUAL:${approvalRequest._id}:UTRTEST123456`,amountPaise:50000,currency:'INR',paymentDate:new Date(),actorId:admin._id,requestId:'test-manual'});
+ await test('manual bank or UPI payout marks processed',()=>assert.equal(manualPaid.success,true));
+ await test('manual payout stores UTR at rest',async()=>assert.equal((await WorkerPayout.findById(approvalRequest._id)).providerPayoutId,'UTRTEST123456'));
+ await test('manual payout posts one deterministic ledger credit',async()=>assert.equal(await LedgerTransaction.countDocuments({idempotencyKey:'PAYOUT_PROCESSED:UTRTEST123456'}),1));
+ await test('manual payout duplicate cannot post twice',async()=>{const duplicate=await State.transition({_id:approvalRequest._id},'PROCESSED',{manual:true,providerVerified:true,providerPayoutId:'UTRTEST123456',amountPaise:50000,currency:'INR'});assert.equal(duplicate.success,true);assert.equal(await LedgerTransaction.countDocuments({idempotencyKey:'PAYOUT_PROCESSED:UTRTEST123456'}),1);});
+ await test('manual payout removes reserved balance',async()=>assert.equal((await WorkerWallet.findOne({workerId:worker._id})).reservedBalancePaise,0));
+ const rejectionRequest=await Reservation.createWithdrawalRequest({...base,amountPaise:40000,idempotencyKey:'admin-rejection-reserved'});
+ await State.transition(rejectionRequest,'APPROVED',{actorId:admin._id});
+ const rejectionReserved=(await Reservation.reserveFunds(await WorkerPayout.findById(rejectionRequest._id),{actorId:admin._id})).payout;
+ const availableBeforeReject=(await WorkerWallet.findOne({workerId:worker._id})).availableBalancePaise;
+ await test('admin rejection of reserved payout restores balance',async()=>{const rejected=await State.transition({_id:rejectionRequest._id},'REJECTED',{actorId:admin._id,reason:'Destination details incorrect',providerVerified:true});assert.equal(rejected.success,true);const wallet=await WorkerWallet.findOne({workerId:worker._id});assert.equal(wallet.availableBalancePaise,availableBeforeReject+40000);assert.equal(wallet.reservedBalancePaise,0);});
+ await test('admin rejection creates worker notification',async()=>assert.equal(await Notification.countDocuments({recipientId:worker._id,idempotencyKey:`payout-rejected-${rejectionRequest._id}`}),1));
+ await test('duplicate rejection is idempotent',async()=>assert.equal((await State.transition({_id:rejectionRequest._id},'REJECTED',{actorId:admin._id,reason:'Destination details incorrect',providerVerified:true})).success,true));
+ await test('worker transaction history is backed by ledger entries',async()=>assert.ok(await LedgerEntry.countDocuments({workerId:worker._id})>=1));
  const concurrentBody=Buffer.from(JSON.stringify({id:'evt-concurrent-duplicate',event:'payout.unknown',payload:{payout:{entity:{id:'unknown',status:'unknown'}}}})); const concurrentSig=signBody(concurrentBody); const concurrentHooks=await Promise.all([Webhooks.handleWebhook({rawBody:concurrentBody,signature:concurrentSig,serverSecret:'payout-secret'}),Webhooks.handleWebhook({rawBody:concurrentBody,signature:concurrentSig,serverSecret:'payout-secret'})]);
  await test('concurrent duplicate webhook processes once',()=>assert.equal(concurrentHooks.filter(r=>r.deduplicated).length,1));
 

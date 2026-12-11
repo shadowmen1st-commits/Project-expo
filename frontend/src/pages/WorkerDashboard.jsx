@@ -20,6 +20,13 @@ export const WorkerDashboard = () => {
     const [payoutAccounts, setPayoutAccounts] = useState([]);
     const [payouts, setPayouts] = useState([]);
     const [withdrawAmount, setWithdrawAmount] = useState('');
+    const [showPayoutAccountForm, setShowPayoutAccountForm] = useState(false);
+    const [payoutAccountType, setPayoutAccountType] = useState('BANK_ACCOUNT');
+    const [payoutBeneficiary, setPayoutBeneficiary] = useState('');
+    const [payoutAccountNumber, setPayoutAccountNumber] = useState('');
+    const [payoutIfsc, setPayoutIfsc] = useState('');
+    const [payoutBankName, setPayoutBankName] = useState('');
+    const [payoutVpa, setPayoutVpa] = useState('');
     const [, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
@@ -113,7 +120,7 @@ export const WorkerDashboard = () => {
             const res = await api.post('/workers/payouts', {
                 amountPaise,
                 payoutAccountId: payoutAccount.id,
-                preferredMode: 'IMPS',
+                preferredMode: payoutAccount.accountType === 'VPA' ? 'UPI' : 'IMPS',
                 currency: 'INR',
             }, { headers: { 'Idempotency-Key': crypto.randomUUID() } });
             if (res.data.success) {
@@ -123,6 +130,42 @@ export const WorkerDashboard = () => {
             }
         } catch (err) {
             setError(err.response?.data?.message || 'Withdrawal request failed.');
+        }
+    };
+
+    const handleCreatePayoutAccount = async (e) => {
+        e.preventDefault();
+        setError('');
+        setSuccess('');
+        if (!payoutBeneficiary.trim()) {
+            setError('Beneficiary name is required.');
+            return;
+        }
+        if (payoutAccountType === 'BANK_ACCOUNT' && (!payoutAccountNumber.trim() || !payoutIfsc.trim())) {
+            setError('Bank account number and IFSC are required.');
+            return;
+        }
+        if (payoutAccountType === 'VPA' && !payoutVpa.trim()) {
+            setError('UPI VPA is required.');
+            return;
+        }
+        try {
+            const payload = {
+                accountType: payoutAccountType,
+                displayName: payoutAccountType === 'VPA' ? 'UPI Payout' : 'Bank Payout',
+                beneficiaryName: payoutBeneficiary.trim(),
+                ...(payoutAccountType === 'BANK_ACCOUNT'
+                    ? { accountNumber: payoutAccountNumber.trim(), ifsc: payoutIfsc.trim().toUpperCase(), bankName: payoutBankName.trim() }
+                    : { vpa: payoutVpa.trim() }),
+            };
+            const res = await api.post('/workers/payout-accounts', payload);
+            if (res.data.success) {
+                setSuccess('Payout account submitted for verification.');
+                setShowPayoutAccountForm(false);
+                fetchDashboardDetails();
+            }
+        } catch (err) {
+            setError(err.response?.data?.message || 'Failed to add payout account.');
         }
     };
 
@@ -438,10 +481,48 @@ export const WorkerDashboard = () => {
                                     <span className="text-sm font-bold text-[#D97706]">₹{(wallet.balances.pending / 100).toFixed(2)}</span>
                                 </div>
                                 <div className="bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl p-3">
-                                    <span className="block text-[10px] text-[#A8A29E] font-semibold uppercase">Reserved Hold</span>
+                                    <span className="block text-[10px] text-[#A8A29E] font-semibold uppercase">Processing Hold</span>
                                     <span className="text-sm font-bold text-[#EAB308]">₹{(wallet.balances.reserved / 100).toFixed(2)}</span>
                                 </div>
+                                <div className="bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl p-3">
+                                    <span className="block text-[10px] text-[#A8A29E] font-semibold uppercase">Lifetime Earned</span>
+                                    <span className="text-sm font-bold text-[#16A34A]">₹{((wallet.balances.totalEarned || 0) / 100).toFixed(2)}</span>
+                                </div>
+                                <div className="bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl p-3">
+                                    <span className="block text-[10px] text-[#A8A29E] font-semibold uppercase">Withdrawn</span>
+                                    <span className="text-sm font-bold text-[#2563EB]">₹{((wallet.balances.totalWithdrawn || 0) / 100).toFixed(2)}</span>
+                                </div>
                             </div>
+
+                            {!payoutAccounts.length ? (
+                                <button type="button" onClick={() => setShowPayoutAccountForm((value) => !value)} className="w-full border border-[#EAB308] text-[#A16207] font-bold text-xs py-2 rounded-xl">
+                                    {showPayoutAccountForm ? 'Cancel Payout Account Setup' : 'Add Bank or UPI Payout Account'}
+                                </button>
+                            ) : (
+                                <div className="text-[10px] text-[#78716C]">
+                                    Payout account: {payoutAccounts.find((account) => account.isDefault)?.accountType || payoutAccounts[0].accountType} · {payoutAccounts.find((account) => account.isDefault)?.verificationStatus || payoutAccounts[0].verificationStatus}
+                                </div>
+                            )}
+
+                            {showPayoutAccountForm && (
+                                <form onSubmit={handleCreatePayoutAccount} className="space-y-2 pt-3 border-t border-[#E7E0D8]">
+                                    <div className="flex gap-2">
+                                        <button type="button" onClick={() => setPayoutAccountType('BANK_ACCOUNT')} className={`flex-1 rounded-xl border py-2 text-xs font-bold ${payoutAccountType === 'BANK_ACCOUNT' ? 'border-[#EA580C] bg-[#FFF7ED] text-[#EA580C]' : 'border-[#E7E0D8] text-[#78716C]'}`}>Bank Transfer</button>
+                                        <button type="button" onClick={() => setPayoutAccountType('VPA')} className={`flex-1 rounded-xl border py-2 text-xs font-bold ${payoutAccountType === 'VPA' ? 'border-[#EA580C] bg-[#FFF7ED] text-[#EA580C]' : 'border-[#E7E0D8] text-[#78716C]'}`}>UPI</button>
+                                    </div>
+                                    <input required placeholder="Beneficiary name" value={payoutBeneficiary} onChange={(e) => setPayoutBeneficiary(e.target.value)} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-xs" />
+                                    {payoutAccountType === 'BANK_ACCOUNT' ? (
+                                        <>
+                                            <input required placeholder="Bank account number" value={payoutAccountNumber} onChange={(e) => setPayoutAccountNumber(e.target.value)} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-xs" />
+                                            <input required placeholder="IFSC" value={payoutIfsc} onChange={(e) => setPayoutIfsc(e.target.value.toUpperCase())} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-xs" />
+                                            <input placeholder="Bank name" value={payoutBankName} onChange={(e) => setPayoutBankName(e.target.value)} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-xs" />
+                                        </>
+                                    ) : (
+                                        <input required placeholder="UPI ID (name@bank)" value={payoutVpa} onChange={(e) => setPayoutVpa(e.target.value)} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-xs" />
+                                    )}
+                                    <button type="submit" className="w-full btn-primary-gradient font-bold text-xs py-2 rounded-xl">Submit Account for Verification</button>
+                                </form>
+                            )}
 
                             {wallet.balances.available > 0 && (
                                 <form onSubmit={handleWithdrawalRequest} className="space-y-3 pt-3 border-t border-[#E7E0D8]">
@@ -454,6 +535,22 @@ export const WorkerDashboard = () => {
                                     </div>
                                 </form>
                             )}
+                        </div>
+                    )}
+                    {payouts.length > 0 && (
+                        <div className="bg-white border border-[#E7E0D8] rounded-3xl p-5 shadow-sm">
+                            <h3 className="text-sm font-extrabold text-[#1C1917] mb-3">Payout History</h3>
+                            <div className="space-y-2">
+                                {payouts.map((payout) => (
+                                    <div key={payout.id || payout._id} className="flex items-center justify-between border-b border-[#F5F1EB] py-2 last:border-0">
+                                        <div>
+                                            <div className="text-xs font-bold text-[#1C1917]">{payout.payoutNumber || 'Payout'}</div>
+                                            <div className="text-[10px] text-[#78716C]">{payout.status}</div>
+                                        </div>
+                                        <span className="text-xs font-bold text-[#16A34A]">₹{((payout.amount || payout.amountPaise || 0) / 100).toFixed(2)}</span>
+                                    </div>
+                                ))}
+                            </div>
                         </div>
                     )}
                     <WorkerReviewsPanel />

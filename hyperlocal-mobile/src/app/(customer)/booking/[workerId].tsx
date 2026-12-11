@@ -11,7 +11,7 @@ import {
   Modal,
   ActivityIndicator,
 } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MobileHeader } from '../../../components/MobileHeader';
 import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
@@ -21,6 +21,7 @@ import { LoadingState } from '../../../components/LoadingState';
 import { EmptyState } from '../../../components/EmptyState';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../../config/api';
+import { checkPlatformServiceArea } from '../../../config/serviceArea';
 import { useAuth } from '../../../context/AuthContext';
 import { isValidCoordinate, useLocationContext } from '../../../context/LocationContext';
 import { LocationPickerModal, CustomerAddressData } from '../../../components/LocationPickerModal';
@@ -900,6 +901,34 @@ export default function CreateBookingScreen() {
     checkSlotAvailability,
   ]);
 
+  useFocusEffect(
+    useCallback(() => {
+      if (loadingWorker || !canonicalParamId || !loadedWorkerKey) return;
+      if (!selectedCategoryIsOffered) return;
+      if (bookingMode === 'INSTANT') {
+        if (!activeInstantDuration) return;
+        void checkInstantAvailability(activeInstantDuration);
+      } else if (activeScheduledDate) {
+        void checkSlotAvailability(activeScheduledDate, activeScheduledDuration || 3);
+      }
+      return () => {
+        instantAvailabilityRequestRef.current += 1;
+        slotAvailabilityRequestRef.current += 1;
+      };
+    }, [
+      loadingWorker,
+      bookingMode,
+      activeInstantDuration,
+      activeScheduledDate,
+      activeScheduledDuration,
+      canonicalParamId,
+      loadedWorkerKey,
+      selectedCategoryIsOffered,
+      checkInstantAvailability,
+      checkSlotAvailability,
+    ])
+  );
+
   const handleDateChange = (newDate: string) => {
     setDate(newDate);
     setServerPricePreview(null);
@@ -972,6 +1001,13 @@ export default function CreateBookingScreen() {
     }
 
     // 3. Category ID validation
+    if (isValidCoordinate(selectedLat, selectedLng)) {
+      const areaCheck = checkPlatformServiceArea(selectedLat, selectedLng);
+      if (!areaCheck.serviceable) {
+        setErrorMsg(areaCheck.message);
+        return;
+      }
+    }
     let effectiveCatId = selectedCategoryId;
     if (!effectiveCatId || !isValidObjectId(effectiveCatId) || !selectedCategoryIsOffered) {
       setErrorMsg('Select a service category offered by this professional before confirming.');
@@ -1952,6 +1988,7 @@ export default function CreateBookingScreen() {
             categoryLoading ||
             categories.length === 0 ||
             !selectedCategoryIsOffered ||
+            (isValidCoordinate(selectedLat, selectedLng) && !checkPlatformServiceArea(selectedLat, selectedLng).serviceable) ||
             !isLoadedWorkerForRoute ||
             !hasServerPrice ||
             (bookingMode === 'SCHEDULED' && checkingAvailability) ||

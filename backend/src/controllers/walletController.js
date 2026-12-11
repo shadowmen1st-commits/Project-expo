@@ -5,6 +5,7 @@ import LedgerTransaction from '../models/LedgerTransaction.js';
 import Notification from '../models/Notification.js';
 import LedgerPostingService from '../services/payments/LedgerPostingService.js';
 import PayoutReservationService from '../services/payments/PayoutReservationService.js';
+import SettlementReleaseService from '../services/payments/SettlementReleaseService.js';
 
 export const getWalletDetails = async (req, res, next) => {
     const user = req.user;
@@ -14,6 +15,7 @@ export const getWalletDetails = async (req, res, next) => {
     }
     try {
         // Ensure wallet projection is in sync
+        await SettlementReleaseService.releaseEligibleEarnings({ workerId: user.userId, actorId: user.userId, requestId: req.requestId });
         await LedgerPostingService.syncWorkerWallet(user.userId);
         const wallet = await WorkerWallet.findOne({ workerId: user.userId });
 
@@ -40,6 +42,7 @@ export const getWalletDetails = async (req, res, next) => {
                 pending: wallet?.pendingBalancePaise || 0,
                 reserved: wallet?.reservedBalancePaise || 0,
                 totalEarned: wallet?.totalEarnedPaise || 0,
+                totalWithdrawn: wallet?.totalWithdrawnPaise || 0,
             },
             history,
         });
@@ -61,11 +64,13 @@ export const requestWithdrawal = async (req, res, next) => {
     }
     try {
         const { amount, payoutAccountId, preferredMode } = req.body;
+        const idempotencyKey = req.headers['idempotency-key'] || req.body.idempotencyKey;
         const payout = await PayoutReservationService.createWithdrawalRequest({
             workerId: user.userId,
             payoutAccountId,
             amountPaise: Number(amount),
             preferredMode,
+            idempotencyKey,
             requestMeta: { actorId: user.userId, requestId: req.requestId },
         });
         res.status(200).json({ success: true, message: 'Withdrawal requested successfully. Pending admin review.', data: payout });
