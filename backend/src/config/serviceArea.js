@@ -9,9 +9,9 @@ export const PLATFORM_SERVICE_AREA = Object.freeze({
     city: 'New Delhi',
     state: 'Delhi',
     country: 'India',
-    latitude: 28.6419,
-    longitude: 77.1219,
-    radiusKm: 40,
+    latitude: Number(process.env.SERVICE_CENTER_LAT) || 28.6423,
+    longitude: Number(process.env.SERVICE_CENTER_LNG) || 77.1160,
+    radiusKm: Number(process.env.SERVICE_RADIUS_KM) || 40,
     status: 'ACTIVE',
 });
 
