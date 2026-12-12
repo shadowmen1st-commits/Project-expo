@@ -11,7 +11,7 @@ import {
   Modal,
   ActivityIndicator,
 } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { MobileHeader } from '../../../components/MobileHeader';
 import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
@@ -900,34 +900,6 @@ export default function CreateBookingScreen() {
     checkInstantAvailability,
     checkSlotAvailability,
   ]);
-
-  useFocusEffect(
-    useCallback(() => {
-      if (loadingWorker || !canonicalParamId || !loadedWorkerKey) return;
-      if (!selectedCategoryIsOffered) return;
-      if (bookingMode === 'INSTANT') {
-        if (!activeInstantDuration) return;
-        void checkInstantAvailability(activeInstantDuration);
-      } else if (activeScheduledDate) {
-        void checkSlotAvailability(activeScheduledDate, activeScheduledDuration || 3);
-      }
-      return () => {
-        instantAvailabilityRequestRef.current += 1;
-        slotAvailabilityRequestRef.current += 1;
-      };
-    }, [
-      loadingWorker,
-      bookingMode,
-      activeInstantDuration,
-      activeScheduledDate,
-      activeScheduledDuration,
-      canonicalParamId,
-      loadedWorkerKey,
-      selectedCategoryIsOffered,
-      checkInstantAvailability,
-      checkSlotAvailability,
-    ])
-  );
 
   const handleDateChange = (newDate: string) => {
     setDate(newDate);
