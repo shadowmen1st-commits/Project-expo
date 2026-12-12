@@ -74,6 +74,8 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const [ruleWorkerId, setRuleWorkerId] = useState('');
     const [ruleMinCapRupees, setRuleMinCapRupees] = useState(0);
     const [ruleMaxCapRupees, setRuleMaxCapRupees] = useState('');
+    const [editingCommissionRule, setEditingCommissionRule] = useState(null);
+    const [removeCommissionRule, setRemoveCommissionRule] = useState(null);
 
     const [previewModalOpen, setPreviewModalOpen] = useState(false);
     const [previewCustomRupees, setPreviewCustomRupees] = useState(1000);
@@ -381,6 +383,53 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             showToast(err.response?.data?.message || 'Failed to remove category.', 'error');
         } finally {
             setDeletingCategory(false);
+        }
+    };
+
+    const openEditCommissionRule = (rule) => {
+        setEditingCommissionRule({
+            ...rule,
+            percentage: Number(((rule.percentageBps || 0) / 100).toFixed(2)),
+            minimumCommissionRupees: (rule.minimumCommissionPaise || 0) / 100,
+            maximumCommissionRupees: rule.maximumCommissionPaise ? rule.maximumCommissionPaise / 100 : '',
+        });
+    };
+
+    const handleUpdateCommissionRule = async (e) => {
+        e.preventDefault();
+        if (!editingCommissionRule) return;
+        try {
+            const res = await api.patch(`/v1/pricing/admin/commission-rules/${editingCommissionRule._id}`, {
+                name: editingCommissionRule.name,
+                description: editingCommissionRule.description,
+                percentageBps: Math.round(Number(editingCommissionRule.percentage) * 100),
+                minimumCommissionPaise: Number(editingCommissionRule.minimumCommissionRupees || 0) * 100,
+                maximumCommissionPaise: editingCommissionRule.maximumCommissionRupees
+                    ? Number(editingCommissionRule.maximumCommissionRupees) * 100
+                    : null,
+            });
+            if (res.data.success) {
+                setSuccess('Commission rule updated.');
+                setEditingCommissionRule(null);
+                await fetchCommissionRulesList();
+            }
+        } catch (err) {
+            setError(err.response?.data?.message || 'Failed to update commission rule.');
+        }
+    };
+
+    const handleDeactivateCommissionRule = async () => {
+        if (!removeCommissionRule) return;
+        try {
+            const res = await api.delete(`/v1/pricing/admin/commission-rules/${removeCommissionRule._id}`);
+            if (res.data.success) {
+                setSuccess('Commission rule deactivated.');
+                setRemoveCommissionRule(null);
+                await fetchCommissionRulesList();
+            }
+        } catch (err) {
+            setRemoveCommissionRule(null);
+            setError(err.response?.data?.message || 'Failed to deactivate commission rule.');
         }
     };
 
@@ -1319,6 +1368,24 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                         <span className="text-xl font-black text-[#1C1917]">{(rule.percentageBps / 100).toFixed(1)}%</span>
                                                         <span className="block text-[10px] text-[#A8A29E]">Platform Cut</span>
                                                     </div>
+                                                    <div className="flex items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => openEditCommissionRule(rule)}
+                                                            className="border border-[#E7E0D8] bg-white text-[#44403C] font-bold text-[10px] px-3 py-2 rounded-lg hover:border-[#EAB308]"
+                                                        >
+                                                            Edit Rule
+                                                        </button>
+                                                        {rule.isActive !== false && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setRemoveCommissionRule(rule)}
+                                                                className="border border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626] font-bold text-[10px] px-3 py-2 rounded-lg"
+                                                            >
+                                                                Deactivate
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             ))
                                         )}
@@ -1772,6 +1839,76 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
 
                 </div>
             </main>
+
+            {editingCommissionRule && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">
+                    <form onSubmit={handleUpdateCommissionRule} className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-7 border border-[#E7E0D8] space-y-3">
+                        <h2 className="font-extrabold text-[#1C1917] text-base">Edit Commission Rule</h2>
+                        <input
+                            value={editingCommissionRule.name || ''}
+                            onChange={(e) => setEditingCommissionRule((current) => ({ ...current, name: e.target.value }))}
+                            placeholder="Rule name"
+                            className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm"
+                            required
+                        />
+                        <div>
+                            <label className="block text-[10px] font-bold text-[#78716C] mb-1">Commission (%)</label>
+                            <input
+                                type="number"
+                                step="0.1"
+                                min="0"
+                                max="100"
+                                value={editingCommissionRule.percentage}
+                                onChange={(e) => setEditingCommissionRule((current) => ({ ...current, percentage: e.target.value }))}
+                                className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm"
+                                required
+                            />
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="block text-[10px] font-bold text-[#78716C] mb-1">Min ₹</label>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    value={editingCommissionRule.minimumCommissionRupees}
+                                    onChange={(e) => setEditingCommissionRule((current) => ({ ...current, minimumCommissionRupees: e.target.value }))}
+                                    className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-[10px] font-bold text-[#78716C] mb-1">Max ₹</label>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    value={editingCommissionRule.maximumCommissionRupees}
+                                    onChange={(e) => setEditingCommissionRule((current) => ({ ...current, maximumCommissionRupees: e.target.value }))}
+                                    placeholder="No max"
+                                    className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm"
+                                />
+                            </div>
+                        </div>
+                        <div className="flex gap-3 pt-2">
+                            <button type="button" onClick={() => setEditingCommissionRule(null)} className="flex-1 bg-[#FAF6F0] border border-[#E7E0D8] text-[#44403C] font-bold text-xs py-2.5 rounded-xl">Cancel</button>
+                            <button type="submit" className="flex-1 bg-[#EAB308] text-white font-bold text-xs py-2.5 rounded-xl">Save Changes</button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {removeCommissionRule && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">
+                    <div className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-7 border border-[#E7E0D8]">
+                        <h2 className="font-extrabold text-[#1C1917] text-base mb-2">Deactivate Commission Rule?</h2>
+                        <p className="text-sm text-[#78716C] mb-5">
+                            {removeCommissionRule.name} will be deactivated. Existing booking pricing snapshots and ledger records will remain unchanged.
+                        </p>
+                        <div className="flex gap-3">
+                            <button onClick={() => setRemoveCommissionRule(null)} className="flex-1 bg-[#FAF6F0] border border-[#E7E0D8] text-[#44403C] font-bold text-xs py-2.5 rounded-xl">Cancel</button>
+                            <button onClick={handleDeactivateCommissionRule} className="flex-1 bg-[#DC2626] text-white font-bold text-xs py-2.5 rounded-xl">Deactivate</button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {payoutAccountActionModal && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">

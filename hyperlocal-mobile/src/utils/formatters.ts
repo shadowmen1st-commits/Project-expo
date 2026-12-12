@@ -21,6 +21,30 @@ export function formatInrFromRupees(value: any): string {
     });
 }
 
+export function getBookingAmountBreakdown(booking: any) {
+    const snapshot = booking?.pricingSnapshot || {};
+    const baseAmountPaise = snapshot.baseAmountPaise ?? booking?.baseAmount ?? 0;
+    const platformFeePaise = snapshot.platformFeeAmountPaise ?? booking?.platformFee ?? 0;
+    const taxAmountPaise = snapshot.taxAmountPaise ?? booking?.taxAmount ?? 0;
+    const discountAmountPaise = snapshot.discountAmountPaise ?? booking?.discountAmount ?? 0;
+    const customerTotalPaise = snapshot.customerTotalPaise ?? booking?.originalBookingAmountPaise ?? booking?.totalAmount ?? 0;
+    const commissionAmountPaise = snapshot.commissionAmountPaise ?? booking?.platformCommissionPaise ?? booking?.commissionAmount ?? 0;
+    const workerPayoutPaise = snapshot.workerEarningPaise ?? booking?.workerPayoutPaise ?? booking?.workerEarning ?? 0;
+    return {
+        baseAmountPaise,
+        platformFeePaise,
+        taxAmountPaise,
+        discountAmountPaise,
+        customerTotalPaise,
+        commissionAmountPaise,
+        workerPayoutPaise,
+        differencePaise: customerTotalPaise - workerPayoutPaise - commissionAmountPaise,
+        formulaValid:
+            baseAmountPaise + platformFeePaise + taxAmountPaise - discountAmountPaise === customerTotalPaise
+            && workerPayoutPaise + commissionAmountPaise === baseAmountPaise,
+    };
+}
+
 export function formatBookingDateIST(value: any): string {
     if (!value) return 'Date unavailable';
 

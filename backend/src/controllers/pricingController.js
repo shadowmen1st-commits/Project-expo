@@ -204,6 +204,147 @@ export const getCommissionRuleDetails = async (req, res, next) => {
     }
 };
 
+export const updateCommissionRule = async (req, res, next) => {
+    const user = req.user;
+    if (!user || (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN')) {
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+    }
+    try {
+        const rule = await CommissionRule.findById(req.params.id);
+        if (!rule) return res.status(404).json({ success: false, message: 'Commission rule not found.' });
+
+        const allowedFields = [
+            'name', 'description', 'scope', 'serviceCategoryId', 'workerId',
+            'calculationType', 'percentageBps', 'fixedAmountPaise',
+            'minimumCommissionPaise', 'maximumCommissionPaise', 'priority',
+            'effectiveFrom', 'effectiveUntil',
+        ];
+        const before = {
+            name: rule.name,
+            scope: rule.scope,
+            priority: rule.priority,
+            percentageBps: rule.percentageBps,
+            calculationType: rule.calculationType,
+        };
+        for (const field of allowedFields) {
+            if (Object.prototype.hasOwnProperty.call(req.body, field)) {
+                if (field === 'effectiveFrom' || field === 'effectiveUntil') {
+                    rule[field] = req.body[field] ? new Date(req.body[field]) : null;
+                } else {
+                    rule[field] = req.body[field];
+                }
+            }
+        }
+        if (rule.scope === 'GLOBAL' && (rule.serviceCategoryId || rule.workerId)) {
+            return res.status(400).json({ success: false, message: 'GLOBAL rules must not specify category or worker.' });
+        }
+        if (rule.scope === 'CATEGORY' && !rule.serviceCategoryId) {
+            return res.status(400).json({ success: false, message: 'CATEGORY rules require a serviceCategoryId.' });
+        }
+        if (rule.scope === 'WORKER' && !rule.workerId) {
+            return res.status(400).json({ success: false, message: 'WORKER rules require a workerId.' });
+        }
+        const conflicts = await CommissionResolverService.detectConflicts({
+            scope: rule.scope,
+            serviceCategoryId: rule.serviceCategoryId,
+            workerId: rule.workerId,
+            priority: rule.priority,
+            effectiveFrom: rule.effectiveFrom,
+            effectiveUntil: rule.effectiveUntil,
+            excludeRuleId: rule._id,
+        });
+        if (conflicts.length > 0) {
+            return res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'COMMISSION_RULE_CONFLICT',
+                message: 'Conflicting active rule exists with same scope and priority.',
+                conflictingRules: conflicts.map((c) => ({ id: c._id, name: c.name, scope: c.scope })),
+            });
+        }
+        rule.updatedBy = user.userId;
+        rule.version = (rule.version || 1) + 1;
+        await rule.save();
+        await new AuditLog({
+            actor: user.userId,
+            action: 'COMMISSION_RULE_UPDATED',
+            resourceType: 'CommissionRule',
+            resourceId: rule._id.toString(),
+            beforeSnapshot: before,
+            afterSnapshot: {
+                ruleName: rule.name,
+                scope: rule.scope,
+                priority: rule.priority,
+                percentageBps: rule.percentageBps,
+                calculationType: rule.calculationType,
+                version: rule.version,
+            },
+            requestId: req.requestId,
+        }).save();
+        return res.status(200).json({ success: true, rule });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const deactivateCommissionRule = async (req, res, next) => {
+    const user = req.user;
+    if (!user || (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN')) {
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+    }
+    try {
+        const rule = await CommissionRule.findById(req.params.id);
+        if (!rule) return res.status(404).json({ success: false, message: 'Commission rule not found.' });
+        if (!rule.isActive) {
+            return res.status(200).json({ success: true, alreadyInactive: true, rule });
+        }
+
+        if (rule.scope === 'GLOBAL') {
+            const replacement = await CommissionRule.findOne({
+                _id: { $ne: rule._id },
+                scope: 'GLOBAL',
+                isActive: true,
+                status: 'ACTIVE',
+                effectiveFrom: { $lte: new Date() },
+                $or: [
+                    { effectiveUntil: { $exists: false } },
+                    { effectiveUntil: null },
+                    { effectiveUntil: { $gte: new Date() } },
+                ],
+            });
+            if (!replacement) {
+                return res.status(409).json({
+                    success: false,
+                    statusCode: 409,
+                    errorCode: 'MANDATORY_GLOBAL_DEFAULT_REQUIRED',
+                    message: 'The mandatory global default cannot be removed without an active replacement global rule.',
+                });
+            }
+        }
+
+        const now = new Date();
+        rule.isActive = false;
+        rule.status = 'INACTIVE';
+        rule.effectiveUntil = now;
+        rule.updatedBy = user.userId;
+        rule.deactivatedBy = user.userId;
+        rule.deactivatedAt = now;
+        await rule.save();
+        await new AuditLog({
+            actor: user.userId,
+            action: 'COMMISSION_RULE_DEACTIVATED',
+            resourceType: 'CommissionRule',
+            resourceId: rule._id.toString(),
+            beforeSnapshot: { isActive: true, status: 'ACTIVE' },
+            afterSnapshot: { isActive: false, status: 'INACTIVE', deactivatedBy: user.userId, deactivatedAt: now },
+            requestId: req.requestId,
+        }).save();
+        return res.status(200).json({ success: true, rule });
+    } catch (error) {
+        next(error);
+    }
+};
+
 /**
  * Admin Action: Preview Commission Calculation for Custom Amount
  * POST /api/v1/admin/commission-rules/preview

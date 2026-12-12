@@ -15,6 +15,7 @@ import {
     startBooking,
     requestCompletion,
     collectCashPayment,
+    confirmCashPayment,
     choosePostServiceOnlinePayment,
     confirmCompletion,
     cancelBooking,
@@ -72,6 +73,7 @@ router.post('/:id/en-route', requireRole('WORKER'), markEnRoute);
 router.post('/:id/start', requireRole('WORKER'), startBooking);
 router.post('/:id/request-completion', requireRole('WORKER'), requestCompletion);
 router.post('/:id/cash-payment/collect', requireRole('WORKER'), collectCashPayment);
+router.post('/:id/cash-payment/confirm', requireRole('CUSTOMER'), confirmCashPayment);
 router.post('/:id/payment/online', requireRole('WORKER'), choosePostServiceOnlinePayment);
 router.post('/:id/confirm-completion', confirmCompletion);
 router.post('/:id/cancel', cancelBooking);

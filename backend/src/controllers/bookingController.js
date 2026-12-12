@@ -870,8 +870,10 @@ export const updateBookingPaymentMethod = async (req, res, next) => {
                 message: 'You do not own this booking.',
             });
         }
-        const desiredStatus = paymentMethod === 'CASH' ? 'REQUESTED' : 'PAYMENT_PENDING';
-        if (booking.paymentMethodSelected || booking.paymentMethod === 'CASH') {
+        const desiredStatus = booking.bookingStatus === 'COMPLETION_REQUESTED'
+            ? 'COMPLETION_REQUESTED'
+            : (paymentMethod === 'CASH' ? 'REQUESTED' : 'PAYMENT_PENDING');
+        if (booking.bookingStatus !== 'COMPLETION_REQUESTED' && (booking.paymentMethodSelected || booking.paymentMethod === 'CASH')) {
             if (
                 booking.paymentMethod === paymentMethod &&
                 booking.bookingStatus === desiredStatus &&
@@ -888,7 +890,7 @@ export const updateBookingPaymentMethod = async (req, res, next) => {
             });
         }
         if (
-            !['PAYMENT_PENDING', 'REQUESTED'].includes(booking.bookingStatus) ||
+            !['PAYMENT_PENDING', 'REQUESTED', 'COMPLETION_REQUESTED'].includes(booking.bookingStatus) ||
             booking.paymentStatus !== 'PENDING' ||
             booking.escrowStatus !== 'NOT_FUNDED'
         ) {
@@ -918,8 +920,6 @@ export const updateBookingPaymentMethod = async (req, res, next) => {
                 _id: booking._id,
                 customerId: user.userId,
                 bookingStatus: booking.bookingStatus,
-                paymentMethod: { $ne: 'CASH' },
-                paymentMethodSelected: { $ne: true },
                 $and: [
                     { $or: [{ paymentStatus: 'PENDING' }, { paymentStatus: { $exists: false } }] },
                     { $or: [{ escrowStatus: 'NOT_FUNDED' }, { escrowStatus: { $exists: false } }] },
@@ -1829,8 +1829,17 @@ export const choosePostServiceOnlinePayment = async (req, res, next) => {
 };
 
 export const collectCashPayment = async (req, res, next) => {
+    return res.status(409).json({
+        success: false,
+        statusCode: 409,
+        errorCode: 'CUSTOMER_CASH_CONFIRMATION_REQUIRED',
+        message: 'Pay After Service cash must be confirmed by the customer after handing the cash to the assigned worker.',
+    });
+};
+
+export const confirmCashPayment = async (req, res, next) => {
     try {
-        const workerId = req.user?.userId;
+        const customerId = req.user?.userId;
         const bookingId = req.params.id;
         const booking = await Booking.findById(bookingId);
         if (!booking) {
@@ -1841,23 +1850,15 @@ export const collectCashPayment = async (req, res, next) => {
                 message: 'Booking not found.',
             });
         }
-        if (booking.workerId?.toString() !== workerId) {
+        if (booking.customerId?.toString() !== customerId) {
             return res.status(403).json({
                 success: false,
                 statusCode: 403,
-                errorCode: 'BOOKING_WORKER_MISMATCH',
-                message: 'Only the assigned worker can record this cash payment.',
+                errorCode: 'BOOKING_CUSTOMER_MISMATCH',
+                message: 'Only the booking customer can confirm cash payment.',
             });
         }
-        if (booking.paymentMethod === 'ONLINE') {
-            return res.status(409).json({
-                success: false,
-                statusCode: 409,
-                errorCode: 'CASH_PAYMENT_NOT_APPLICABLE',
-                message: 'This booking is set up for online payment.',
-            });
-        }
-        if (booking.paymentStatus === 'PAID' && booking.cashCollectedBy?.toString() === workerId) {
+        if (booking.paymentStatus === 'PAID' && booking.cashConfirmedBy?.toString() === customerId) {
             return res.status(200).json({
                 success: true,
                 alreadyCollected: true,
@@ -1868,8 +1869,16 @@ export const collectCashPayment = async (req, res, next) => {
             return res.status(409).json({
                 success: false,
                 statusCode: 409,
-                errorCode: 'CASH_COLLECTION_NOT_READY',
-                message: 'Cash can be recorded after the worker requests service completion.',
+                errorCode: 'CASH_CONFIRMATION_NOT_READY',
+                message: 'Cash can be confirmed only after the worker requests service completion.',
+            });
+        }
+        if (booking.paymentMethod === 'ONLINE') {
+            return res.status(409).json({
+                success: false,
+                statusCode: 409,
+                errorCode: 'CASH_CONFIRMATION_NOT_APPLICABLE',
+                message: 'This booking is selected for online/UPI payment.',
             });
         }
 
@@ -1877,7 +1886,7 @@ export const collectCashPayment = async (req, res, next) => {
         const updatedBooking = await Booking.findOneAndUpdate(
             {
                 _id: booking._id,
-                workerId,
+                customerId,
                 paymentStatus: 'PENDING',
                 bookingStatus: 'COMPLETION_REQUESTED',
             },
@@ -1887,14 +1896,16 @@ export const collectCashPayment = async (req, res, next) => {
                     paymentMethod: 'CASH',
                     paymentMethodSelected: true,
                     cashCollectedAt: now,
-                    cashCollectedBy: workerId,
+                    cashCollectedBy: booking.workerId,
+                    cashConfirmedAt: now,
+                    cashConfirmedBy: customerId,
                 },
             },
             { new: true, runValidators: true }
         );
         if (!updatedBooking) {
             const currentBooking = await Booking.findById(booking._id);
-            if (currentBooking?.paymentStatus === 'PAID' && currentBooking.cashCollectedBy?.toString() === workerId) {
+            if (currentBooking?.paymentStatus === 'PAID' && currentBooking.cashConfirmedBy?.toString() === customerId) {
                 return res.status(200).json({
                     success: true,
                     alreadyCollected: true,
@@ -1910,12 +1921,12 @@ export const collectCashPayment = async (req, res, next) => {
         }
 
         await new AuditLog({
-            actor: workerId,
-            action: 'CASH_PAYMENT_COLLECTED',
+            actor: customerId,
+            action: 'CASH_PAYMENT_CONFIRMED',
             resourceType: 'Booking',
             resourceId: updatedBooking._id.toString(),
             beforeSnapshot: { paymentStatus: 'PENDING' },
-            afterSnapshot: { paymentStatus: 'PAID', paymentMethod: 'CASH' },
+            afterSnapshot: { paymentStatus: 'PAID', paymentMethod: 'CASH', confirmedBy: customerId, confirmedAt: now },
             ipAddress: req.ip,
             userAgent: req.headers['user-agent'],
             requestId: req.requestId,
@@ -1923,14 +1934,14 @@ export const collectCashPayment = async (req, res, next) => {
         await new Notification({
             recipientId: updatedBooking.customerId,
             title: 'Cash Payment Recorded',
-            message: `Cash payment for booking ${updatedBooking.bookingNumber} was recorded by your worker.`,
+            message: `Cash payment for booking ${updatedBooking.bookingNumber} was confirmed.`,
             type: 'SUCCESS',
             bookingId: updatedBooking._id,
         }).save();
 
         const dto = toSafeBookingDTO(updatedBooking);
         emitToUser(updatedBooking.customerId.toString(), 'booking:updated', dto);
-        emitToUser(workerId, 'booking:updated', dto);
+        if (updatedBooking.workerId) emitToUser(updatedBooking.workerId.toString(), 'booking:updated', dto);
         return res.status(200).json({ success: true, booking: dto });
     } catch (error) {
         next(error);

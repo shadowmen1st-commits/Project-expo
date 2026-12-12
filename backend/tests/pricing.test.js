@@ -9,6 +9,8 @@ import Coupon from '../src/models/Coupon.js';
 import Booking from '../src/models/Booking.js';
 import PricingService from '../src/services/PricingService.js';
 import CommissionResolverService from '../src/services/CommissionResolverService.js';
+import AuditLog from '../src/models/AuditLog.js';
+import { updateCommissionRule, deactivateCommissionRule } from '../src/controllers/pricingController.js';
 import {
     assertSafeMoneyInteger,
     rupeesToPaise,
@@ -638,6 +640,49 @@ const runTests = async () => {
     });
     assert(resVer.ruleId.toString() === globalDefaultRule._id.toString() && resVer.ruleVersion === 1, 'Resolver returns matching ruleId and version number');
 
+    // Commission rule management and historical snapshot scenarios
+    const mockAdminResponse = () => {
+        const response = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+        return response;
+    };
+    const adminReq = { user: { userId: customerUser._id, role: 'SUPER_ADMIN' }, params: {}, body: {}, requestId: 'commission-management-test' };
+    const next = (error) => { if (error) throw error; };
+
+    const onlyGlobalRequired = await CommissionRule.findById(globalDefaultRule._id);
+    const removeOnlyGlobalResponse = mockAdminResponse();
+    await deactivateCommissionRule({ ...adminReq, params: { id: onlyGlobalRequired._id.toString() } }, removeOnlyGlobalResponse, next);
+    assert(removeOnlyGlobalResponse.statusCode === 409, 'Prevents deactivation of the mandatory global default when no replacement exists');
+
+    const replacementGlobal = await CommissionRule.create({
+        name: 'Replacement Global Default',
+        scope: 'GLOBAL',
+        calculationType: 'PERCENTAGE',
+        percentageBps: 1200,
+        priority: 3,
+        isActive: true,
+        status: 'ACTIVE',
+        effectiveFrom: new Date(),
+    });
+    const deactivateResponse = mockAdminResponse();
+    await deactivateCommissionRule({ ...adminReq, params: { id: globalDefaultRule._id.toString() } }, deactivateResponse, next);
+    const deactivated = await CommissionRule.findById(globalDefaultRule._id);
+    assert(deactivateResponse.statusCode === 200 && deactivated.isActive === false && deactivated.status === 'INACTIVE', 'Soft-deactivates a replaced global rule');
+    assert(Boolean(deactivated.deactivatedBy) && Boolean(deactivated.deactivatedAt), 'Records deactivating admin and timestamp');
+    assert(await AuditLog.countDocuments({ resourceId: globalDefaultRule._id.toString(), action: 'COMMISSION_RULE_DEACTIVATED' }) === 1, 'Creates commission rule deactivation audit record');
+
+    const editResponse = mockAdminResponse();
+    await updateCommissionRule({
+        ...adminReq,
+        params: { id: replacementGlobal._id.toString() },
+        body: { name: 'Edited Replacement Global', percentageBps: 1100, maximumCommissionPaise: 10000 },
+    }, editResponse, next);
+    const edited = await CommissionRule.findById(replacementGlobal._id);
+    assert(editResponse.statusCode === 200 && edited.percentageBps === 1100 && edited.version === 2, 'Edits commission rule and increments version');
+    assert(await AuditLog.countDocuments({ resourceId: replacementGlobal._id.toString(), action: 'COMMISSION_RULE_UPDATED' }) === 1, 'Creates commission rule update audit record');
+    edited.percentageBps = 1000;
+    edited.version = 3;
+    await edited.save();
+
     // SECTION 6: Server Price Quotes & Single-Use Consumption (Scenarios 45-48)
     console.log('\n--- Section 6: Server Price Quotes & Single-Use Consumption ---');
 
@@ -740,6 +785,9 @@ const runTests = async () => {
     assert(reloadedBooking2.pricingSnapshot.currency === 'INR', 'Pricing snapshot records exact currency code (INR)');
 
     // Scenario 53: Complete calculation pipeline integration test
+    if (categoryRule?._id) await CommissionRule.findByIdAndUpdate(categoryRule._id, { $set: { isActive: false, status: 'INACTIVE' } });
+    if (workerRule?._id) await CommissionRule.findByIdAndUpdate(workerRule._id, { $set: { isActive: false, status: 'INACTIVE' } });
+    await CommissionRule.findByIdAndUpdate(replacementGlobal._id, { $set: { percentageBps: 2500, version: 4 } });
     const freshPrice = await PricingService.calculatePrice({
         workerId: workerUser._id,
         serviceCategoryId: category._id,
@@ -747,8 +795,8 @@ const runTests = async () => {
         scheduledEnd: end3h,
         pricingType: 'HOURLY',
     });
-    // Fresh rate is 50000 * 3 = 150000. Fresh commission at 25% = 37500. Worker earning = 112500.
-    assert(freshPrice.baseAmount === 150000 && freshPrice.commissionAmount === 37500 && freshPrice.workerEarning === 112500, 'New booking uses updated worker rates and commission rules deterministically');
+    // Fresh rate is 50000 * 3 = 150000. 25% is 37500 but the edited rule's ₹100 maximum cap applies.
+    assert(freshPrice.baseAmount === 150000 && freshPrice.commissionAmount === 10000 && freshPrice.workerEarning === 140000, 'New booking uses updated worker rates and commission caps deterministically');
 
     // CLEANUP TEST FIXTURES — wipe everything created during this test run
     console.log('\n--- Cleaning Up Test Data ---');

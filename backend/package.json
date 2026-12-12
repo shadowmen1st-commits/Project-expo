@@ -55,6 +55,7 @@
     "test:refunds": "node tests/helpers/runTestFile.js refundDispute.test.js",
     "test:refunds:hardening": "node tests/refundDisputeHardening.test.js",
     "test:payouts": "node tests/payout.test.js",
+    "booking:diagnose-breakdown": "node scripts/diagnoseBookingAmountBreakdown.js",
     "payout:diagnose": "node scripts/diagnosePayoutAccount.js",
     "payout-status:diagnose": "node scripts/diagnosePayoutStatus.js",
     "payout-policy:dry-run": "node scripts/activatePayoutPolicy.js",

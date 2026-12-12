@@ -75,13 +75,33 @@ export default function BookingDetailsScreen() {
     router.push(`/(customer)/booking/payment/${bId}` as any);
   };
 
+  const handleConfirmCashPayment = async () => {
+    setConfirming(true);
+    setPaymentError('');
+    try {
+      await api.post(`/bookings/${rawId}/cash-payment/confirm`);
+      await fetchDetails(true);
+    } catch (err: any) {
+      const message = err.response?.data?.message || err.message || 'Unable to confirm cash payment.';
+      setPaymentError(message);
+    } finally {
+      setConfirming(false);
+    }
+  };
+
   const handleConfirmCompletion = async () => {
+    if (!isPaid) {
+      setPaymentError('Select and complete Cash or Online / UPI payment before approving completion.');
+      return;
+    }
     setConfirming(true);
     try {
       await api.post(`/bookings/${rawId}/confirm-completion`);
       fetchDetails(true);
     } catch (err: any) {
-      console.error('Confirm completion error:', err);
+      const message = err.response?.data?.message || err.message || 'Unable to confirm service completion.';
+      setPaymentError(message);
+      console.error('Confirm completion error:', message);
     } finally {
       setConfirming(false);
     }
@@ -316,14 +336,33 @@ export default function BookingDetailsScreen() {
 
         {/* Completion Confirmation Action */}
         {currentStatus === 'COMPLETION_REQUESTED' && (
-          <AppButton
-            title="Approve & Complete Service"
-            variant="primary"
-            icon="checkmark-circle-outline"
-            loading={confirming}
-            onPress={handleConfirmCompletion}
-            style={{ marginTop: spacing.md }}
-          />
+          isPaid ? (
+            <AppButton
+              title="Approve & Complete Service"
+              variant="primary"
+              icon="checkmark-circle-outline"
+              loading={confirming}
+              onPress={handleConfirmCompletion}
+              style={{ marginTop: spacing.md }}
+            />
+          ) : (
+            <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
+              <AppButton
+                title="Confirm Cash Handed to Worker"
+                variant="primary"
+                icon="cash-outline"
+                loading={confirming}
+                onPress={handleConfirmCashPayment}
+              />
+              <AppButton
+                title="Pay Online / UPI"
+                variant="outline"
+                icon="card-outline"
+                loading={paying}
+                onPress={handleInitiatePayment}
+              />
+            </View>
+          )
         )}
 
         {/* Live Tracking Action */}

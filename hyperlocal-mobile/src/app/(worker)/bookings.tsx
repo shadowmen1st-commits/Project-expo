@@ -25,6 +25,7 @@ import { colors, spacing, typography, radius, shadows } from '../../theme';
 import {
   formatBookingAmount,
   formatInrFromPaise,
+  getBookingAmountBreakdown,
   formatBookingDateIST,
   formatBookingTimeIST,
   normalizeBookingStatus,
@@ -251,6 +252,7 @@ export default function WorkerBookingsScreen() {
             const originalAmountVal = formatInrFromPaise(originalAmountPaise);
             const commissionVal = formatInrFromPaise(commissionPaise);
             const workerPayoutVal = formatInrFromPaise(workerPayoutPaise);
+            const amountBreakdown = getBookingAmountBreakdown(item);
 
             const isPaidPendingAccept = status === 'PAID' || (status === 'REQUESTED' && (isCustomWork || item.paymentMethod === 'CASH'));
             const isConfirmedOrAccepted = status === 'CONFIRMED' || status === 'ACCEPTED';
@@ -364,8 +366,28 @@ export default function WorkerBookingsScreen() {
                       </>
                     ) : (
                       <>
-                        <Text style={styles.earningLabel}>Original Booking Amount</Text>
-                        <Text style={styles.detailText}>₹{originalAmountVal}</Text>
+                        <Text style={styles.earningLabel}>Base Service Amount</Text>
+                        <Text style={styles.detailText}>₹{formatInrFromPaise(amountBreakdown.baseAmountPaise)}</Text>
+                        {amountBreakdown.platformFeePaise > 0 ? (
+                          <>
+                            <Text style={styles.earningLabel}>Platform Fee</Text>
+                            <Text style={styles.detailText}>+ ₹{formatInrFromPaise(amountBreakdown.platformFeePaise)}</Text>
+                          </>
+                        ) : null}
+                        {amountBreakdown.taxAmountPaise > 0 ? (
+                          <>
+                            <Text style={styles.earningLabel}>GST / Tax</Text>
+                            <Text style={styles.detailText}>+ ₹{formatInrFromPaise(amountBreakdown.taxAmountPaise)}</Text>
+                          </>
+                        ) : null}
+                        {amountBreakdown.discountAmountPaise > 0 ? (
+                          <>
+                            <Text style={styles.earningLabel}>Discount</Text>
+                            <Text style={styles.detailText}>- ₹{formatInrFromPaise(amountBreakdown.discountAmountPaise)}</Text>
+                          </>
+                        ) : null}
+                        <Text style={styles.earningLabel}>Customer Payable</Text>
+                        <Text style={styles.detailText}>₹{formatInrFromPaise(amountBreakdown.customerTotalPaise)}</Text>
                         {commissionPaise > 0 ? (
                           <>
                             <Text style={styles.earningLabel}>Platform Commission</Text>

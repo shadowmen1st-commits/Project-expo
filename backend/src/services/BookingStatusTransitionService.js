@@ -163,15 +163,17 @@ export class BookingStatusTransitionService {
             if (notes) booking.workerNotes = notes;
         } else if (targetStatus === 'COMPLETED') {
             booking.completedAt = now;
-            if (booking.paymentMethod === 'CASH') {
-                booking.escrowStatus = 'NOT_FUNDED';
-            } else if (booking.paymentStatus === 'PAID' || booking.paymentStatus === 'CAPTURED') {
-                // Post double-entry ledger allocation
+            if (booking.paymentStatus === 'PAID' || booking.paymentStatus === 'CAPTURED') {
+                if (booking.paymentMethod === 'CASH') {
+                    await LedgerPostingService.postCashCompletionAllocation(booking, actor, { ipAddress, userAgent, requestId });
+                    booking.escrowStatus = 'RELEASE_PENDING';
+                } else {
                 await LedgerPostingService.postBookingCompletionAllocation(
                     booking,
                     actor,
                     { ipAddress, userAgent, requestId }
                 );
+                }
             } else {
                 booking.escrowStatus = 'RELEASED';
             }

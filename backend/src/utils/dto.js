@@ -87,9 +87,19 @@ export const toSafeBookingDTO = (booking) => {
         pricingSnapshot: b.pricingSnapshot
             ? {
                 customerTotalPaise: b.pricingSnapshot.customerTotalPaise,
+                rawServiceAmountPaise: b.pricingSnapshot.rawServiceAmountPaise,
+                minimumChargeAdjustmentPaise: b.pricingSnapshot.minimumChargeAdjustmentPaise,
                 commissionAmountPaise: b.pricingSnapshot.commissionAmountPaise,
                 workerEarningPaise: b.pricingSnapshot.workerEarningPaise,
                 baseAmountPaise: b.pricingSnapshot.baseAmountPaise,
+                platformFeeAmountPaise: b.pricingSnapshot.platformFeeAmountPaise,
+                taxAmountPaise: b.pricingSnapshot.taxAmountPaise,
+                discountAmountPaise: b.pricingSnapshot.discountAmountPaise,
+                taxableAmountPaise: b.pricingSnapshot.taxableAmountPaise,
+                serviceAmountAfterDiscountPaise: b.pricingSnapshot.serviceAmountAfterDiscountPaise,
+                taxRateBps: b.pricingSnapshot.taxRateBps,
+                commissionPercentageBps: b.pricingSnapshot.commissionPercentageBps,
+                couponCodeMasked: b.pricingSnapshot.couponCodeMasked,
             }
             : undefined,
         currency: b.currency || 'INR',
@@ -101,6 +111,8 @@ export const toSafeBookingDTO = (booking) => {
         escrowStatus: b.escrowStatus,
         cashCollectedAt: b.cashCollectedAt,
         cashCollectedBy: b.cashCollectedBy,
+        cashConfirmedAt: b.cashConfirmedAt,
+        cashConfirmedBy: b.cashConfirmedBy,
         onlinePaymentSelectedAt: b.onlinePaymentSelectedAt,
         onlinePaymentSelectedBy: b.onlinePaymentSelectedBy,
 

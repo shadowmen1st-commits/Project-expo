@@ -6,6 +6,8 @@ import {
     previewCommissionRule,
     createCommissionRule,
     resolveCommissionPreview,
+    updateCommissionRule,
+    deactivateCommissionRule,
 } from '../controllers/pricingController.js';
 import { authMiddleware } from '../middleware/auth.js';
 
@@ -21,5 +23,7 @@ router.get('/admin/commission-rules/:id', getCommissionRuleDetails);
 router.post('/admin/commission-rules/preview', previewCommissionRule);
 router.post('/admin/commission-rules', createCommissionRule);
 router.post('/admin/commission-rules/resolve-preview', resolveCommissionPreview);
+router.patch('/admin/commission-rules/:id', updateCommissionRule);
+router.delete('/admin/commission-rules/:id', deactivateCommissionRule);
 
 export default router;

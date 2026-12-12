@@ -722,6 +722,11 @@ export const CustomerHome = () => {
     };
 
     const handleConfirmCompletion = async (bookingId) => {
+        const booking = bookings.find((item) => (item.id || item._id) === bookingId);
+        if (booking && booking.paymentStatus !== 'PAID' && booking.paymentStatus !== 'CAPTURED') {
+            setError('Payment is pending. Confirm Cash or complete Online / UPI payment before approval.');
+            return;
+        }
         try {
             const res = await api.post(`/v1/bookings/${bookingId}/confirm-completion`);
             if (res.data.success) {
@@ -731,6 +736,19 @@ export const CustomerHome = () => {
             }
         } catch (err) {
             setError(err.response?.data?.message || 'Failed to confirm completion.');
+        }
+    };
+
+    const handleConfirmCashPayment = async (bookingId) => {
+        try {
+            setError('');
+            const res = await api.post(`/v1/bookings/${bookingId}/cash-payment/confirm`);
+            if (res.data.success) {
+                setSuccess('Cash payment confirmed. You can now approve completion.');
+                await fetchBookings();
+            }
+        } catch (err) {
+            setError(err.response?.data?.message || 'Failed to confirm cash payment.');
         }
     };
 
@@ -1103,9 +1121,29 @@ export const CustomerHome = () => {
                                                 </button>
                                             )}
                                             {b.bookingStatus === 'COMPLETION_REQUESTED' && (
-                                                <button onClick={() => handleConfirmCompletion(b.id)} className="w-full btn-primary-gradient font-bold text-[10px] py-1.5 rounded-lg cursor-pointer">
-                                                    Confirm Job Completion
-                                                </button>
+                                                b.paymentStatus === 'PAID' || b.paymentStatus === 'CAPTURED' ? (
+                                                    <button onClick={() => handleConfirmCompletion(b.id)} className="w-full btn-primary-gradient font-bold text-[10px] py-1.5 rounded-lg cursor-pointer">
+                                                        Confirm Job Completion
+                                                    </button>
+                                                ) : (
+                                                    <div className="space-y-1.5">
+                                                        <button
+                                                            onClick={() => handleConfirmCashPayment(b.id)}
+                                                            className="w-full bg-white border border-[#F97316] text-[#C2410C] font-bold text-[10px] py-1.5 rounded-lg cursor-pointer"
+                                                        >
+                                                            Confirm Cash Handed to Worker
+                                                        </button>
+                                                        <button
+                                                            onClick={() => {
+                                                                setSelectedBookingForPayment(b);
+                                                                initiateBookingPayment(b);
+                                                            }}
+                                                            className="w-full btn-primary-gradient font-bold text-[10px] py-1.5 rounded-lg cursor-pointer"
+                                                        >
+                                                            Pay Online / UPI
+                                                        </button>
+                                                    </div>
+                                                )
                                             )}
                                         </div>
                                         {b.bookingStatus === 'COMPLETED' && <CustomerReviewCard bookingId={b.id}/>} 

@@ -48,7 +48,7 @@ export class LedgerPostingService {
             let accountType = 'LIABILITY';
             let normalBalance = 'CREDIT';
 
-            if (code === 'PAYMENT_GATEWAY_RECEIVABLE' || code === 'PAYMENT_GATEWAY_CLEARING') {
+            if (code === 'PAYMENT_GATEWAY_RECEIVABLE' || code === 'PAYMENT_GATEWAY_CLEARING' || code === 'CASH_RECEIVED') {
                 accountType = 'ASSET';
                 normalBalance = 'DEBIT';
             } else if (
@@ -321,6 +321,62 @@ export class LedgerPostingService {
                 ipAddress: requestMeta.ipAddress,
                 userAgent: requestMeta.userAgent,
             });
+        }
+        return res;
+    }
+
+    static async postCashCompletionAllocation(booking, actor, requestMeta = {}) {
+        const snap = booking.pricingSnapshot;
+        if (!snap) throw Object.assign(new Error('Booking pricing snapshot is missing.'), { statusCode: 400, errorCode: 'BOOKING_SNAPSHOT_MISSING' });
+        const totalAmount = snap.customerTotalPaise || booking.totalAmount;
+        const workerEarning = snap.workerEarningPaise || booking.workerEarning;
+        const commissionAmount = snap.commissionAmountPaise || booking.commissionAmount;
+        const platformFee = snap.platformFeeAmountPaise || booking.platformFee || 0;
+        const taxAmount = snap.taxAmountPaise || booking.taxAmount || 0;
+        const discountAmount = snap.discountAmountPaise || booking.discountAmount || 0;
+        const totalDebits = totalAmount + discountAmount;
+        const totalCredits = workerEarning + commissionAmount + platformFee + taxAmount;
+        if (totalDebits !== totalCredits) {
+            throw Object.assign(new Error('Cash booking financial snapshot is not balanced.'), { statusCode: 400, errorCode: 'FINANCIAL_SNAPSHOT_NOT_BALANCED' });
+        }
+        const entries = [
+            { code: 'CASH_RECEIVED', ownerType: 'SYSTEM', direction: 'DEBIT', amountPaise: totalAmount, description: `Cash received for booking ${booking.bookingNumber}` },
+        ];
+        if (discountAmount > 0) entries.push({ code: 'PLATFORM_FUNDED_DISCOUNT_EXPENSE', ownerType: 'SYSTEM', direction: 'DEBIT', amountPaise: discountAmount, description: `Platform funded discount for booking ${booking.bookingNumber}` });
+        entries.push({ code: 'WORKER_EARNINGS_PENDING', ownerType: 'WORKER', ownerId: booking.workerId, direction: 'CREDIT', amountPaise: workerEarning, description: `Worker pending earnings for booking ${booking.bookingNumber}` });
+        entries.push({ code: 'PLATFORM_COMMISSION_REVENUE', ownerType: 'SYSTEM', direction: 'CREDIT', amountPaise: commissionAmount, description: `Platform commission revenue for booking ${booking.bookingNumber}` });
+        if (platformFee > 0) entries.push({ code: 'CUSTOMER_PLATFORM_FEE_REVENUE', ownerType: 'SYSTEM', direction: 'CREDIT', amountPaise: platformFee, description: `Platform fee revenue for booking ${booking.bookingNumber}` });
+        if (taxAmount > 0) entries.push({ code: 'TAX_PAYABLE', ownerType: 'SYSTEM', direction: 'CREDIT', amountPaise: taxAmount, description: `Tax payable for booking ${booking.bookingNumber}` });
+        const res = await LedgerPostingService.postTransaction({
+            transactionType: 'BOOKING_COMPLETION_ALLOCATION',
+            businessEvent: 'CASH_BOOKING_COMPLETION_ALLOCATION',
+            bookingId: booking._id,
+            workerId: booking.workerId,
+            customerId: booking.customerId,
+            idempotencyKey: `CASH_COMPLETION_ALLOCATION:${booking._id}`,
+            description: `Cash completion allocation for booking ${booking.bookingNumber}`,
+            entries,
+            postedByType: actor?.role === 'ADMIN' ? 'ADMIN' : 'USER',
+            postedById: actor?.userId || null,
+            ...requestMeta,
+        });
+        if (!res.alreadyProcessed) {
+            await WorkerEarning.findOneAndUpdate(
+                { bookingId: booking._id },
+                { $setOnInsert: {
+                    earningNumber: `ERN-${crypto.randomBytes(6).toString('hex').toUpperCase()}`,
+                    workerId: booking.workerId,
+                    bookingId: booking._id,
+                    ledgerTransactionId: res.transaction._id,
+                    amountPaise: workerEarning,
+                    currency: 'INR',
+                    status: 'PENDING',
+                    earnedAt: new Date(),
+                    availableAt: new Date(Date.now() + (config.PAYMENT_SETTLEMENT_HOLD_HOURS || 24) * 60 * 60 * 1000),
+                    idempotencyKey: `WORKER_EARNING:${booking._id}`,
+                } },
+                { upsert: true, new: true },
+            );
         }
         return res;
     }

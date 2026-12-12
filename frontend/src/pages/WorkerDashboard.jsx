@@ -9,7 +9,7 @@ import WorkerReviewsPanel from '../components/WorkerReviewsPanel';
 import Chat from '../components/chat/Chat';
 import UserProfileModal from '../components/UserProfileModal';
 import ProfileAvatar from '../components/ProfileAvatar';
-import { formatInrFromPaise } from '../utils/formatters';
+import { formatInrFromPaise, getBookingAmountBreakdown } from '../utils/formatters';
 
 export const WorkerDashboard = () => {
     const { user, logout } = useAuth();
@@ -340,10 +340,15 @@ export const WorkerDashboard = () => {
                                                     </div>
                                                 )}
                                                 <div className="text-[11px] text-[#44403C] space-y-1 bg-[#FAF6F0] p-2.5 rounded-xl border border-[#E7E0D8] mt-2">
-                                                    <div className="flex justify-between">
-                                                        <span>Original Booking Amount:</span>
-                                                        <span>₹{formatInrFromPaise(booking.originalBookingAmountPaise ?? booking.pricingSnapshot?.customerTotalPaise ?? booking.totalAmount ?? 0)}</span>
-                                                    </div>
+                                                    {(() => {
+                                                        const breakdown = getBookingAmountBreakdown(booking);
+                                                        return (
+                                                    <>
+                                                    <div className="flex justify-between"><span>Base service amount:</span><span>₹{formatInrFromPaise(breakdown.baseAmountPaise)}</span></div>
+                                                    {breakdown.platformFeePaise > 0 && <div className="flex justify-between"><span>Platform fee:</span><span>+₹{formatInrFromPaise(breakdown.platformFeePaise)}</span></div>}
+                                                    {breakdown.taxAmountPaise > 0 && <div className="flex justify-between"><span>GST / tax:</span><span>+₹{formatInrFromPaise(breakdown.taxAmountPaise)}</span></div>}
+                                                    {breakdown.discountAmountPaise > 0 && <div className="flex justify-between text-[#16A34A]"><span>Discount:</span><span>-₹{formatInrFromPaise(breakdown.discountAmountPaise)}</span></div>}
+                                                    <div className="flex justify-between font-extrabold border-t border-[#E7E0D8] pt-1"><span>Customer payable:</span><span>₹{formatInrFromPaise(breakdown.customerTotalPaise)}</span></div>
                                                     {['CANCELLED', 'REJECTED', 'REFUNDED', 'FAILED'].includes(booking.bookingStatus) ? (
                                                         <div className="flex justify-between font-extrabold text-[#DC2626] text-xs pt-1 border-t border-[#E7E0D8]">
                                                             <span>Worker Payout:</span>
@@ -364,6 +369,9 @@ export const WorkerDashboard = () => {
                                                             </div>
                                                         </>
                                                     )}
+                                                    </>
+                                                        );
+                                                    })()}
                                                 </div>
                                             </div>
                                         </div>
