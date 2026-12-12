@@ -345,7 +345,7 @@ export default function BookingDetailsScreen() {
               onPress={handleConfirmCompletion}
               style={{ marginTop: spacing.md }}
             />
-          ) : (
+          ) : isCashBooking ? (
             <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
               <AppButton
                 title="Confirm Cash Handed to Worker"
@@ -362,7 +362,7 @@ export default function BookingDetailsScreen() {
                 onPress={handleInitiatePayment}
               />
             </View>
-          )
+          ) : null
         )}
 
         {/* Live Tracking Action */}

@@ -13,8 +13,9 @@ export default defineConfig(({ mode }) => {
       tailwindcss(),
     ],
     server: {
-      host: '127.0.0.1',
+      host: 'localhost',
       port: 3000,
+      strictPort: true,
       proxy: {
         '/api': {
           target: 'https://project-expo-md7o.onrender.com',

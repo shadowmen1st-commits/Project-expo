@@ -38,9 +38,7 @@ export const normalizeSocketUrl = (url?: string, apiBaseUrl?: string) => {
   return cleaned.replace(/\/+$/, '');
 };
 
-export const API_BASE_URL = Platform.OS === 'web' && __DEV__
-  ? '/api/v1'
-  : normalizeApiUrl(process.env.EXPO_PUBLIC_API_URL);
+export const API_BASE_URL = normalizeApiUrl(process.env.EXPO_PUBLIC_API_URL);
 export const SOCKET_BASE_URL = normalizeSocketUrl(process.env.EXPO_PUBLIC_SOCKET_URL, API_BASE_URL);
 
 console.log('[API_CONFIG]', {
