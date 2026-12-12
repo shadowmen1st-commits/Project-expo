@@ -190,10 +190,24 @@ async function main() {
             }), 1);
         });
 
-        const cashCollection = await request(app)
+        const prematureCashCollection = await request(app)
             .post(`/api/v1/bookings/${completedBooking._id}/cash-payment/collect`)
             .set(authHeaderFor(worker));
-        assert.equal(cashCollection.status, 200, JSON.stringify(cashCollection.body));
+        assert.equal(prematureCashCollection.status, 409, JSON.stringify(prematureCashCollection.body));
+        assert.equal(prematureCashCollection.body.errorCode, 'CUSTOMER_CASH_CONFIRMATION_REQUIRED');
+
+        const customerCashConfirm = await request(app)
+            .post(`/api/v1/bookings/${completedBooking._id}/cash-payment/confirm`)
+            .set(authHeaderFor(customer));
+        assert.equal(customerCashConfirm.status, 200, JSON.stringify(customerCashConfirm.body));
+        assert.equal(customerCashConfirm.body.booking.paymentStatus, 'PAID');
+        assert.equal(customerCashConfirm.body.booking.paymentMethod, 'CASH');
+
+        const duplicateCashConfirm = await request(app)
+            .post(`/api/v1/bookings/${completedBooking._id}/cash-payment/confirm`)
+            .set(authHeaderFor(customer));
+        assert.equal(duplicateCashConfirm.status, 200, JSON.stringify(duplicateCashConfirm.body));
+        assert.equal(duplicateCashConfirm.body.alreadyCollected, true);
 
         const completion = await request(app)
             .post(`/api/v1/bookings/${completedBooking._id}/confirm-completion`)
