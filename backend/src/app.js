@@ -67,6 +67,7 @@ export const createApp = () => {
     }));
     const isOriginAllowed = (origin) => {
         if (!origin) return true;
+        if (origin === 'http://localhost:3000' || origin === 'http://127.0.0.1:3000') return true;
         if (config.CORS_ALLOWED_ORIGINS && config.CORS_ALLOWED_ORIGINS.includes(origin)) return true;
         if (config.NODE_ENV !== 'production') {
             if (/^https?:\/\/localhost(:\d+)?$/.test(origin) || /^https?:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) return true;
