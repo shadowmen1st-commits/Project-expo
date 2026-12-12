@@ -14,6 +14,7 @@ import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, typography, radius, shadows } from '../theme';
 import { isValidCoordinate } from '../context/LocationContext';
+import api from '../config/api';
 
 export interface CustomerAddressData {
   houseNumber: string;
@@ -34,6 +35,21 @@ export interface LocationPickerModalProps {
   onClose: () => void;
   onConfirm: (address: CustomerAddressData) => void;
   initialAddress?: Partial<CustomerAddressData>;
+}
+
+interface LocationSearchResult {
+  placeId: string;
+  name: string;
+  formattedAddress: string;
+  latitude: number;
+  longitude: number;
+  houseNumber: string;
+  street: string;
+  area: string;
+  city: string;
+  state: string;
+  pincode: string;
+  placeType: string;
 }
 
 // Preset popular / saved locations for quick manual selection
@@ -156,6 +172,9 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const [longitude, setLongitude] = useState<number | null>(initialAddress?.longitude || 77.2090);
   const [source, setSource] = useState<'GPS' | 'MANUAL'>(initialAddress?.source || 'GPS');
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<LocationSearchResult[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [validationError, setValidationError] = useState('');
 
   // Auto-detect GPS when opening on GPS tab
@@ -244,6 +263,47 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     }
   }, [visible]);
 
+  useEffect(() => {
+    const query = searchQuery.trim();
+    if (activeTab !== 'MANUAL') {
+      return;
+    }
+
+    if (query.length < 2) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      setSearchError('');
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(async () => {
+      setSearchLoading(true);
+      setSearchError('');
+      try {
+        const response = await api.get('/locations/search', {
+          params: { q: query, limit: 8 },
+          signal: controller.signal,
+        });
+        setSearchResults(Array.isArray(response.data?.results) ? response.data.results : []);
+      } catch (error: any) {
+        if (error?.code === 'ERR_CANCELED') return;
+        setSearchResults([]);
+        setSearchError(
+          error?.response?.data?.message ||
+          'Location search is unavailable. Check your network connection and try again.'
+        );
+      } finally {
+        if (!controller.signal.aborted) setSearchLoading(false);
+      }
+    }, 350);
+
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [searchQuery, activeTab]);
+
   const handleSelectPreset = (preset: typeof PRESET_LOCATIONS[0]) => {
     setHouseNumber(preset.houseNumber);
     setStreet(preset.street);
@@ -254,6 +314,19 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     setAddressType(preset.type);
     setLatitude(preset.latitude);
     setLongitude(preset.longitude);
+    setSource('MANUAL');
+    setValidationError('');
+  };
+
+  const handleSelectSearchResult = (result: LocationSearchResult) => {
+    setHouseNumber(result.houseNumber || '');
+    setStreet(result.street || result.area || result.name);
+    setLandmark('');
+    setCity(result.city || '');
+    setState(result.state || '');
+    setPincode(result.pincode || '');
+    setLatitude(result.latitude);
+    setLongitude(result.longitude);
     setSource('MANUAL');
     setValidationError('');
   };
@@ -448,33 +521,84 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                   )}
                 </View>
 
-                {/* Preset / Recent Locations */}
-                <Text style={styles.sectionHeading}>Saved / Popular Locations</Text>
-                <View style={styles.presetList}>
-                  {filteredPresets.map((preset, idx) => (
-                    <TouchableOpacity
-                      key={idx}
-                      style={[
-                        styles.presetCard,
-                        street === preset.street && styles.selectedPresetCard,
-                      ]}
-                      onPress={() => handleSelectPreset(preset)}
-                    >
-                      <View style={styles.presetIconContainer}>
-                        <Ionicons name={preset.icon} size={18} color={colors.accent} />
+                {searchQuery.trim().length >= 2 ? (
+                  <>
+                    <Text style={styles.sectionHeading}>Search Results</Text>
+                    {searchLoading ? (
+                      <View style={styles.loadingContainer}>
+                        <ActivityIndicator size="small" color={colors.accent} />
+                        <Text style={styles.loadingText}>Searching locations...</Text>
                       </View>
-                      <View style={styles.presetInfo}>
-                        <Text style={styles.presetTitle}>{preset.title}</Text>
-                        <Text style={styles.presetAddress} numberOfLines={1}>
-                          {preset.houseNumber}, {preset.street}, {preset.city} - {preset.pincode}
-                        </Text>
+                    ) : searchError ? (
+                      <View style={styles.errorCard}>
+                        <Ionicons name="cloud-offline-outline" size={22} color={colors.error} />
+                        <Text style={styles.errorCardText}>{searchError}</Text>
                       </View>
-                      {street === preset.street && (
-                        <Ionicons name="checkmark-circle" size={18} color={colors.accent} />
-                      )}
-                    </TouchableOpacity>
-                  ))}
-                </View>
+                    ) : searchResults.length === 0 ? (
+                      <View style={styles.emptySearchCard}>
+                        <Ionicons name="location-outline" size={22} color={colors.textSecondary} />
+                        <Text style={styles.emptySearchText}>No locations found. Try a nearby landmark or area.</Text>
+                      </View>
+                    ) : (
+                      <View style={styles.presetList}>
+                        {searchResults.map((result) => (
+                          <TouchableOpacity
+                            key={result.placeId || `${result.latitude}-${result.longitude}`}
+                            style={[
+                              styles.presetCard,
+                              latitude === result.latitude &&
+                              longitude === result.longitude &&
+                              styles.selectedPresetCard,
+                            ]}
+                            onPress={() => handleSelectSearchResult(result)}
+                          >
+                            <View style={styles.presetIconContainer}>
+                              <Ionicons name="location" size={18} color={colors.accent} />
+                            </View>
+                            <View style={styles.presetInfo}>
+                              <Text style={styles.presetTitle}>{result.name}</Text>
+                              <Text style={styles.presetAddress} numberOfLines={2}>
+                                {result.formattedAddress}
+                              </Text>
+                            </View>
+                            {latitude === result.latitude && longitude === result.longitude && (
+                              <Ionicons name="checkmark-circle" size={18} color={colors.accent} />
+                            )}
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.sectionHeading}>Saved / Popular Locations</Text>
+                    <View style={styles.presetList}>
+                      {filteredPresets.map((preset, idx) => (
+                        <TouchableOpacity
+                          key={idx}
+                          style={[
+                            styles.presetCard,
+                            street === preset.street && styles.selectedPresetCard,
+                          ]}
+                          onPress={() => handleSelectPreset(preset)}
+                        >
+                          <View style={styles.presetIconContainer}>
+                            <Ionicons name={preset.icon} size={18} color={colors.accent} />
+                          </View>
+                          <View style={styles.presetInfo}>
+                            <Text style={styles.presetTitle}>{preset.title}</Text>
+                            <Text style={styles.presetAddress} numberOfLines={1}>
+                              {preset.houseNumber}, {preset.street}, {preset.city} - {preset.pincode}
+                            </Text>
+                          </View>
+                          {street === preset.street && (
+                            <Ionicons name="checkmark-circle" size={18} color={colors.accent} />
+                          )}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </>
+                )}
               </View>
             )}
 
@@ -822,6 +946,21 @@ const styles = StyleSheet.create({
   },
   presetList: {
     gap: spacing.xs,
+  },
+  emptySearchCard: {
+    marginTop: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+  },
+  emptySearchText: {
+    marginTop: spacing.xs,
+    color: colors.textSecondary,
+    fontSize: typography.sizes.sm,
+    textAlign: 'center',
   },
   presetCard: {
     flexDirection: 'row',

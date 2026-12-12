@@ -31,6 +31,7 @@ import NotificationOutbox from './models/NotificationOutbox.js';
 import verificationRoutes from './routes/verificationRoutes.js';
 import devRoutes from './routes/devRoutes.js';
 import companyRoutes from './routes/companyRoutes.js';
+import locationRoutes from './routes/locationRoutes.js';
 
 export const createApp = () => {
     const app = express();
@@ -138,6 +139,7 @@ export const createApp = () => {
     app.use('/api/v1/chat', chatRoutes);
     app.use('/api/v1/notifications', notificationRoutes);
     app.use('/api/v1/support', supportRoutes);
+    app.use('/api/v1/locations', locationRoutes);
     app.use('/api/v1', verificationRoutes);
     app.use('/api/company', companyRoutes);
     app.use('/api/v1/company', companyRoutes);
