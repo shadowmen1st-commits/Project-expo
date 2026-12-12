@@ -109,7 +109,8 @@ export const WorkerDashboard = () => {
         e.preventDefault();
         const amountVal = Number(withdrawAmount);
         const amountPaise = Math.round(amountVal * 100);
-        const payoutAccount = payoutAccounts.find((account) => account.isDefault) || payoutAccounts.find((account) => account.verificationStatus === 'VERIFIED');
+        const payoutAccount = payoutAccounts.find((account) => account.isDefault && account.status === 'ACTIVE' && account.verificationStatus === 'VERIFIED' && account.validationStatus === 'VALID')
+            || payoutAccounts.find((account) => account.status === 'ACTIVE' && account.verificationStatus === 'VERIFIED' && account.validationStatus === 'VALID');
         if (!Number.isFinite(amountVal) || amountVal <= 0 || amountPaise !== amountVal * 100) {
             setError('Please enter a valid amount.');
             return;
@@ -250,7 +251,10 @@ export const WorkerDashboard = () => {
                                 </div>
 
                                 <div className="text-xs text-[#78716C] min-w-[200px]">
-                                    {payoutAccounts.length ? payoutAccounts.map((account) => <div key={account.id} className="font-mono text-[10px]">{account.accountType === 'VPA' ? account.vpaMasked : `Account •••• ${account.accountNumberLast4}`} · {account.verificationStatus}</div>) : 'No payout account configured.'}
+                                    {payoutAccounts.length ? payoutAccounts.map((account) => {
+                                        const fullyVerified = account.status === 'ACTIVE' && account.verificationStatus === 'VERIFIED' && account.validationStatus === 'VALID';
+                                        return <div key={account.id} className="font-mono text-[10px]">{account.accountType === 'VPA' ? account.vpaMasked : `Account •••• ${account.accountNumberLast4}`} · {fullyVerified ? 'Verified' : account.status !== 'ACTIVE' ? 'Inactive' : account.verificationStatus === 'REJECTED' ? 'Rejected' : 'Verification pending'}</div>;
+                                    }) : 'No payout account configured.'}
                                     <div className="mt-1 text-[10px] text-[#A8A29E]">Withdrawal limits are verified by the server.</div>
                                 </div>
 

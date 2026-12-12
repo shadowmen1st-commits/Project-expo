@@ -165,7 +165,15 @@ export default function WorkerEarningsScreen() {
   const withdrawnBal = formatPaiseAsInr(withdrawnPaise).replace(/^[-]?₹/, '');
   const historyList = normalizeLedgerHistory(wallet?.history);
   const primaryPayoutAccount = payoutAccounts.find((item) => item.isDefault) || payoutAccounts[0];
-  const payoutAccountStatus = primaryPayoutAccount?.verificationStatus;
+  const payoutAccountStatus = primaryPayoutAccount?.status === 'ACTIVE'
+    && primaryPayoutAccount?.verificationStatus === 'VERIFIED'
+    && primaryPayoutAccount?.validationStatus === 'VALID'
+    ? 'VERIFIED'
+    : primaryPayoutAccount?.verificationStatus === 'REJECTED'
+      ? 'REJECTED'
+      : primaryPayoutAccount?.status !== 'ACTIVE'
+        ? 'INACTIVE'
+        : 'PENDING';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -239,10 +247,10 @@ export default function WorkerEarningsScreen() {
             ]}>
               {payoutAccountStatus === 'VERIFIED'
                 ? 'Verified'
-                : payoutAccountStatus === 'UNDER_REVIEW'
-                  ? 'Verification pending - under review'
-                  : payoutAccountStatus === 'REJECTED'
-                    ? 'Verification rejected'
+                : payoutAccountStatus === 'REJECTED'
+                  ? 'Verification rejected'
+                  : payoutAccountStatus === 'INACTIVE'
+                    ? 'Payout account inactive'
                     : 'Verification pending'}
             </Text>
           </View>

@@ -95,6 +95,16 @@ export default function AdminPayoutsScreen() {
             <Text style={styles.emptyText}>No payout requests.</Text>
           </View>
         ) : payouts.map((payout) => (
+          (() => {
+            const accountId = String(payout.payoutAccountId || '');
+            const associatedAccount = payoutAccounts.find((account) => String(account.id) === accountId);
+            const workerId = String(payout.workerId?._id || payout.workerId?.id || payout.workerId || payout.userId?._id || payout.userId?.id || payout.userId || '');
+            const accountEligible = associatedAccount
+              && String(associatedAccount.workerId) === workerId
+              && associatedAccount.status === 'ACTIVE'
+              && associatedAccount.verificationStatus === 'VERIFIED'
+              && associatedAccount.validationStatus === 'VALID';
+            return (
           <View key={payout.id || payout._id} style={styles.card}>
             <View style={styles.cardHeader}>
               <View>
@@ -103,6 +113,11 @@ export default function AdminPayoutsScreen() {
               </View>
               <Text style={styles.amount}>₹{(((payout.amount || payout.amountPaise || 0)) / 100).toFixed(2)}</Text>
             </View>
+            <Text style={styles.status}>
+              {associatedAccount
+                ? `Account: ${associatedAccount.accountType === 'VPA' ? associatedAccount.vpaMasked : `•••• ${associatedAccount.accountNumberLast4}`} • ${accountEligible ? 'Verified' : 'Not eligible'}`
+                : 'Associated payout account unavailable'}
+            </Text>
             <View style={styles.actions}>
               {['REQUESTED', 'UNDER_REVIEW'].includes(payout.status) ? (
                 <TouchableOpacity style={[styles.actionButton, styles.approve]} onPress={async () => {
@@ -118,12 +133,14 @@ export default function AdminPayoutsScreen() {
                 </TouchableOpacity>
               ) : null}
               {['APPROVED', 'RESERVED'].includes(payout.status) ? (
-                <TouchableOpacity style={[styles.actionButton, styles.paid]} onPress={() => { setValue(''); setAction({ payoutId: payout._id || payout.id, type: 'mark-paid' }); }}>
+                <TouchableOpacity disabled={!accountEligible} style={[styles.actionButton, styles.paid, !accountEligible && { opacity: 0.5 }]} onPress={() => { setValue(''); setAction({ payoutId: payout._id || payout.id, type: 'mark-paid' }); }}>
                   <Text style={styles.actionText}>Mark Paid</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
           </View>
+            );
+          })()
         ))}
       </ScrollView>
       <Modal visible={!!action} transparent animationType="slide" onRequestClose={() => setAction(null)}>

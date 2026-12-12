@@ -270,6 +270,17 @@ export const markAdminPayoutPaid = async (req, res, next) => {
         }
         let payoutRecord = await WorkerPayout.findById(req.params.id);
         if (!payoutRecord) return res.status(404).json({ success: false, message: 'Payout not found.' });
+        const payoutAccount = await WorkerPayoutAccount.findById(payoutRecord.payoutAccountId);
+        if (!payoutAccount) return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_NOT_FOUND', message: 'The payout account associated with this payout was not found.' });
+        if (payoutAccount.workerId.toString() !== payoutRecord.workerId.toString()) {
+            return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_NOT_OWNED', message: 'The payout account is not owned by the payout worker.' });
+        }
+        if (payoutAccount.status !== 'ACTIVE') {
+            return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_NOT_ACTIVE', message: 'The payout account is not active.' });
+        }
+        if (payoutAccount.verificationStatus !== 'VERIFIED' || payoutAccount.validationStatus !== 'VALID') {
+            return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_NOT_VERIFIED', message: 'Payout account verification is pending.' });
+        }
         if (payoutRecord.status === 'APPROVED') {
             const reservation = await PayoutReservationService.reserveFunds(payoutRecord, { actorId: req.user.userId, requestId: req.requestId });
             if (!reservation.success) return res.status(409).json({ success: false, errorCode: 'PAYOUT_RESERVATION_FAILED', message: 'Payout funds could not be reserved.', data: reservation });

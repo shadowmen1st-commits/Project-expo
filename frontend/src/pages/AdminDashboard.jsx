@@ -1575,19 +1575,35 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                         <span className="text-right">Actions</span>
                                     </div>
                                     {payoutRequests.map((req) => (
-                                        <div key={req._id} className="grid grid-cols-5 items-center px-6 py-4 border-b border-[#E7E0D8] text-xs font-semibold">
-                                            <span className="text-[#1C1917]">{req.workerId?.name || req.userId?.name || 'Worker'}</span>
-                                            <span className="text-[#16A34A] font-bold">₹{(((req.amount || req.amountPaise || 0)) / 100).toFixed(2)}</span>
-                                            <span className="text-[#78716C]">Masked payout account</span>
-                                            <span className="inline-block bg-[#FEFCE8] text-[#EAB308] text-[10px] font-bold px-2 py-0.5 rounded-full w-max">
-                                                {req.status}
-                                            </span>
-                                            <div className="flex justify-end gap-2">
-                                                {['REQUESTED', 'UNDER_REVIEW'].includes(req.status) && <button onClick={() => handleProcessPayout(req._id, 'approve')} className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Approve</button>}
-                                                {['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'RESERVED'].includes(req.status) && <button onClick={() => { setPayoutReason(''); setPayoutActionModal({ payoutId: req._id, action: 'reject' }); }} className="bg-[#DC2626] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Reject</button>}
-                                                {['APPROVED', 'RESERVED'].includes(req.status) && <button onClick={() => { setPayoutUtr(''); setPayoutActionModal({ payoutId: req._id, action: 'mark-paid' }); }} className="bg-[#EAB308] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Mark Paid</button>}
-                                            </div>
-                                        </div>
+                                        (() => {
+                                            const accountId = String(req.payoutAccountId || '');
+                                            const associatedAccount = payoutAccounts.find((account) => String(account.id) === accountId);
+                                            const workerId = String(req.workerId?._id || req.workerId?.id || req.workerId || req.userId?._id || req.userId?.id || req.userId || '');
+                                            const accountEligible = associatedAccount
+                                                && String(associatedAccount.workerId) === workerId
+                                                && associatedAccount.status === 'ACTIVE'
+                                                && associatedAccount.verificationStatus === 'VERIFIED'
+                                                && associatedAccount.validationStatus === 'VALID';
+                                            return (
+                                                <div key={req._id} className="grid grid-cols-5 items-center px-6 py-4 border-b border-[#E7E0D8] text-xs font-semibold">
+                                                    <span className="text-[#1C1917]">{req.workerId?.name || req.userId?.name || 'Worker'}</span>
+                                                    <span className="text-[#16A34A] font-bold">₹{(((req.amount || req.amountPaise || 0)) / 100).toFixed(2)}</span>
+                                                    <span className="text-[#78716C]">
+                                                        {associatedAccount
+                                                            ? `${associatedAccount.accountType === 'VPA' ? associatedAccount.vpaMasked : `•••• ${associatedAccount.accountNumberLast4}`} · ${accountEligible ? 'Verified' : 'Not eligible'}`
+                                                            : 'Associated account unavailable'}
+                                                    </span>
+                                                    <span className="inline-block bg-[#FEFCE8] text-[#EAB308] text-[10px] font-bold px-2 py-0.5 rounded-full w-max">
+                                                        {req.status}
+                                                    </span>
+                                                    <div className="flex justify-end gap-2">
+                                                        {['REQUESTED', 'UNDER_REVIEW'].includes(req.status) && <button onClick={() => handleProcessPayout(req._id, 'approve')} className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Approve</button>}
+                                                        {['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'RESERVED'].includes(req.status) && <button onClick={() => { setPayoutReason(''); setPayoutActionModal({ payoutId: req._id, action: 'reject' }); }} className="bg-[#DC2626] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Reject</button>}
+                                                        {['APPROVED', 'RESERVED'].includes(req.status) && <button disabled={!accountEligible} title={accountEligible ? 'Mark this payout paid' : 'Associated payout account is pending, invalid, inactive, or mismatched'} onClick={() => { setPayoutUtr(''); setPayoutActionModal({ payoutId: req._id, action: 'mark-paid' }); }} className="bg-[#EAB308] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Mark Paid</button>}
+                                                    </div>
+                                                </div>
+                                            );
+                                        })()
                                     ))}
                                 </div>
                             )}

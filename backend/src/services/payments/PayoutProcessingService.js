@@ -20,7 +20,7 @@ export class PayoutProcessingService {
         }
 
         const account = await WorkerPayoutAccount.findById(current.payoutAccountId);
-        if (!account || account.verificationStatus !== 'VERIFIED' || account.status !== 'ACTIVE') {
+        if (!account || account.verificationStatus !== 'VERIFIED' || account.validationStatus !== 'VALID' || account.status !== 'ACTIVE') {
             return { success: false, reason: 'ACCOUNT_NOT_ELIGIBLE', payout: current };
         }
 
