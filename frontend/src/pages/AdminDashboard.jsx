@@ -586,7 +586,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         try {
             let body = {};
             if (action === 'reject') body = { reason: payoutReason.trim() };
-            if (action === 'mark-paid') body = { paymentDate: new Date().toISOString(), paymentMethod: 'MANUAL' };
+            if (action === 'mark-paid') body = { paymentMethod: 'MANUAL' };
             const res = await api.post(`/admin/payouts/${txnId}/${action}`, body);
             if (res.data.success) {
                 setSuccess(`Payout action completed: ${action}.`);

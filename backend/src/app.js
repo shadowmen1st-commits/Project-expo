@@ -106,7 +106,7 @@ export const createApp = () => {
     }));
 
     // Health Check (Public - after CORS)
-    app.get(['/health', '/api/health', '/api/v1/health'], (_req, res) => res.status(200).json({ status: 'UP', service: 'project-expo-api', timestamp: new Date().toISOString() }));
+    app.get(['/health', '/api/health', '/api/v1/health'], (_req, res) => res.status(200).json({ status: 'UP', service: 'project-expo-api', timestamp: new Date().toISOString(), commit: process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || null }));
     app.use('/api/v1/webhooks', rawBodyMiddleware, webhookRoutes);
     app.use(browserOriginGuard(config.CORS_ALLOWED_ORIGINS));
     app.use(express.json({ limit: '2mb' }));
@@ -160,7 +160,7 @@ export const createApp = () => {
         message: { statusCode: 429, errorCode: 'TOO_MANY_REQUESTS', message: 'Too many health check requests.' }
     });
 
-    app.get(['/health', '/api/health', '/api/v1/health'], healthLimiter, (_req, res) => { res.status(200).json({ status: 'UP', service: 'project-expo-api', timestamp: new Date().toISOString() }); });
+    app.get(['/health', '/api/health', '/api/v1/health'], healthLimiter, (_req, res) => { res.status(200).json({ status: 'UP', service: 'project-expo-api', timestamp: new Date().toISOString(), commit: process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || null }); });
     app.get(['/ready', '/api/ready', '/api/v1/ready'], healthLimiter, async (_req, res) => { try { const isConnected = mongoose.connection.readyState === 1; res.status(isConnected ? 200 : 503).json({ status: isConnected ? 'READY' : 'NOT_READY', database: isConnected ? 'UP' : 'DOWN' }); } catch { res.status(503).json({ status: 'NOT_READY', database: 'DOWN' }); } });
     app.use(errorHandler);
     return app;

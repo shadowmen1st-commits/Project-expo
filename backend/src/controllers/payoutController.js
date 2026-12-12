@@ -260,10 +260,11 @@ export const rejectAdminPayout = async (req, res, next) => {
 
 export const markAdminPayoutPaid = async (req, res, next) => {
     try {
-        const paymentDate = req.body?.paymentDate ? new Date(req.body.paymentDate) : new Date();
-        if (Number.isNaN(paymentDate.getTime())) {
-            return res.status(400).json({ success: false, errorCode: 'INVALID_PAYMENT_DATE', message: 'Invalid payment date.' });
+        const paymentMethod = req.body?.paymentMethod;
+        if (paymentMethod !== undefined && paymentMethod !== 'MANUAL') {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_PAYMENT_METHOD', message: 'Manual payouts require paymentMethod MANUAL.' });
         }
+        const processedAt = new Date();
         let payoutRecord = await WorkerPayout.findById(req.params.id);
         if (!payoutRecord) return res.status(404).json({ success: false, message: 'Payout not found.' });
         if (payoutRecord.status === 'PROCESSED') {
@@ -301,7 +302,8 @@ export const markAdminPayoutPaid = async (req, res, next) => {
                 providerVerified: true,
                 amountPaise: payoutRecord.amountPaise,
                 currency: payoutRecord.currency,
-                paymentDate,
+                processedAt,
+                paymentDate: processedAt,
                 proofUrl: typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : undefined,
             }
         );

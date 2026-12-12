@@ -41,7 +41,7 @@ export default function AdminPayoutsScreen() {
     try {
       const body = action.type === 'reject' || action.type === 'account-reject'
         ? { reason: value.trim() }
-        : { paymentDate: new Date().toISOString(), paymentMethod: 'MANUAL' };
+        : { paymentMethod: 'MANUAL' };
       if (action.type === 'account-reject') {
         await api.post(`/admin/payout-accounts/${action.payoutId}/reject`, body);
       } else {
