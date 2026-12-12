@@ -357,6 +357,55 @@ export const reactivateWorkerAdmin = async (req, res, next) => {
     req.body = { action: 'APPROVED', reason: req.body?.reason || 'Reactivated by admin', ...req.body };
     return verifyWorker(req, res, next);
 };
+
+export const updateWorkerServiceAreaAdmin = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        const lat = Number(req.body?.latitude);
+        const lng = Number(req.body?.longitude);
+        const radiusKm = Number(req.body?.serviceRadiusKm ?? 40);
+
+        if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180 || (lat === 0 && lng === 0)) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_COORDINATES', message: 'Valid latitude and longitude are required.' });
+        }
+        if (!Number.isFinite(radiusKm) || radiusKm < 1 || radiusKm > 100) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_RADIUS', message: 'serviceRadiusKm must be between 1 and 100.' });
+        }
+
+        const update = {
+            location: { type: 'Point', coordinates: [lng, lat] },
+            serviceRadiusKm: radiusKm,
+        };
+        if (typeof req.body?.city === 'string' && req.body.city.trim()) update.city = req.body.city.trim();
+        if (typeof req.body?.state === 'string' && req.body.state.trim()) update.state = req.body.state.trim();
+        if (typeof req.body?.postalCode === 'string' && req.body.postalCode.trim()) update.postalCode = req.body.postalCode.trim();
+
+        const profile = await WorkerProfile.findOneAndUpdate(
+            { $or: [{ _id: id }, { userId: id }] },
+            { $set: update },
+            { new: true }
+        );
+        if (!profile) {
+            return res.status(404).json({ success: false, errorCode: 'WORKER_NOT_FOUND', message: 'Worker profile not found.' });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Worker service area updated.',
+            worker: {
+                id: String(profile._id),
+                userId: String(profile.userId),
+                serviceRadiusKm: profile.serviceRadiusKm,
+                location: profile.location,
+                city: profile.city,
+                state: profile.state,
+                postalCode: profile.postalCode,
+            },
+        });
+    } catch (error) {
+        return next(error);
+    }
+};
 export const viewDocumentDetails = async (req, res, next) => {
     const { docId } = req.params;
     try {

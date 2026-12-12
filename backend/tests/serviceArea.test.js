@@ -95,5 +95,14 @@ test('8. Pari Chowk, Greater Noida (28.4671, 77.5138) is OUT_OF_SERVICE_AREA (>4
     assert.equal(res.reason, 'OUT_OF_SERVICE_AREA');
 });
 
+// 9. Punjabi Bagh, New Delhi (28.6689, 77.1319) — inside 40 km
+test('9. Punjabi Bagh, New Delhi (28.6689, 77.1319) is serviceable (~3.3 km)', () => {
+    const res = checkPlatformServiceArea(28.6689, 77.1319);
+    assert.equal(res.valid, true);
+    assert.equal(res.serviceable, true);
+    assert.ok(res.distanceKm < 5, `Expected <5 km, got ${res.distanceKm}`);
+    assert.equal(res.reason, 'IN_SERVICE_AREA');
+});
+
 console.log(`\nSERVICE_AREA_TESTS_EXECUTED=${passed + failed} PASSED=${passed} FAILED=${failed}`);
 if (failed > 0) process.exit(1);
