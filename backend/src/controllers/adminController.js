@@ -375,6 +375,7 @@ export const updateWorkerServiceAreaAdmin = async (req, res, next) => {
         const update = {
             location: { type: 'Point', coordinates: [lng, lat] },
             serviceRadiusKm: radiusKm,
+            workRadiusKm: radiusKm,
         };
         if (typeof req.body?.city === 'string' && req.body.city.trim()) update.city = req.body.city.trim();
         if (typeof req.body?.state === 'string' && req.body.state.trim()) update.state = req.body.state.trim();

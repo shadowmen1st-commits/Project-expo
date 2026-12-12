@@ -86,7 +86,14 @@ async function main() {
         await createPricingConfiguration(admin._id);
         await createCommissionRule({ adminId: admin._id, categoryId: activeCategory._id });
 
-        const worker = await createApprovedWorker({ category: activeCategory });
+        const worker = await createApprovedWorker({
+            category: activeCategory,
+            profile: {
+                location: { type: 'Point', coordinates: [77.1160, 28.6423] },
+                serviceRadiusKm: 40,
+                workRadiusKm: 40,
+            },
+        });
         const unapprovedWorker = await createApprovedWorker({ category: activeCategory });
         await WorkerProfile.findOneAndUpdate({ userId: unapprovedWorker._id }, { status: 'SUSPENDED', isPubliclyVisible: false });
 
@@ -264,12 +271,14 @@ async function main() {
                     addressSnapshot: {
                         houseNumber: 'Flat 402, Sunshine Apts',
                         street: '123 Tech Park Road',
-                        locality: 'Whitefield',
-                        city: 'Bengaluru',
-                        state: 'Karnataka',
-                        pincode: '560066',
+                        locality: 'Rajouri Garden',
+                        city: 'New Delhi',
+                        state: 'Delhi',
+                        pincode: '110027',
                         addressType: 'HOME',
                         instructions: 'Leave at reception',
+                        latitude: 28.6423,
+                        longitude: 77.1160,
                     },
                 });
             assert.equal(res.status, 201);
@@ -278,7 +287,7 @@ async function main() {
 
             const dbBooking = await Booking.findById(createdBookingId);
             assert.ok(dbBooking.addressSnapshot);
-            assert.equal(dbBooking.addressSnapshot.pincode, '560066');
+            assert.equal(dbBooking.addressSnapshot.pincode, '110027');
             assert.equal(dbBooking.addressSnapshot.houseNumber, 'Flat 402, Sunshine Apts');
         });
 
@@ -393,7 +402,7 @@ async function main() {
                     pricingType: 'HOURLY',
                 });
             assert.equal(res.status, 409);
-            assert.equal(res.body.errorCode, 'WORKER_TIME_SLOT_UNAVAILABLE');
+            assert.equal(res.body.errorCode, 'OUTSIDE_WORKING_HOURS');
         });
 
         // SCENARIO 20: Customer cannot access another customer's booking

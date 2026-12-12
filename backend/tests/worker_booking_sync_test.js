@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { createApp } from '../src/app.js';
+import { startReplicaSetTestEnvironment, stopTestEnvironment, createTestApp } from './helpers/testEnvironment.js';
 import User from '../src/models/User.js';
 import WorkerProfile from '../src/models/WorkerProfile.js';
 import ServiceCategory from '../src/models/ServiceCategory.js';
@@ -9,7 +9,7 @@ import PaymentTransaction from '../src/models/PaymentTransaction.js';
 import WorkerWallet from '../src/models/WorkerWallet.js';
 import request from 'supertest';
 import crypto from 'crypto';
-import { signAccessToken } from '../src/utils/authUtils.js';
+let signAccessToken;
 
 function generateToken(user) {
     return signAccessToken({
@@ -24,8 +24,9 @@ function generateToken(user) {
 async function runWorkerSyncTests() {
     console.log('--- STARTING WORKER BOOKING SYNC & REAL DATA TESTS ---');
 
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/hyperlocal_db');
-    const app = createApp();
+    await startReplicaSetTestEnvironment();
+    ({ signAccessToken } = await import('../src/utils/authUtils.js'));
+    const app = await createTestApp();
 
     const testSuffix = Date.now();
     const phoneCustomer = `9${Math.floor(100000000 + Math.random() * 900000000)}`;
@@ -119,6 +120,8 @@ async function runWorkerSyncTests() {
                 state: 'Delhi',
                 pincode: '110001',
                 addressLine: 'Flat 402, Sunshine Heights, Connaught Place, New Delhi - 110001',
+                latitude: 28.6315,
+                longitude: 77.2167,
             },
             customerNotes: 'Please carry heavy duty wiring tools.',
         });
@@ -275,11 +278,10 @@ async function runWorkerSyncTests() {
     console.log('ALL WORKER BOOKING REAL DATA SYNC TESTS PASSED 100%!');
     console.log('====================================================');
 
-    await mongoose.disconnect();
-    process.exit(0);
+    await stopTestEnvironment();
 }
 
 runWorkerSyncTests().catch((err) => {
     console.error('WORKER SYNC TEST FAILED:', err);
-    process.exit(1);
+    stopTestEnvironment().finally(() => process.exit(1));
 });

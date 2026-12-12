@@ -4,6 +4,7 @@ import Booking from '../models/Booking.js';
 import ServiceCategory from '../models/ServiceCategory.js';
 import User from '../models/User.js';
 import PricingService from './PricingService.js';
+import { PLATFORM_SERVICE_AREA } from '../config/serviceArea.js';
 import {
     getAvailabilityBlockingBookingQuery,
     getCanonicalBookingStatus,
@@ -236,11 +237,26 @@ export class AvailabilityService {
             throw error;
         }
 
-        if (serviceLocation && !this.isWithinServiceArea(workerProfile, serviceLocation)) {
-            const error = new Error('Worker does not serve the selected service location.');
-            error.statusCode = 409;
-            error.errorCode = 'WORKER_OUT_OF_SERVICE_AREA';
-            throw error;
+        if (serviceLocation) {
+            const serviceAreaDiagnostic = this.getServiceAreaDiagnostic(workerProfile, serviceLocation);
+            console.info('[WORKER_AVAILABILITY_DIAGNOSTIC]', {
+                workerId: String(resolvedWorkerUserId),
+                operatingLatitude: serviceAreaDiagnostic.workerLatitude,
+                operatingLongitude: serviceAreaDiagnostic.workerLongitude,
+                customerLatitude: serviceAreaDiagnostic.customerLatitude,
+                customerLongitude: serviceAreaDiagnostic.customerLongitude,
+                distanceKm: serviceAreaDiagnostic.distanceKm,
+                configuredWorkerRadiusKm: serviceAreaDiagnostic.workerRadiusKm,
+                globalServiceRadiusKm: PLATFORM_SERVICE_AREA.radiusKm,
+                serviceAreaValidationResult: serviceAreaDiagnostic.valid ? 'IN_SERVICE_AREA' : 'OUT_OF_SERVICE_AREA',
+                instantAvailabilityResult: serviceAreaDiagnostic.valid ? 'PENDING_OTHER_CHECKS' : 'WORKER_OUT_OF_SERVICE_AREA',
+            });
+            if (!serviceAreaDiagnostic.valid) {
+                const error = new Error('Worker does not serve the selected service location.');
+                error.statusCode = 409;
+                error.errorCode = 'WORKER_OUT_OF_SERVICE_AREA';
+                throw error;
+            }
         }
 
         // 4. Minimum Duration Check
@@ -477,6 +493,21 @@ export class AvailabilityService {
             throw error;
         }
 
+        if (serviceCategoryId) {
+            const allWorkerCategories = [
+                ...(workerProfile.serviceCategoryIds || []).map((id) => id.toString()),
+                ...(workerProfile.serviceIds || []).map((id) => id.toString()),
+                workerProfile.primaryServiceCategoryId ? workerProfile.primaryServiceCategoryId.toString() : null,
+            ].filter(Boolean);
+
+            if (!allWorkerCategories.includes(serviceCategoryId.toString())) {
+                const error = new Error('Worker does not provide this service category.');
+                error.statusCode = 400;
+                error.errorCode = 'WORKER_SERVICE_MISMATCH';
+                throw error;
+            }
+        }
+
         if (workerProfile.isTemporarilyUnavailable || !workerProfile.isPubliclyVisible) {
             const error = new Error('Worker is temporarily unavailable.');
             error.statusCode = 409;
@@ -485,14 +516,31 @@ export class AvailabilityService {
         }
 
         let unavailableReason = null;
+        let serviceAreaDiagnostic = null;
         if (bookingType === 'INSTANT' && !workerProfile.isOnline) {
             unavailableReason = 'WORKER_OFFLINE';
         } else if (serviceLocation) {
-            if (!this.isWithinServiceArea(workerProfile, serviceLocation)) {
+            serviceAreaDiagnostic = this.getServiceAreaDiagnostic(workerProfile, serviceLocation);
+            if (!serviceAreaDiagnostic.valid) {
                 unavailableReason = 'WORKER_OUT_OF_SERVICE_AREA';
             }
         } else if (bookingType === 'INSTANT') {
             unavailableReason = 'SERVICE_LOCATION_REQUIRED';
+        }
+
+        if (serviceAreaDiagnostic) {
+            console.info('[WORKER_AVAILABILITY_DIAGNOSTIC]', {
+                workerId: String(resolvedWorkerUserId),
+                operatingLatitude: serviceAreaDiagnostic.workerLatitude,
+                operatingLongitude: serviceAreaDiagnostic.workerLongitude,
+                customerLatitude: serviceAreaDiagnostic.customerLatitude,
+                customerLongitude: serviceAreaDiagnostic.customerLongitude,
+                distanceKm: serviceAreaDiagnostic.distanceKm,
+                configuredWorkerRadiusKm: serviceAreaDiagnostic.workerRadiusKm,
+                globalServiceRadiusKm: PLATFORM_SERVICE_AREA.radiusKm,
+                serviceAreaValidationResult: serviceAreaDiagnostic.valid ? 'IN_SERVICE_AREA' : 'OUT_OF_SERVICE_AREA',
+                scheduleAvailabilityResult: unavailableReason || null,
+            });
         }
 
         const targetTimeZone = workerProfile.timezone || 'Asia/Kolkata';
@@ -723,18 +771,33 @@ export class AvailabilityService {
     }
 
     static isWithinServiceArea(workerProfile, serviceLocation = {}) {
+        return this.getServiceAreaDiagnostic(workerProfile, serviceLocation).valid;
+    }
+
+    static getServiceAreaDiagnostic(workerProfile, serviceLocation = {}) {
         const [workerLongitude, workerLatitude] = workerProfile.location?.coordinates || [];
         const { latitude, longitude } = serviceLocation;
         if (
             isValidCoordinate(latitude, longitude) &&
             isValidCoordinate(workerLatitude, workerLongitude)
         ) {
-            const allowedRadiusKm = Number.isFinite(workerProfile.serviceRadiusKm)
+            const workerRadiusKm = Number.isFinite(workerProfile.serviceRadiusKm)
                 ? workerProfile.serviceRadiusKm
                 : Number.isFinite(workerProfile.workRadiusKm)
                     ? workerProfile.workRadiusKm
                     : 10;
-            return calculateDistanceKm(workerLatitude, workerLongitude, latitude, longitude) <= allowedRadiusKm;
+            const distanceKm = calculateDistanceKm(workerLatitude, workerLongitude, latitude, longitude);
+            const allowedRadiusKm = Math.min(workerRadiusKm, PLATFORM_SERVICE_AREA.radiusKm);
+            return {
+                valid: distanceKm <= allowedRadiusKm,
+                workerLatitude,
+                workerLongitude,
+                customerLatitude: latitude,
+                customerLongitude: longitude,
+                distanceKm: Number(distanceKm.toFixed(3)),
+                workerRadiusKm,
+                allowedRadiusKm,
+            };
         }
 
         const postalCodeMatches =
@@ -746,7 +809,20 @@ export class AvailabilityService {
             (!normalizeText(workerProfile.state) ||
                 !normalizeText(serviceLocation.state) ||
                 normalizeText(workerProfile.state) === normalizeText(serviceLocation.state));
-        return Boolean(postalCodeMatches || cityMatches);
+        return {
+            valid: Boolean(postalCodeMatches || cityMatches),
+            workerLatitude: Number.isFinite(workerLatitude) ? workerLatitude : null,
+            workerLongitude: Number.isFinite(workerLongitude) ? workerLongitude : null,
+            customerLatitude: Number.isFinite(latitude) ? latitude : null,
+            customerLongitude: Number.isFinite(longitude) ? longitude : null,
+            distanceKm: null,
+            workerRadiusKm: Number.isFinite(workerProfile.serviceRadiusKm)
+                ? workerProfile.serviceRadiusKm
+                : Number.isFinite(workerProfile.workRadiusKm)
+                    ? workerProfile.workRadiusKm
+                    : 10,
+            allowedRadiusKm: PLATFORM_SERVICE_AREA.radiusKm,
+        };
     }
 
     static async acquireBookingLock(workerProfileId) {

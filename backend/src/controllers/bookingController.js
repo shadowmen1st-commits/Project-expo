@@ -92,6 +92,12 @@ export const checkAvailability = async (req, res, next) => {
             return;
         }
         if (error.statusCode) {
+            console.warn('[INSTANT_AVAILABILITY_REJECTION]', {
+                workerId: String(req.body?.workerId || ''),
+                bookingType: 'INSTANT',
+                errorCode: error.errorCode || 'AVAILABILITY_ERROR',
+                reason: error.message,
+            });
             res.status(error.statusCode).json({
                 success: false,
                 available: false,
@@ -184,6 +190,13 @@ export const getAvailabilitySlots = async (req, res, next) => {
         });
     } catch (error) {
         if (error.statusCode) {
+            console.warn('[SCHEDULE_AVAILABILITY_REJECTION]', {
+                workerId: String(req.query?.workerId || ''),
+                bookingType: String(req.query?.bookingType || 'SCHEDULED').trim().toUpperCase(),
+                date: String(req.query?.date || ''),
+                errorCode: error.errorCode || 'AVAILABILITY_ERROR',
+                reason: error.message,
+            });
             res.status(error.statusCode).json({
                 success: false,
                 statusCode: error.statusCode,
