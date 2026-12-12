@@ -24,6 +24,7 @@ import { WorkerLocationService } from '../../utils/WorkerLocationService';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
 import {
   formatBookingAmount,
+  formatInrFromPaise,
   formatBookingDateIST,
   formatBookingTimeIST,
   normalizeBookingStatus,
@@ -247,9 +248,9 @@ export default function WorkerBookingsScreen() {
               item.workerEarning ??
               0
             );
-            const originalAmountVal = formatBookingAmount(originalAmountPaise);
-            const commissionVal = formatBookingAmount(commissionPaise);
-            const workerPayoutVal = formatBookingAmount(workerPayoutPaise);
+            const originalAmountVal = formatInrFromPaise(originalAmountPaise);
+            const commissionVal = formatInrFromPaise(commissionPaise);
+            const workerPayoutVal = formatInrFromPaise(workerPayoutPaise);
 
             const isPaidPendingAccept = status === 'PAID' || (status === 'REQUESTED' && (isCustomWork || item.paymentMethod === 'CASH'));
             const isConfirmedOrAccepted = status === 'CONFIRMED' || status === 'ACCEPTED';

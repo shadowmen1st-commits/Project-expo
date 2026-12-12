@@ -2,6 +2,25 @@
  * Deterministic formatters for SHADOWMEN Booking Platform Mobile App
  */
 
+export function formatInrFromPaise(value: any): string {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return '0';
+    const rupees = numeric / 100;
+    return rupees.toLocaleString('en-IN', {
+        minimumFractionDigits: rupees % 1 === 0 ? 0 : 2,
+        maximumFractionDigits: 2,
+    });
+}
+
+export function formatInrFromRupees(value: any): string {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return '0';
+    return numeric.toLocaleString('en-IN', {
+        minimumFractionDigits: numeric % 1 === 0 ? 0 : 2,
+        maximumFractionDigits: 2,
+    });
+}
+
 export function formatBookingDateIST(value: any): string {
     if (!value) return 'Date unavailable';
 
@@ -87,7 +106,7 @@ export function formatBookingAmount(b: any): string {
     if (typeof b === 'number' || typeof b === 'string') {
         const num = Number(b);
         if (isNaN(num)) return '0';
-        if (Number.isInteger(num) && num >= 1000 && (num % 100 === 0 || num > 2000)) {
+        if (Number.isInteger(num) && num >= 100 && (num % 100 === 0 || num > 2000)) {
             const r = num / 100;
             return Number.isInteger(r) ? String(r) : r.toFixed(2);
         }

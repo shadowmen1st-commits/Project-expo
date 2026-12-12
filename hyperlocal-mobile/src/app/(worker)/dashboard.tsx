@@ -26,6 +26,7 @@ import {
   normalizeWorkerBookingsResponse,
 } from '../../utils/workerDashboardState.mjs';
 import { io, Socket } from 'socket.io-client';
+import { formatInrFromPaise } from '../../utils/formatters';
 
 export default function WorkerDashboard() {
   const { user } = useAuth();
@@ -390,7 +391,13 @@ export default function WorkerDashboard() {
               job.addressSnapshot?.addressLine ||
               job.address ||
               'Customer Location';
-            const priceVal = Number(job.workerEarning ?? job.totalAmount ?? 0) || 0;
+            const priceVal = formatInrFromPaise(
+              job.workerPayoutPaise ??
+              job.pricingSnapshot?.workerEarningPaise ??
+              job.workerEarning ??
+              job.totalAmount ??
+              0
+            );
             const dateStr =
               job.bookingDate ||
               (job.scheduledStart ? new Date(job.scheduledStart).toLocaleDateString() : 'Scheduled');

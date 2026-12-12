@@ -9,6 +9,7 @@ import WorkerReviewsPanel from '../components/WorkerReviewsPanel';
 import Chat from '../components/chat/Chat';
 import UserProfileModal from '../components/UserProfileModal';
 import ProfileAvatar from '../components/ProfileAvatar';
+import { formatInrFromPaise } from '../utils/formatters';
 
 export const WorkerDashboard = () => {
     const { user, logout } = useAuth();
@@ -341,7 +342,7 @@ export const WorkerDashboard = () => {
                                                 <div className="text-[11px] text-[#44403C] space-y-1 bg-[#FAF6F0] p-2.5 rounded-xl border border-[#E7E0D8] mt-2">
                                                     <div className="flex justify-between">
                                                         <span>Original Booking Amount:</span>
-                                                        <span>₹{(((booking.originalBookingAmountPaise ?? booking.pricingSnapshot?.customerTotalPaise ?? booking.totalAmount) || 0) / 100).toFixed(2)}</span>
+                                                        <span>₹{formatInrFromPaise(booking.originalBookingAmountPaise ?? booking.pricingSnapshot?.customerTotalPaise ?? booking.totalAmount ?? 0)}</span>
                                                     </div>
                                                     {['CANCELLED', 'REJECTED', 'REFUNDED', 'FAILED'].includes(booking.bookingStatus) ? (
                                                         <div className="flex justify-between font-extrabold text-[#DC2626] text-xs pt-1 border-t border-[#E7E0D8]">
@@ -352,11 +353,11 @@ export const WorkerDashboard = () => {
                                                         <>
                                                             <div className="flex justify-between text-[#DC2626]">
                                                                 <span>Platform Commission:</span>
-                                                                <span>-₹{(((booking.platformCommissionPaise ?? booking.pricingSnapshot?.commissionAmountPaise ?? booking.commissionAmount) || 0) / 100).toFixed(2)} ({booking.commissionPercentage || 0}%)</span>
+                                                                <span>-₹{formatInrFromPaise(booking.platformCommissionPaise ?? booking.pricingSnapshot?.commissionAmountPaise ?? booking.commissionAmount ?? 0)} ({booking.commissionPercentage || 0}%)</span>
                                                             </div>
                                                             <div className="flex justify-between font-extrabold text-[#EAB308] text-xs pt-1 border-t border-[#E7E0D8]">
                                                                 <span>Worker Payout:</span>
-                                                                <span>₹{(((booking.workerPayoutPaise ?? booking.pricingSnapshot?.workerEarningPaise ?? booking.workerEarning) || 0) / 100).toFixed(2)}</span>
+                                                                <span>₹{formatInrFromPaise(booking.workerPayoutPaise ?? booking.pricingSnapshot?.workerEarningPaise ?? booking.workerEarning ?? 0)}</span>
                                                             </div>
                                                             <div className="text-[9px] text-[#78716C] italic pt-0.5">
                                                                 *Worker payout — released only after verified payment and authorised completion.
@@ -560,7 +561,7 @@ export const WorkerDashboard = () => {
                                             <div className="text-xs font-bold text-[#1C1917]">{payout.payoutNumber || 'Payout'}</div>
                                             <div className="text-[10px] text-[#78716C]">{payout.status}</div>
                                         </div>
-                                        <span className="text-xs font-bold text-[#16A34A]">₹{((payout.amount || payout.amountPaise || 0) / 100).toFixed(2)}</span>
+                                        <span className="text-xs font-bold text-[#16A34A]">₹{formatInrFromPaise(payout.amountPaise ?? payout.amount ?? 0)}</span>
                                     </div>
                                 ))}
                             </div>
