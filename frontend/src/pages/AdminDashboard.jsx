@@ -6,6 +6,7 @@ import { ShieldCheck, UserCheck, Settings, BarChart3, ListFilter, Users, Shoppin
 import { UserCategoryBanner } from '../components/UserCategoryBanner';
 import ProfileAvatar from '../components/ProfileAvatar';
 import { Calendar, Radio as RadioIcon } from 'lucide-react';
+import { PAYOUT_STATUS_FILTERS, filterPayoutsByStatus, getPayoutStatusCounts } from '../utils/payoutStatusFilters.mjs';
 
 const AdminAnalyticsChart = lazy(() => import('../components/AdminAnalyticsChart'));
 const AdminReviewsPanel = lazy(() => import('../components/AdminReviewsPanel'));
@@ -91,6 +92,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const [payoutReason, setPayoutReason] = useState('');
     const [payoutAccountActionModal, setPayoutAccountActionModal] = useState(null);
     const [payoutAccountReason, setPayoutAccountReason] = useState('');
+    const [payoutStatusFilter, setPayoutStatusFilter] = useState('PENDING');
 
     const fetchAnalytics = async () => {
         const res = await api.get('/admin/analytics');
@@ -693,7 +695,6 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                             <button onClick={() => setSuccess('')} className="text-[#16A34A] font-bold text-xs cursor-pointer"><X className="w-4 h-4"/></button>
                         </div>
                     )}
-
                     {error && (
                         <div className="bg-[#DC2626]/10 border border-[#DC2626]/30 text-[#DC2626] text-sm p-4 rounded-xl flex items-center justify-between">
                             <span>{error}</span>
@@ -1559,9 +1560,31 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                 )}
                             </div>
 
-                            {sectionDataLoading ? <AdminSectionFallback /> : payoutRequests.length === 0 ? (
+                            {(() => {
+                                const payoutStatusCounts = getPayoutStatusCounts(payoutRequests);
+                                const filteredPayoutRequests = filterPayoutsByStatus(payoutRequests, payoutStatusFilter);
+                                return (
+                            <>
+                            <div className="flex flex-wrap gap-2" role="tablist" aria-label="Payout status filters">
+                                {PAYOUT_STATUS_FILTERS.map((tab) => (
+                                    <button
+                                        key={tab.key}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={payoutStatusFilter === tab.key}
+                                        onClick={() => setPayoutStatusFilter(tab.key)}
+                                        className={`rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${payoutStatusFilter === tab.key
+                                            ? 'border-[#EA580C] bg-[#EA580C] text-white'
+                                            : 'border-[#E7E0D8] bg-white text-[#78716C] hover:border-[#EA580C] hover:text-[#EA580C]'}`}
+                                    >
+                                        {tab.label} <span className={`ml-1 rounded-full px-1.5 py-0.5 ${payoutStatusFilter === tab.key ? 'bg-white/20 text-white' : 'bg-[#FAF6F0] text-[#A8A29E]'}`}>{payoutStatusCounts[tab.key]}</span>
+                                    </button>
+                                ))}
+                            </div>
+
+                            {sectionDataLoading ? <AdminSectionFallback /> : filteredPayoutRequests.length === 0 ? (
                                 <div className="bg-white border border-[#E7E0D8] rounded-3xl p-8 text-center text-[#78716C] text-sm shadow-sm">
-                                    No pending payout withdrawal requests.
+                                    No {PAYOUT_STATUS_FILTERS.find((tab) => tab.key === payoutStatusFilter)?.label.toLowerCase()} payout requests.
                                 </div>
                             ) : (
                                 <div className="overflow-hidden rounded-3xl border border-[#E7E0D8] bg-white shadow-sm">
@@ -1572,7 +1595,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                         <span>Status</span>
                                         <span className="text-right">Actions</span>
                                     </div>
-                                    {payoutRequests.map((req) => (
+                                    {filteredPayoutRequests.map((req) => (
                                         (() => {
                                             const accountId = String(req.payoutAccountId || '');
                                             const associatedAccount = payoutAccounts.find((account) => String(account.id) === accountId);
@@ -1592,11 +1615,11 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                             : 'Associated account unavailable'}
                                                     </span>
                                                     <span className="inline-block bg-[#FEFCE8] text-[#EAB308] text-[10px] font-bold px-2 py-0.5 rounded-full w-max">
-                                                        {req.status}
+                                                        {req.status === 'PROCESSED' ? 'Completed' : req.status}
                                                     </span>
                                                     <div className="flex justify-end gap-2">
-                                                        {['REQUESTED', 'UNDER_REVIEW'].includes(req.status) && <button onClick={() => handleProcessPayout(req._id, 'approve')} className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Approve</button>}
-                                                        {['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'RESERVED'].includes(req.status) && <button onClick={() => { setPayoutReason(''); setPayoutActionModal({ payoutId: req._id, action: 'reject' }); }} className="bg-[#DC2626] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Reject</button>}
+                                                        {['REQUESTED', 'UNDER_REVIEW', 'PENDING'].includes(req.status) && <button onClick={() => handleProcessPayout(req._id, 'approve')} className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Approve</button>}
+                                                        {['REQUESTED', 'UNDER_REVIEW', 'PENDING', 'APPROVED', 'RESERVED'].includes(req.status) && <button onClick={() => { setPayoutReason(''); setPayoutActionModal({ payoutId: req._id, action: 'reject' }); }} className="bg-[#DC2626] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Reject</button>}
                                                         {['APPROVED', 'RESERVED'].includes(req.status) && <button disabled={!accountEligible} title={accountEligible ? 'Mark this payout paid' : 'Associated payout account is pending, invalid, inactive, or mismatched'} onClick={() => setPayoutActionModal({ payoutId: req._id, action: 'mark-paid' })} className="bg-[#EAB308] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Mark Paid</button>}
                                                     </div>
                                                 </div>
@@ -1605,6 +1628,9 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                     ))}
                                 </div>
                             )}
+                            </>
+                                );
+                            })()}
                         </div>
                     )}
 

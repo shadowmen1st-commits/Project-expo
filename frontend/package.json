@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test:startup-smoke": "node tests/startupSmoke.js",
+    "test:payout-status": "node tests/payoutStatusFilters.test.js",
     "test:e2e": "npm --prefix ../e2e test"
   },
   "dependencies": {

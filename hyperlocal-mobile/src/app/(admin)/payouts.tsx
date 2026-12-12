@@ -3,6 +3,7 @@ import { ActivityIndicator, Modal, RefreshControl, ScrollView, StyleSheet, Text,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
+import { PAYOUT_STATUS_FILTERS, filterPayoutsByStatus, getPayoutStatusCounts } from '../../utils/payoutStatusFilters.mjs';
 
 export default function AdminPayoutsScreen() {
   const [payouts, setPayouts] = useState<any[]>([]);
@@ -12,6 +13,7 @@ export default function AdminPayoutsScreen() {
   const [action, setAction] = useState<{ payoutId: string; type: 'reject' | 'mark-paid' | 'account-reject' } | null>(null);
   const [value, setValue] = useState('');
   const [message, setMessage] = useState('');
+  const [payoutStatusFilter, setPayoutStatusFilter] = useState('PENDING');
 
   const fetchPayouts = useCallback(async () => {
     setMessage('');
@@ -85,12 +87,30 @@ export default function AdminPayoutsScreen() {
           </View>
         ))}
         <Text style={[styles.sectionTitle, { marginTop: 12 }]}>Payout Requests</Text>
-        {loading ? <ActivityIndicator size="large" color="#EA580C" /> : payouts.length === 0 ? (
+        {(() => {
+          const payoutStatusCounts = getPayoutStatusCounts(payouts);
+          const filteredPayouts = filterPayoutsByStatus(payouts, payoutStatusFilter);
+          return (
+            <>
+              <View style={styles.filterRow}>
+                {PAYOUT_STATUS_FILTERS.map((tab) => (
+                  <TouchableOpacity
+                    key={tab.key}
+                    style={[styles.filterTab, payoutStatusFilter === tab.key && styles.filterTabActive]}
+                    onPress={() => setPayoutStatusFilter(tab.key)}
+                  >
+                    <Text style={[styles.filterText, payoutStatusFilter === tab.key && styles.filterTextActive]}>
+                      {tab.label} {payoutStatusCounts[tab.key as keyof typeof payoutStatusCounts]}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+        {loading ? <ActivityIndicator size="large" color="#EA580C" /> : filteredPayouts.length === 0 ? (
           <View style={styles.empty}>
             <Ionicons name="cash-outline" size={36} color="#94A3B8" />
-            <Text style={styles.emptyText}>No payout requests.</Text>
+            <Text style={styles.emptyText}>No {PAYOUT_STATUS_FILTERS.find((tab) => tab.key === payoutStatusFilter)?.label.toLowerCase()} payout requests.</Text>
           </View>
-        ) : payouts.map((payout) => (
+        ) : filteredPayouts.map((payout) => (
           (() => {
             const accountId = String(payout.payoutAccountId || '');
             const associatedAccount = payoutAccounts.find((account) => String(account.id) === accountId);
@@ -105,7 +125,7 @@ export default function AdminPayoutsScreen() {
             <View style={styles.cardHeader}>
               <View>
                 <Text style={styles.worker}>{payout.workerId?.name || payout.userId?.name || 'Worker'}</Text>
-                <Text style={styles.status}>{payout.status}</Text>
+                <Text style={styles.status}>{payout.status === 'PROCESSED' ? 'Completed' : payout.status}</Text>
               </View>
               <Text style={styles.amount}>₹{(((payout.amount || payout.amountPaise || 0)) / 100).toFixed(2)}</Text>
             </View>
@@ -115,7 +135,7 @@ export default function AdminPayoutsScreen() {
                 : 'Associated payout account unavailable'}
             </Text>
             <View style={styles.actions}>
-              {['REQUESTED', 'UNDER_REVIEW'].includes(payout.status) ? (
+              {['REQUESTED', 'UNDER_REVIEW', 'PENDING'].includes(payout.status) ? (
                 <TouchableOpacity style={[styles.actionButton, styles.approve]} onPress={async () => {
                   try { await api.post(`/admin/payouts/${payout._id || payout.id}/approve`); await fetchPayouts(); }
                   catch (error: any) { setMessage(error.response?.data?.message || 'Approval failed.'); }
@@ -123,7 +143,7 @@ export default function AdminPayoutsScreen() {
                   <Text style={styles.actionText}>Approve</Text>
                 </TouchableOpacity>
               ) : null}
-              {['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'RESERVED'].includes(payout.status) ? (
+              {['REQUESTED', 'UNDER_REVIEW', 'PENDING', 'APPROVED', 'RESERVED'].includes(payout.status) ? (
                 <TouchableOpacity style={[styles.actionButton, styles.reject]} onPress={() => { setValue(''); setAction({ payoutId: payout._id || payout.id, type: 'reject' }); }}>
                   <Text style={styles.actionText}>Reject</Text>
                 </TouchableOpacity>
@@ -138,6 +158,9 @@ export default function AdminPayoutsScreen() {
             );
           })()
         ))}
+            </>
+          );
+        })()}
       </ScrollView>
       <Modal visible={!!action} transparent animationType="slide" onRequestClose={() => setAction(null)}>
         <View style={styles.modalBackdrop}>
@@ -174,6 +197,11 @@ const styles = StyleSheet.create({
   content: { padding: 16, paddingBottom: 110 },
   title: { fontSize: 22, fontWeight: '900', color: '#0F172A', marginBottom: 12 },
   sectionTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A', marginBottom: 8 },
+  filterRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  filterTab: { borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', paddingHorizontal: 10, paddingVertical: 8 },
+  filterTabActive: { borderColor: '#EA580C', backgroundColor: '#EA580C' },
+  filterText: { color: '#64748B', fontWeight: '800', fontSize: 12 },
+  filterTextActive: { color: '#FFFFFF' },
   message: { color: '#DC2626', backgroundColor: '#FEF2F2', borderRadius: 10, padding: 10, marginBottom: 12 },
   empty: { alignItems: 'center', padding: 32 },
   emptyText: { color: '#64748B', marginTop: 8 },
