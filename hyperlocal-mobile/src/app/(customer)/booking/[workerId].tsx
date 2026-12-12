@@ -1782,7 +1782,7 @@ export default function CreateBookingScreen() {
                             !isAvailable && styles.slotStatusTagDisabled,
                           ]}
                         >
-                          {slot.isPast ? 'Past' : isAvailable ? 'Available' : 'Booked'}
+                          {slot.isPast ? 'Past' : isAvailable ? 'Available' : ['BOOKING_CONFLICT', 'BUFFER_CONFLICT', 'ACTIVE_BOOKING'].includes(String((slot as any).unavailableReason || '')) ? 'Booked' : 'Unavailable'}
                         </Text>
                       </TouchableOpacity>
                     );
@@ -2121,7 +2121,7 @@ export default function CreateBookingScreen() {
                           !isAvailable && styles.slotStatusTagDisabled,
                         ]}
                       >
-                        {slot.isPast ? 'Past' : isAvailable ? 'Available' : 'Booked'}
+                        {slot.isPast ? 'Past' : isAvailable ? 'Available' : ['BOOKING_CONFLICT', 'BUFFER_CONFLICT', 'ACTIVE_BOOKING'].includes(String((slot as any).unavailableReason || '')) ? 'Booked' : 'Unavailable'}
                       </Text>
                     </TouchableOpacity>
                   );
