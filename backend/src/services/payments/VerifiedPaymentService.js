@@ -156,9 +156,11 @@ class VerifiedPaymentServiceClass {
         //
         // IMPORTANT: escrowStatus = 'HELD' is an internal platform accounting status only.
         // This does NOT represent a regulated banking escrow account.
+        const isPostServicePayment = booking.bookingStatus === 'COMPLETION_REQUESTED';
         const updatedBooking = await Booking.findByIdAndUpdate(booking._id, {
-            bookingStatus: 'PAID',
+            bookingStatus: isPostServicePayment ? 'COMPLETION_REQUESTED' : 'PAID',
             paymentStatus: 'PAID',
+            paymentMethod: 'ONLINE',
             escrowStatus: 'HELD',
         }, { new: true });
 

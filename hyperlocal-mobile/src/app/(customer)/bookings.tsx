@@ -198,7 +198,7 @@ export default function CustomerBookingsScreen() {
             const paymentMethodLabel = !item.paymentMethodSelected && !isCashBooking
               ? 'Payment method not selected'
               : isCashBooking
-                ? 'Cash on Service'
+                ? 'Pay After Service'
                 : 'Online Payment';
             const categoryName = item.category?.name || item.serviceCategoryId?.name || item.serviceCategoryName || item.categoryName || 'Service Booking';
             const isCustomWork = Boolean(item.isCustomWork);

@@ -1956,7 +1956,7 @@ export default function CreateBookingScreen() {
               <Text style={styles.totalValue}>{hasServerPrice ? `₹${estimatedTotal?.toFixed(2)}` : '—'}</Text>
             </View>
                   <Text style={styles.priceHint}>
-                    Choose Online Payment or Cash Payment on the next step.
+                    Choose Online Payment or Pay After Service on the next step.
                   </Text>
           </View>
         </ScrollView>

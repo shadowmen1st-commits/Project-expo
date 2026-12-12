@@ -100,6 +100,9 @@ export const toSafeBookingDTO = (booking) => {
         paymentStatus: b.paymentStatus,
         escrowStatus: b.escrowStatus,
         cashCollectedAt: b.cashCollectedAt,
+        cashCollectedBy: b.cashCollectedBy,
+        onlinePaymentSelectedAt: b.onlinePaymentSelectedAt,
+        onlinePaymentSelectedBy: b.onlinePaymentSelectedBy,
 
         // Notes & Reasons
         customerNotes: b.customerNotes,

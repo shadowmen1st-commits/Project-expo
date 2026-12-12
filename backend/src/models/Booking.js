@@ -161,6 +161,8 @@ const bookingSchema = new Schema(
         expiresAt: { type: Date },
         cashCollectedAt: { type: Date },
         cashCollectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        onlinePaymentSelectedAt: { type: Date },
+        onlinePaymentSelectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     },
     {
         timestamps: true,

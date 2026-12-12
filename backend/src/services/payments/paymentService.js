@@ -46,16 +46,13 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
         throw err;
     }
 
-    if (booking.paymentMethod === 'CASH') {
-        const err = new Error('Cash bookings do not use online payment orders.');
-        err.statusCode = 409;
-        err.errorCode = 'CASH_BOOKING_ONLINE_ORDER_NOT_ALLOWED';
-        throw err;
-    }
-
-    // ── 3. Booking must be PAYMENT_PENDING ──────────────────────────────────────
-    if (booking.bookingStatus !== 'PAYMENT_PENDING') {
-        const err = new Error(`Booking is in ${booking.bookingStatus} state. Payment is only accepted for PAYMENT_PENDING bookings.`);
+    // ── 3. Booking must be eligible for advance or post-service online payment ──
+    const isAdvanceOnline = booking.bookingStatus === 'PAYMENT_PENDING' && booking.paymentMethod === 'ONLINE';
+    const isPostServiceOnline = booking.bookingStatus === 'COMPLETION_REQUESTED'
+        && booking.paymentMethod === 'ONLINE'
+        && booking.paymentMethodSelected === true;
+    if (!isAdvanceOnline && !isPostServiceOnline) {
+        const err = new Error(`Booking is in ${booking.bookingStatus} state and is not eligible for online payment.`);
         err.statusCode = 409;
         err.errorCode = 'BOOKING_NOT_PAYMENT_PENDING';
         throw err;
@@ -187,8 +184,10 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
     const currentBooking = await Booking.findById(bookingId).select('paymentMethod bookingStatus paymentStatus escrowStatus');
     if (
         !currentBooking ||
-        currentBooking.paymentMethod === 'CASH' ||
-        currentBooking.bookingStatus !== 'PAYMENT_PENDING' ||
+        !(
+            (currentBooking.bookingStatus === 'PAYMENT_PENDING' && currentBooking.paymentMethod === 'ONLINE')
+            || (currentBooking.bookingStatus === 'COMPLETION_REQUESTED' && currentBooking.paymentMethod === 'ONLINE')
+        ) ||
         currentBooking.paymentStatus !== 'PENDING' ||
         currentBooking.escrowStatus !== 'NOT_FUNDED'
     ) {

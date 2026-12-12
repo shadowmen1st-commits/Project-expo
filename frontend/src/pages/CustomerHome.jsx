@@ -533,7 +533,7 @@ export const CustomerHome = () => {
                 });
                 setCreatedBooking(b);
                 setSuccess(paymentMethod === 'CASH'
-                    ? 'Booking created. Cash payment is due to the worker after the service.'
+                    ? 'Booking created. You can pay after service by Cash or Online / UPI.'
                     : res.data.message || 'Booking created successfully. Launching payment...');
                 fetchBookings();
                 if (paymentMethod === 'RAZORPAY') {
@@ -1368,8 +1368,8 @@ export const CustomerHome = () => {
                                                     onClick={() => setPaymentMethod('CASH')}
                                                     className={`rounded-xl border p-3 text-left transition-colors ${paymentMethod === 'CASH' ? 'border-[#F97316] bg-[#FFF7ED]' : 'border-[#E7E0D8] bg-white'}`}
                                                 >
-                                                    <span className="block text-xs font-bold text-[#111827]">Cash Payment</span>
-                                                    <span className="mt-1 block text-[10px] text-[#78716C]">Pay the worker after service</span>
+                                                    <span className="block text-xs font-bold text-[#111827]">Pay After Service</span>
+                                                    <span className="mt-1 block text-[10px] text-[#78716C]">Choose Cash or Online / UPI after service</span>
                                                 </button>
                                             </div>
                                         </section>
@@ -1383,7 +1383,7 @@ export const CustomerHome = () => {
                                                 <p className="text-xs text-[#4B5563] mt-1">
                                                     Booking number <span className="font-mono font-bold text-[#1C1917]">{createdBooking.bookingNumber}</span>
                                                     {createdBooking.paymentMethod === 'CASH'
-                                                        ? ' — cash payment is due to the worker after service.'
+                                                        ? ' — Pay After Service by Cash or Online / UPI.'
                                                         : ' is pending secure payment.'}
                                                 </p>
                                             </div>

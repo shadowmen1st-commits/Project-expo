@@ -199,7 +199,7 @@ export const AdminBookingDetailsModal = ({ bookingId, onClose }) => {
                                 <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                     <Detail label="Total amount / budget" value={totalAmount} />
                                     <Detail label="Payment status" value={booking.paymentStatus} />
-                                    <Detail label="Payment method" value={paymentMethods} />
+                                    <Detail label="Payment method" value={paymentMethods || (booking.paymentMethod === 'CASH' ? 'CASH' : booking.paymentMethod === 'ONLINE' ? 'ONLINE / UPI' : 'Not recorded')} />
                                     <Detail label="Transaction / payment ID" value={paymentIds} />
                                     <Detail label="Commission" value={formatMoney(booking.commissionAmount, booking.currency)} />
                                     <Detail label="Commission rate" value={booking.commissionPercentage != null ? `${booking.commissionPercentage}%` : null} />

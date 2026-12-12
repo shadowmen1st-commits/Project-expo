@@ -65,12 +65,12 @@ export class BookingStatusTransitionService {
 
         if (
             targetStatus === 'COMPLETED' &&
-            booking.paymentMethod === 'CASH' &&
+            booking.completionRequestedAt &&
             booking.paymentStatus !== 'PAID'
         ) {
-            const error = new Error('The worker must record cash collection before you can confirm completion.');
+            const error = new Error('Payment must be received before completion is confirmed.');
             error.statusCode = 409;
-            error.errorCode = 'CASH_PAYMENT_NOT_COLLECTED';
+            error.errorCode = 'PAYMENT_NOT_RECEIVED';
             throw error;
         }
 

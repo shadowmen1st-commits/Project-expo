@@ -760,7 +760,7 @@ export const createBooking = async (req, res, next) => {
             recipientId: user.userId,
             title: 'Booking Created',
             message: paymentMethod === 'CASH'
-                ? `Booking ${bookingNumber} created. Pay the worker in cash after the service.`
+                ? `Booking ${bookingNumber} created. Pay after service by Cash or Online / UPI.`
                 : `Booking ${bookingNumber} created. Payment setup is pending.`,
             type: 'INFO',
             bookingId: booking._id,
@@ -778,7 +778,7 @@ export const createBooking = async (req, res, next) => {
         res.status(201).json({
             success: true,
             message: paymentMethod === 'CASH'
-                ? 'Booking created successfully. Cash payment is due to the worker after the service.'
+                ? 'Booking created successfully. Payment can be made after service by Cash or Online / UPI.'
                 : 'Booking created successfully. Secure payment setup is pending.',
             booking: toSafeBookingDTO(booking),
         });
@@ -1778,6 +1778,56 @@ export const requestCompletion = async (req, res, next) => {
     }
 };
 
+export const choosePostServiceOnlinePayment = async (req, res, next) => {
+    try {
+        const workerId = req.user?.userId;
+        const booking = await Booking.findById(req.params.id);
+        if (!booking) return res.status(404).json({ success: false, statusCode: 404, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking not found.' });
+        if (booking.workerId?.toString() !== workerId) {
+            return res.status(403).json({ success: false, statusCode: 403, errorCode: 'BOOKING_WORKER_MISMATCH', message: 'Only the assigned worker can select this payment method.' });
+        }
+        if (booking.bookingStatus !== 'COMPLETION_REQUESTED' || booking.paymentStatus === 'PAID') {
+            return res.status(409).json({ success: false, statusCode: 409, errorCode: 'ONLINE_PAYMENT_NOT_READY', message: 'Online payment is available only after completion is requested and before payment is received.' });
+        }
+        if (booking.paymentMethod === 'CASH' && booking.paymentMethodSelected) {
+            if (booking.paymentStatus === 'PENDING') {
+                const now = new Date();
+                const updated = await Booking.findOneAndUpdate(
+                    { _id: booking._id, bookingStatus: 'COMPLETION_REQUESTED', paymentStatus: 'PENDING', paymentMethod: 'CASH' },
+                    { $set: { paymentMethod: 'ONLINE', paymentMethodSelected: true, onlinePaymentSelectedAt: now, onlinePaymentSelectedBy: workerId } },
+                    { new: true, runValidators: true },
+                );
+                if (!updated) return res.status(409).json({ success: false, statusCode: 409, errorCode: 'ONLINE_PAYMENT_ALREADY_SELECTED', message: 'The payment method could not be changed.' });
+                await new AuditLog({
+                    actor: workerId,
+                    action: 'POST_SERVICE_ONLINE_PAYMENT_SELECTED',
+                    resourceType: 'Booking',
+                    resourceId: updated._id.toString(),
+                    beforeSnapshot: { paymentMethod: 'CASH', paymentStatus: 'PENDING' },
+                    afterSnapshot: { paymentMethod: 'ONLINE', paymentStatus: 'PENDING' },
+                    ipAddress: req.ip,
+                    userAgent: req.headers['user-agent'],
+                    requestId: req.requestId,
+                }).save();
+                await new Notification({
+                    recipientId: updated.customerId,
+                    title: 'Online Payment Available',
+                    message: `Please complete the online/UPI payment for booking ${updated.bookingNumber}.`,
+                    type: 'INFO',
+                    bookingId: updated._id,
+                }).save();
+                return res.status(200).json({ success: true, booking: toSafeBookingDTO(updated) });
+            }
+        }
+        if (booking.paymentMethod === 'ONLINE' && booking.paymentMethodSelected) {
+            return res.status(200).json({ success: true, alreadySelected: true, booking: toSafeBookingDTO(booking) });
+        }
+        return res.status(409).json({ success: false, statusCode: 409, errorCode: 'INVALID_POST_SERVICE_PAYMENT_STATE', message: 'Online payment cannot be selected for this booking state.' });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const collectCashPayment = async (req, res, next) => {
     try {
         const workerId = req.user?.userId;
@@ -1799,12 +1849,12 @@ export const collectCashPayment = async (req, res, next) => {
                 message: 'Only the assigned worker can record this cash payment.',
             });
         }
-        if (booking.paymentMethod !== 'CASH') {
+        if (booking.paymentMethod === 'ONLINE') {
             return res.status(409).json({
                 success: false,
                 statusCode: 409,
                 errorCode: 'CASH_PAYMENT_NOT_APPLICABLE',
-                message: 'This booking is not set up for cash payment.',
+                message: 'This booking is set up for online payment.',
             });
         }
         if (booking.paymentStatus === 'PAID' && booking.cashCollectedBy?.toString() === workerId) {
@@ -1828,13 +1878,14 @@ export const collectCashPayment = async (req, res, next) => {
             {
                 _id: booking._id,
                 workerId,
-                paymentMethod: 'CASH',
                 paymentStatus: 'PENDING',
                 bookingStatus: 'COMPLETION_REQUESTED',
             },
             {
                 $set: {
                     paymentStatus: 'PAID',
+                    paymentMethod: 'CASH',
+                    paymentMethodSelected: true,
                     cashCollectedAt: now,
                     cashCollectedBy: workerId,
                 },

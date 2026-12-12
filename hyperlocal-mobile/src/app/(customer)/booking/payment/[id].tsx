@@ -484,7 +484,7 @@ export default function BookingPaymentScreen() {
                 <Ionicons name={isCashBooking ? 'cash-outline' : 'shield-checkmark'} size={16} color={isCashBooking ? '#EA580C' : '#16A34A'} />
                 <Text style={styles.escrowNoticeText}>
                   {isCashBooking
-                    ? 'Cash payment is due to the worker after the service. No online payment order was created.'
+                    ? 'Pay After Service: the worker can collect cash or request Online / UPI payment.'
                     : 'Online payment is held securely until service completion.'}
                 </Text>
               </View>
@@ -512,7 +512,7 @@ export default function BookingPaymentScreen() {
                         <Ionicons name="cash-outline" size={20} color="#EA580C" />
                         <View style={styles.paymentMethodTextWrap}>
                           <Text style={styles.paymentMethodTitle}>Cash</Text>
-                          <Text style={styles.paymentMethodCaption}>Cash on service; pay the worker after completion</Text>
+                          <Text style={styles.paymentMethodCaption}>Pay After Service by Cash or Online / UPI</Text>
                         </View>
                         {!paymentMethodLocked ? <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} /> : null}
                       </TouchableOpacity>

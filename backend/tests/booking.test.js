@@ -881,7 +881,7 @@ async function main(){
       .set('Idempotency-Key', `cash-payment-${instantBookingId}`)
       .send({ bookingId: instantBookingId });
     assert.equal(cashOrder.status, 409);
-    assert.equal(cashOrder.body.errorCode, 'CASH_BOOKING_ONLINE_ORDER_NOT_ALLOWED');
+    assert.equal(cashOrder.body.errorCode, 'BOOKING_NOT_PAYMENT_PENDING');
     assert.equal(await PaymentOrder.countDocuments({ bookingId: instantBookingId }), before);
   });
   await test('only assigned worker can record collected cash after completion is requested', async () => {
@@ -893,6 +893,14 @@ async function main(){
     assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/start`).set(authHeaderFor(instantWorker))).status, 200);
     assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/request-completion`).set(authHeaderFor(instantWorker))).status, 200);
     assert.equal((await Booking.findById(instantBookingId)).paymentStatus, 'PENDING');
+    const onlineChoice = await request(app).post(`/api/v1/bookings/${instantBookingId}/payment/online`).set(authHeaderFor(instantWorker));
+    assert.equal(onlineChoice.status, 200);
+    assert.equal(onlineChoice.body.booking.paymentMethod, 'ONLINE');
+    assert.equal(onlineChoice.body.booking.paymentStatus, 'PENDING');
+    const duplicateOnlineChoice = await request(app).post(`/api/v1/bookings/${instantBookingId}/payment/online`).set(authHeaderFor(instantWorker));
+    assert.equal(duplicateOnlineChoice.status, 200);
+    assert.equal(duplicateOnlineChoice.body.alreadySelected, true);
+    await Booking.updateOne({ _id: instantBookingId }, { $set: { paymentMethod: 'CASH', paymentMethodSelected: true } });
     const collected = await request(app).post(`/api/v1/bookings/${instantBookingId}/cash-payment/collect`).set(authHeaderFor(instantWorker));
     assert.equal(collected.status, 200, JSON.stringify(collected.body));
     assert.equal(collected.body.booking.paymentStatus, 'PAID');

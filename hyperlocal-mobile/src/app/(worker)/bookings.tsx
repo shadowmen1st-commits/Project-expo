@@ -125,7 +125,7 @@ export default function WorkerBookingsScreen() {
 
   const handleBookingAction = async (
     bookingId: string,
-    action: 'accept' | 'reject' | 'en-route' | 'start' | 'request-completion' | 'confirm-completion' | 'cash-payment/collect'
+    action: 'accept' | 'reject' | 'en-route' | 'start' | 'request-completion' | 'confirm-completion' | 'cash-payment/collect' | 'payment/online'
   ) => {
     setActionLoadingId(bookingId);
     try {
@@ -458,15 +458,32 @@ export default function WorkerBookingsScreen() {
                         />
                       </View>
                     ) : isCompletionRequested ? (
-                      item.paymentMethod === 'CASH' && item.paymentStatus !== 'PAID' ? (
-                        <AppButton
-                          title="Record Cash Collected"
-                          size="sm"
-                          fullWidth={false}
-                          variant="primary"
-                          onPress={() => handleBookingAction(bookingId, 'cash-payment/collect')}
-                          loading={isProcessing}
-                        />
+                      item.paymentStatus !== 'PAID' ? (
+                        item.paymentMethod !== 'ONLINE' ? (
+                          <View style={{ flexDirection: 'row', gap: 8 }}>
+                            <AppButton
+                              title="Record Cash"
+                              size="sm"
+                              fullWidth={false}
+                              variant="primary"
+                              onPress={() => handleBookingAction(bookingId, 'cash-payment/collect')}
+                              loading={isProcessing}
+                            />
+                            <AppButton
+                              title="Online / UPI"
+                              size="sm"
+                              fullWidth={false}
+                              variant="outline"
+                              onPress={() => handleBookingAction(bookingId, 'payment/online')}
+                              loading={isProcessing}
+                            />
+                          </View>
+                        ) : (
+                          <View style={styles.waitingBadge}>
+                            <Ionicons name="hourglass-outline" size={13} color="#D97706" />
+                            <Text style={styles.waitingText}>Waiting for Online / UPI Payment</Text>
+                          </View>
+                        )
                       ) : (
                         <View style={styles.waitingBadge}>
                           <Ionicons name="hourglass-outline" size={13} color="#D97706" />

@@ -386,7 +386,7 @@ export const WorkerDashboard = () => {
                                                     )}
                                                     {booking.paymentMethod === 'CASH' && (
                                                         <div className="bg-[#FFF7ED] border border-[#FED7AA] text-[#C2410C] text-[10px] p-2 rounded-xl text-center font-bold">
-                                                            Cash payment is due to the worker after service.
+                                                            Pay After Service: Cash or Online / UPI available.
                                                         </div>
                                                     )}
                                                     {booking.paymentStatus === 'PAID' && (
@@ -453,14 +453,34 @@ export const WorkerDashboard = () => {
                                             )}
 
                                             {booking.bookingStatus === 'COMPLETION_REQUESTED' && (
-                                                booking.paymentMethod === 'CASH' && booking.paymentStatus !== 'PAID' ? (
-                                                    <button
-                                                        onClick={() => handleIntentionAction(booking.id, 'cash-payment/collect')}
-                                                        disabled={!isWorkerApproved || actionLoading === booking.id}
-                                                        className="w-full btn-primary-gradient font-bold text-xs py-2 rounded-xl cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                                                    >
-                                                        Record Cash Collected
-                                                    </button>
+                                                booking.paymentStatus !== 'PAID' ? (
+                                                    <div className="flex gap-2">
+                                                        {booking.paymentMethod !== 'ONLINE' && (
+                                                            <button
+                                                                onClick={() => handleIntentionAction(booking.id, 'cash-payment/collect')}
+                                                                disabled={!isWorkerApproved || actionLoading === booking.id}
+                                                                className="flex-1 btn-primary-gradient font-bold text-xs py-2 rounded-xl cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                                            >
+                                                                Record Cash Collected
+                                                            </button>
+                                                        )}
+                                                        {booking.paymentMethod !== 'ONLINE' ? (
+                                                            <button
+                                                                onClick={() => handleIntentionAction(booking.id, 'payment/online')}
+                                                                disabled={!isWorkerApproved || actionLoading === booking.id}
+                                                                className="flex-1 bg-white border border-[#EAB308] text-[#A16207] font-bold text-xs py-2 rounded-xl cursor-pointer disabled:opacity-50"
+                                                            >
+                                                                Request Online / UPI
+                                                            </button>
+                                                        ) : (
+                                                            <button
+                                                                disabled
+                                                                className="flex-1 bg-[#FEFCE8] border border-[#FEF08A] text-[#A16207] font-bold text-xs py-2 rounded-xl opacity-70"
+                                                            >
+                                                                Waiting for Online / UPI
+                                                            </button>
+                                                        )}
+                                                    </div>
                                                 ) : (
                                                     <div className="bg-[#FEFCE8] border border-[#FEF08A] p-2 rounded-xl text-[10px] text-[#EAB308] text-center font-bold">
                                                         Awaiting Customer Confirmation

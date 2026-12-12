@@ -142,7 +142,7 @@ export default function BookingDetailsScreen() {
   const paymentMethodLabel = !booking.paymentMethodSelected && !isCashBooking
     ? 'Not selected'
     : isCashBooking
-      ? 'Cash on Service'
+      ? 'Pay After Service'
       : 'Online Payment';
   const isPaid = paymentStatus === 'PAID' || ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'IN_PROGRESS', 'STARTED'].includes(currentStatus);
   const canCancel = ['PENDING', 'PAYMENT_PENDING', 'ASSIGNED', 'CONFIRMED'].includes(currentStatus);
