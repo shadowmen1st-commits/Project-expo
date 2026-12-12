@@ -1829,12 +1829,33 @@ export const choosePostServiceOnlinePayment = async (req, res, next) => {
 };
 
 export const collectCashPayment = async (req, res, next) => {
-    return res.status(409).json({
-        success: false,
-        statusCode: 409,
-        errorCode: 'CUSTOMER_CASH_CONFIRMATION_REQUIRED',
-        message: 'Pay After Service cash must be confirmed by the customer after handing the cash to the assigned worker.',
-    });
+    try {
+        const booking = await Booking.findById(req.params.id);
+        if (!booking) {
+            return res.status(404).json({
+                success: false,
+                statusCode: 404,
+                errorCode: 'BOOKING_NOT_FOUND',
+                message: 'Booking not found.',
+            });
+        }
+        if (booking.workerId?.toString() !== req.user?.userId) {
+            return res.status(403).json({
+                success: false,
+                statusCode: 403,
+                errorCode: 'FORBIDDEN',
+                message: 'Only the assigned worker can collect cash for this booking.',
+            });
+        }
+        return res.status(409).json({
+            success: false,
+            statusCode: 409,
+            errorCode: 'CUSTOMER_CASH_CONFIRMATION_REQUIRED',
+            message: 'Pay After Service cash must be confirmed by the customer after handing the cash to the assigned worker.',
+        });
+    } catch (error) {
+        return next(error);
+    }
 };
 
 export const confirmCashPayment = async (req, res, next) => {

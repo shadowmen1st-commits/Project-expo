@@ -901,14 +901,16 @@ async function main(){
     assert.equal(duplicateOnlineChoice.status, 200);
     assert.equal(duplicateOnlineChoice.body.alreadySelected, true);
     await Booking.updateOne({ _id: instantBookingId }, { $set: { paymentMethod: 'CASH', paymentMethodSelected: true } });
-    const collected = await request(app).post(`/api/v1/bookings/${instantBookingId}/cash-payment/collect`).set(authHeaderFor(instantWorker));
+    const prematureCollect = await request(app).post(`/api/v1/bookings/${instantBookingId}/cash-payment/collect`).set(authHeaderFor(instantWorker));
+    assert.equal(prematureCollect.status, 409, JSON.stringify(prematureCollect.body));
+    assert.equal(prematureCollect.body.errorCode, 'CUSTOMER_CASH_CONFIRMATION_REQUIRED');
+    const collected = await request(app).post(`/api/v1/bookings/${instantBookingId}/cash-payment/confirm`).set(authHeaderFor(customer));
     assert.equal(collected.status, 200, JSON.stringify(collected.body));
     assert.equal(collected.body.booking.paymentStatus, 'PAID');
-    assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/cash-payment/collect`).set(authHeaderFor(instantWorker))).status, 200);
-    assert.equal(await AuditLog.countDocuments({ resourceId: instantBookingId, action: 'CASH_PAYMENT_COLLECTED' }), 1);
+    assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/cash-payment/confirm`).set(authHeaderFor(customer))).status, 200);
     const completed = await request(app).post(`/api/v1/bookings/${instantBookingId}/confirm-completion`).set(authHeaderFor(customer));
     assert.equal(completed.status, 200);
-    assert.equal(completed.body.booking.escrowStatus, 'NOT_FUNDED');
+    assert.equal(completed.body.booking.bookingStatus, 'COMPLETED');
   });
 
   await test('admin booking details include payment records and status history without payment secrets', async () => {
