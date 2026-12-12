@@ -260,16 +260,18 @@ export const rejectAdminPayout = async (req, res, next) => {
 
 export const markAdminPayoutPaid = async (req, res, next) => {
     try {
-        const utr = String(req.body?.utr || req.body?.transactionReference || '').trim();
-        if (!utr || utr.length < 4) {
-            return res.status(400).json({ success: false, errorCode: 'UTR_REQUIRED', message: 'Valid UTR / transaction reference (at least 4 characters) is required.' });
-        }
         const paymentDate = req.body?.paymentDate ? new Date(req.body.paymentDate) : new Date();
         if (Number.isNaN(paymentDate.getTime())) {
             return res.status(400).json({ success: false, errorCode: 'INVALID_PAYMENT_DATE', message: 'Invalid payment date.' });
         }
         let payoutRecord = await WorkerPayout.findById(req.params.id);
         if (!payoutRecord) return res.status(404).json({ success: false, message: 'Payout not found.' });
+        if (payoutRecord.status === 'PROCESSED') {
+            return res.status(409).json({ success: false, errorCode: 'PAYOUT_ALREADY_PROCESSED', message: 'This payout has already been processed.' });
+        }
+        if (!['APPROVED', 'RESERVED'].includes(payoutRecord.status)) {
+            return res.status(409).json({ success: false, errorCode: 'PAYOUT_NOT_RESERVABLE', message: 'Payout must be approved and reserved before manual payment.' });
+        }
         const payoutAccount = await WorkerPayoutAccount.findById(payoutRecord.payoutAccountId);
         if (!payoutAccount) return res.status(409).json({ success: false, errorCode: 'PAYOUT_ACCOUNT_NOT_FOUND', message: 'The payout account associated with this payout was not found.' });
         if (payoutAccount.workerId.toString() !== payoutRecord.workerId.toString()) {
@@ -297,14 +299,15 @@ export const markAdminPayoutPaid = async (req, res, next) => {
                 requestId: req.requestId,
                 manual: true,
                 providerVerified: true,
-                providerPayoutId: utr,
-                providerIdempotencyKey: `PAYOUT_MANUAL:${payoutRecord._id}:${utr}`,
                 amountPaise: payoutRecord.amountPaise,
                 currency: payoutRecord.currency,
                 paymentDate,
                 proofUrl: typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : undefined,
             }
         );
+        if (!payout.success) {
+            return res.status(409).json({ success: false, errorCode: payout.reason === 'ALREADY_PROCESSED' ? 'PAYOUT_ALREADY_PROCESSED' : 'PAYOUT_STATE_CONFLICT', message: payout.reason === 'ALREADY_PROCESSED' ? 'This payout has already been processed.' : 'Payout cannot be marked paid from its current state.' });
+        }
         res.status(200).json({ success: true, data: payout.payout });
     } catch (error) { next(error); }
 };

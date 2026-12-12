@@ -38,14 +38,10 @@ export default function AdminPayoutsScreen() {
       setMessage('Rejection reason must contain at least 3 characters.');
       return;
     }
-    if (action.type === 'mark-paid' && value.trim().length < 4) {
-      setMessage('A valid UTR is required.');
-      return;
-    }
     try {
       const body = action.type === 'reject' || action.type === 'account-reject'
         ? { reason: value.trim() }
-        : { utr: value.trim(), paymentDate: new Date().toISOString() };
+        : { paymentDate: new Date().toISOString(), paymentMethod: 'MANUAL' };
       if (action.type === 'account-reject') {
         await api.post(`/admin/payout-accounts/${action.payoutId}/reject`, body);
       } else {
@@ -146,16 +142,22 @@ export default function AdminPayoutsScreen() {
       <Modal visible={!!action} transparent animationType="slide" onRequestClose={() => setAction(null)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{action?.type === 'reject' || action?.type === 'account-reject' ? (action?.type === 'account-reject' ? 'Reject Payout Account' : 'Reject Payout') : 'Mark Payout Paid'}</Text>
-            <TextInput
-              style={styles.input}
-              value={value}
-              onChangeText={setValue}
-              placeholder={action?.type === 'reject' || action?.type === 'account-reject' ? 'Rejection reason' : 'UTR / transaction reference'}
-              autoCapitalize="characters"
-            />
+            <Text style={styles.modalTitle}>{action?.type === 'reject' || action?.type === 'account-reject' ? (action?.type === 'account-reject' ? 'Reject Payout Account' : 'Reject Payout') : 'Mark Payout as Paid'}</Text>
+            {action?.type === 'reject' || action?.type === 'account-reject' ? (
+              <TextInput
+                style={styles.input}
+                value={value}
+                onChangeText={setValue}
+                placeholder="Rejection reason"
+                autoCapitalize="characters"
+              />
+            ) : (
+              <Text style={styles.modalMessage}>
+                Have you successfully transferred the payment to the worker's bank/UPI account?
+              </Text>
+            )}
             <TouchableOpacity style={styles.confirmButton} onPress={performAction}>
-              <Text style={styles.actionText}>Confirm</Text>
+              <Text style={styles.actionText}>{action?.type === 'reject' || action?.type === 'account-reject' ? 'Confirm' : 'Confirm Payment'}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.cancelButton} onPress={() => setAction(null)}>
               <Text style={styles.cancelText}>Cancel</Text>
@@ -189,6 +191,7 @@ const styles = StyleSheet.create({
   modalBackdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'flex-end' },
   modalCard: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 36 },
   modalTitle: { fontSize: 18, fontWeight: '900', color: '#0F172A', marginBottom: 12 },
+  modalMessage: { color: '#64748B', fontSize: 14, marginBottom: 16, lineHeight: 20 },
   input: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12 },
   confirmButton: { backgroundColor: '#EA580C', borderRadius: 12, alignItems: 'center', paddingVertical: 12 },
   cancelButton: { alignItems: 'center', paddingVertical: 12 },

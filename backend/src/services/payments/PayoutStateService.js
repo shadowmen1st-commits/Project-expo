@@ -16,6 +16,7 @@ export class PayoutStateService {
             await session.withTransaction(async () => {
                 const current = await WorkerPayout.findById(payout._id).session(session);
                 if (!current) { response = { success: false, reason: 'NOT_FOUND' }; return; }
+                if (requestMeta.manual && current.status === targetStatus) { response = { success: false, reason: 'ALREADY_PROCESSED', payout: current }; return; }
                 if (current.status === targetStatus) { response = { success: true, payout: current, reason: 'ALREADY_IN_TARGET_STATE' }; return; }
                 if (!allowed[current.status]?.includes(targetStatus)) { response = { success: false, reason: 'INVALID_TRANSITION', payout: current }; return; }
                 if (terminal.has(targetStatus) && !requestMeta.providerVerified) { response = { success: false, reason: 'PROVIDER_VERIFICATION_REQUIRED', payout: current }; return; }
@@ -26,15 +27,16 @@ export class PayoutStateService {
                     if (!requestMeta.manual) {
                         if (!current.providerPayoutId || requestMeta.providerPayoutId !== current.providerPayoutId || requestMeta.amountPaise !== current.amountPaise || requestMeta.currency !== current.currency) { response = { success: false, reason: 'PROVIDER_FACT_MISMATCH', payout: current }; return; }
                     } else {
-                        if (!requestMeta.providerPayoutId || requestMeta.amountPaise !== current.amountPaise || requestMeta.currency !== current.currency) { response = { success: false, reason: 'PROVIDER_FACT_MISMATCH', payout: current }; return; }
-                        update.providerPayoutId = requestMeta.providerPayoutId;
-                        update.providerIdempotencyKey = requestMeta.providerIdempotencyKey || `PAYOUT_MANUAL:${current._id}`;
+                        if (requestMeta.amountPaise !== current.amountPaise || requestMeta.currency !== current.currency) { response = { success: false, reason: 'PROVIDER_FACT_MISMATCH', payout: current }; return; }
+                        update.providerIdempotencyKey = `PAYOUT_MANUAL:${current._id}`;
                         update.processedAt = requestMeta.processedAt || new Date();
-                        update.metadata = { ...(current.metadata || {}), manualPayment: true, utr: requestMeta.providerPayoutId, paymentDate: requestMeta.paymentDate, proofUrl: requestMeta.proofUrl };
+                        update.processedBy = requestMeta.actorId;
+                        update.paymentMethod = 'MANUAL';
+                        update.metadata = { ...(current.metadata || {}), manualPayment: true, paymentMethod: 'MANUAL', paymentDate: requestMeta.paymentDate, processedBy: String(requestMeta.actorId || '') };
                     }
-                    const processedProviderId = requestMeta.manual ? requestMeta.providerPayoutId : current.providerPayoutId;
-                    ledger = await this._post(current, session, 'WORKER_PAYOUT_RELEASE', `PAYOUT_PROCESSED:${processedProviderId}`, 'WORKER_PAYOUT_RESERVED', 'PAYMENT_GATEWAY_CLEARING', current.ledgerProcessedTransactionId);
-                    update.processedAt = new Date(); update.ledgerProcessedTransactionId = ledger.transaction._id;
+                    const processedReference = requestMeta.manual ? `MANUAL:${current._id}` : current.providerPayoutId;
+                    ledger = await this._post(current, session, 'WORKER_PAYOUT_RELEASE', `PAYOUT_PROCESSED:${processedReference}`, 'WORKER_PAYOUT_RESERVED', 'PAYMENT_GATEWAY_CLEARING', current.ledgerProcessedTransactionId);
+                    update.processedAt = requestMeta.processedAt || new Date(); update.ledgerProcessedTransactionId = ledger.transaction._id;
                     await WorkerWallet.findOneAndUpdate({ workerId: current.workerId }, { $inc: { totalWithdrawnPaise: current.amountPaise } }, { session });
                 } else if (targetStatus === 'FAILED') {
                     ledger = await this._post(current, session, 'WORKER_PAYOUT_FAILED_RELEASE', `PAYOUT_FAILED:${current.providerPayoutId || current._id}`, 'WORKER_PAYOUT_RESERVED', 'WORKER_EARNINGS_AVAILABLE', current.ledgerFailureReleaseTransactionId);
@@ -59,7 +61,10 @@ export class PayoutStateService {
                 } else if (targetStatus === 'PROCESSING') update.processingAt = new Date();
                 const updated = await WorkerPayout.findOneAndUpdate({ _id: current._id, status: current.status }, update, { new: true, session });
                 if (!updated) throw Object.assign(new Error('Concurrent payout transition.'), { errorCode: 'PAYOUT_STATE_CONFLICT' });
-                await AuditLog.create([{ actor: requestMeta.actorId || current.workerId, action: `PAYOUT_${targetStatus}`, resourceType: 'WorkerPayout', resourceId: current._id.toString(), beforeSnapshot: { status: current.status }, afterSnapshot: { status: targetStatus }, requestId: requestMeta.requestId }], { session });
+                const auditAfterSnapshot = requestMeta.manual && targetStatus === 'PROCESSED'
+                    ? { status: targetStatus, processedBy: String(requestMeta.actorId || ''), processedAt: update.processedAt, paymentMethod: 'MANUAL' }
+                    : { status: targetStatus };
+                await AuditLog.create([{ actor: requestMeta.actorId || current.workerId, action: `PAYOUT_${targetStatus}`, resourceType: 'WorkerPayout', resourceId: current._id.toString(), beforeSnapshot: { status: current.status }, afterSnapshot: auditAfterSnapshot, requestId: requestMeta.requestId }], { session });
                 if (terminal.has(targetStatus)) await Notification.create([{ recipientId: current.workerId, title: `Payout ${targetStatus.toLowerCase()}`, message: targetStatus === 'FAILED' ? 'Your payout failed and reserved funds were restored.' : `Your payout is ${targetStatus.toLowerCase()}.`, type: targetStatus === 'PROCESSED' ? 'SUCCESS' : 'INFO', idempotencyKey: `payout-${targetStatus.toLowerCase()}-${current._id}` }], { session });
                 response = { success: true, payout: updated };
             });

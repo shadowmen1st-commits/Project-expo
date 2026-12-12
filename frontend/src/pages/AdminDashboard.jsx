@@ -89,7 +89,6 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const [ledgerTransactions, setLedgerTransactions] = useState([]);
     const [payoutActionModal, setPayoutActionModal] = useState(null);
     const [payoutReason, setPayoutReason] = useState('');
-    const [payoutUtr, setPayoutUtr] = useState('');
     const [payoutAccountActionModal, setPayoutAccountActionModal] = useState(null);
     const [payoutAccountReason, setPayoutAccountReason] = useState('');
 
@@ -587,13 +586,12 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         try {
             let body = {};
             if (action === 'reject') body = { reason: payoutReason.trim() };
-            if (action === 'mark-paid') body = { utr: payoutUtr.trim(), paymentDate: new Date().toISOString() };
+            if (action === 'mark-paid') body = { paymentDate: new Date().toISOString(), paymentMethod: 'MANUAL' };
             const res = await api.post(`/admin/payouts/${txnId}/${action}`, body);
             if (res.data.success) {
                 setSuccess(`Payout action completed: ${action}.`);
                 setPayoutActionModal(null);
                 setPayoutReason('');
-                setPayoutUtr('');
                 fetchPayoutsList();
                 fetchAnalytics();
             }
@@ -1599,7 +1597,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                     <div className="flex justify-end gap-2">
                                                         {['REQUESTED', 'UNDER_REVIEW'].includes(req.status) && <button onClick={() => handleProcessPayout(req._id, 'approve')} className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Approve</button>}
                                                         {['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'RESERVED'].includes(req.status) && <button onClick={() => { setPayoutReason(''); setPayoutActionModal({ payoutId: req._id, action: 'reject' }); }} className="bg-[#DC2626] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Reject</button>}
-                                                        {['APPROVED', 'RESERVED'].includes(req.status) && <button disabled={!accountEligible} title={accountEligible ? 'Mark this payout paid' : 'Associated payout account is pending, invalid, inactive, or mismatched'} onClick={() => { setPayoutUtr(''); setPayoutActionModal({ payoutId: req._id, action: 'mark-paid' }); }} className="bg-[#EAB308] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Mark Paid</button>}
+                                                        {['APPROVED', 'RESERVED'].includes(req.status) && <button disabled={!accountEligible} title={accountEligible ? 'Mark this payout paid' : 'Associated payout account is pending, invalid, inactive, or mismatched'} onClick={() => setPayoutActionModal({ payoutId: req._id, action: 'mark-paid' })} className="bg-[#EAB308] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Mark Paid</button>}
                                                     </div>
                                                 </div>
                                             );
@@ -1776,7 +1774,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">
                     <div className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-7 border border-[#E7E0D8]">
                         <h2 className="font-extrabold text-[#1C1917] text-base mb-4">
-                            {payoutActionModal.action === 'reject' ? 'Reject Payout' : 'Mark Payout Paid'}
+                            {payoutActionModal.action === 'reject' ? 'Reject Payout' : 'Mark Payout as Paid'}
                         </h2>
                         {payoutActionModal.action === 'reject' ? (
                             <input
@@ -1787,22 +1785,18 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                 className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm mb-5"
                             />
                         ) : (
-                            <input
-                                autoFocus
-                                value={payoutUtr}
-                                onChange={(e) => setPayoutUtr(e.target.value)}
-                                placeholder="UTR / transaction reference"
-                                className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm mb-5"
-                            />
+                            <p className="text-sm text-[#78716C] mb-5">
+                                Have you successfully transferred the payment to the worker's bank/UPI account?
+                            </p>
                         )}
                         <div className="flex gap-3">
                             <button onClick={() => setPayoutActionModal(null)} className="flex-1 bg-[#FAF6F0] border border-[#E7E0D8] text-[#44403C] font-bold text-xs py-2.5 rounded-xl">Cancel</button>
                             <button
-                                disabled={payoutActionModal.action === 'reject' ? payoutReason.trim().length < 3 : payoutUtr.trim().length < 4}
+                                disabled={payoutActionModal.action === 'reject' ? payoutReason.trim().length < 3 : false}
                                 onClick={() => handleProcessPayout(payoutActionModal.payoutId, payoutActionModal.action)}
                                 className="flex-1 bg-[#EAB308] text-white font-bold text-xs py-2.5 rounded-xl disabled:opacity-50"
                             >
-                                Confirm
+                                {payoutActionModal.action === 'reject' ? 'Confirm' : 'Confirm Payment'}
                             </button>
                         </div>
                     </div>

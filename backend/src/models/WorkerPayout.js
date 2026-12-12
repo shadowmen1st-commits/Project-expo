@@ -31,6 +31,8 @@ const workerPayoutSchema = new Schema({
     providerSubmittedAt: { type: Date },
     processingAt: { type: Date },
     processedAt: { type: Date },
+    processedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    paymentMethod: { type: String, enum: ['MANUAL', 'PROVIDER'], default: 'PROVIDER' },
     failedAt: { type: Date },
     reversedAt: { type: Date },
     cancelledAt: { type: Date },
