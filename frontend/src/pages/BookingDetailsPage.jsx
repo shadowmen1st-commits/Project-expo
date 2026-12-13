@@ -193,7 +193,7 @@ export const BookingDetailsPage = () => {
     const totalRupees = booking.totalAmount ? (booking.totalAmount > 1000 ? (booking.totalAmount / 100).toFixed(0) : booking.totalAmount) : '749';
     const baseRupees = booking.baseAmount ? (booking.baseAmount > 1000 ? (booking.baseAmount / 100).toFixed(0) : booking.baseAmount) : '700';
     const platformRupees = booking.platformFee ? (booking.platformFee > 1000 ? (booking.platformFee / 100).toFixed(0) : booking.platformFee) : '49';
-    const durationHours = booking.durationMinutes ? Math.round(booking.durationMinutes / 60) : 2;
+    const durationHours = booking.durationMinutes ? Math.round(booking.durationMinutes / 60) : 1;
     const trackingEligible = ['PAID', 'ACCEPTED', 'CONFIRMED', 'WORKER_EN_ROUTE', 'ARRIVED', 'STARTED', 'IN_PROGRESS']
         .includes(booking.bookingStatus) &&
         !booking.completedAt &&
