@@ -1768,6 +1768,120 @@ async function main(){
     assert.equal(checkoutValidPage.text.includes('order_id: "undefined"'), false);
   });
 
+  await test('one-open-booking rule: rejected and cancelled bookings do not block, while active and completion-requested bookings block until closed', async () => {
+    const { BookingStatusTransitionService } = await import('../src/services/BookingStatusTransitionService.js');
+    const User = (await import('../src/models/User.js')).default;
+    const WorkerProfile = (await import('../src/models/WorkerProfile.js')).default;
+    const ruleWorkerUser = await User.create({
+      name: 'Rule Test Worker',
+      email: `rule-worker-${Date.now()}@test.com`,
+      phone: '9999900011',
+      passwordHash: 'hash',
+      role: 'WORKER',
+      status: 'ACTIVE',
+    });
+    await WorkerProfile.create({
+      userId: ruleWorkerUser._id,
+      approvalStatus: 'APPROVED',
+      availabilityStatus: 'AVAILABLE',
+      serviceRadiusKm: 40,
+      location: { type: 'Point', coordinates: [77.116, 28.6423] },
+    });
+
+    const startAt = new Date(Date.now() + 86400000);
+    const endAt = new Date(startAt.getTime() + 60 * 60 * 1000);
+    const baseBookingFields = {
+      customerId: customer._id,
+      workerId: ruleWorkerUser._id,
+      serviceCategoryId: category._id,
+      bookingType: 'SCHEDULED',
+      scheduledDate: startAt,
+      scheduledStart: startAt,
+      scheduledEnd: endAt,
+      durationMinutes: 60,
+      pricingType: 'HOURLY',
+      baseAmount: 40000,
+      platformFee: 5000,
+      taxAmount: 5000,
+      commissionPercentage: 10,
+      commissionAmount: 4000,
+      workerEarning: 36000,
+      totalAmount: 50000,
+      paymentMethod: 'CASH',
+      paymentStatus: 'PENDING',
+      serviceAddress: 'Rajouri Garden, New Delhi - 110027',
+    };
+
+    // 1. Rejected booking does not block another booking
+    const rejectedBooking = await Booking.create({ ...baseBookingFields, bookingNumber: `HLM-RULE-REJ-${Date.now()}`, bookingStatus: 'REQUESTED' });
+    await BookingStatusTransitionService.transition({
+      bookingId: rejectedBooking._id,
+      targetStatus: 'REJECTED',
+      actor: { userId: ruleWorkerUser._id.toString(), role: 'WORKER' },
+      reason: 'Busy',
+    });
+    const afterRejectBooking = await Booking.create({ ...baseBookingFields, bookingNumber: `HLM-RULE-ACC1-${Date.now()}`, bookingStatus: 'REQUESTED' });
+    const acceptedAfterReject = await BookingStatusTransitionService.transition({
+      bookingId: afterRejectBooking._id,
+      targetStatus: 'ACCEPTED',
+      actor: { userId: ruleWorkerUser._id.toString(), role: 'WORKER' },
+    });
+    assert.equal(acceptedAfterReject.bookingStatus, 'CONFIRMED');
+
+    // 2. Genuinely active (CONFIRMED) booking blocks a second booking
+    const blockedBooking = await Booking.create({ ...baseBookingFields, bookingNumber: `HLM-RULE-BLK-${Date.now()}`, bookingStatus: 'REQUESTED' });
+    await assert.rejects(
+      () => BookingStatusTransitionService.transition({
+        bookingId: blockedBooking._id,
+        targetStatus: 'ACCEPTED',
+        actor: { userId: ruleWorkerUser._id.toString(), role: 'WORKER' },
+      }),
+      (err) => err.statusCode === 409 && err.errorCode === 'WORKER_ACTIVE_BOOKING_EXISTS'
+    );
+
+    // 3. Cancelled booking does not block after cancellation is finalized
+    await BookingStatusTransitionService.transition({
+      bookingId: afterRejectBooking._id,
+      targetStatus: 'CANCELLED',
+      actor: { userId: customer._id.toString(), role: 'CUSTOMER' },
+      reason: 'Customer cancelled',
+    });
+    const acceptedAfterCancel = await BookingStatusTransitionService.transition({
+      bookingId: blockedBooking._id,
+      targetStatus: 'ACCEPTED',
+      actor: { userId: ruleWorkerUser._id.toString(), role: 'WORKER' },
+    });
+    assert.equal(acceptedAfterCancel.bookingStatus, 'CONFIRMED');
+
+    // 4. Completion-requested booking blocks until successfully closed (COMPLETED)
+    await Booking.findByIdAndUpdate(blockedBooking._id, {
+      bookingStatus: 'COMPLETION_REQUESTED',
+      completionRequestedAt: new Date(),
+      paymentStatus: 'PAID',
+    });
+    const secondBooking = await Booking.create({ ...baseBookingFields, bookingNumber: `HLM-RULE-COMP-${Date.now()}`, bookingStatus: 'REQUESTED' });
+    await assert.rejects(
+      () => BookingStatusTransitionService.transition({
+        bookingId: secondBooking._id,
+        targetStatus: 'ACCEPTED',
+        actor: { userId: ruleWorkerUser._id.toString(), role: 'WORKER' },
+      }),
+      (err) => err.statusCode === 409 && err.errorCode === 'WORKER_ACTIVE_BOOKING_EXISTS'
+    );
+
+    await BookingStatusTransitionService.transition({
+      bookingId: blockedBooking._id,
+      targetStatus: 'COMPLETED',
+      actor: { userId: customer._id.toString(), role: 'CUSTOMER' },
+    });
+    const acceptedAfterComplete = await BookingStatusTransitionService.transition({
+      bookingId: secondBooking._id,
+      targetStatus: 'ACCEPTED',
+      actor: { userId: ruleWorkerUser._id.toString(), role: 'WORKER' },
+    });
+    assert.equal(acceptedAfterComplete.bookingStatus, 'CONFIRMED');
+  });
+
   console.log(`BOOKING_TESTS_EXECUTED=${passed+failed} BOOKING_TESTS_PASSED=${passed} BOOKING_TESTS_FAILED=${failed}`);
   if(failed) throw new Error(failures.join('\n'));
  } finally { resetRazorpayInstance(); await stopTestEnvironment(); }

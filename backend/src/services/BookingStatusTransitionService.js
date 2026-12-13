@@ -10,6 +10,15 @@ import { toSafeBookingDTO } from '../utils/dto.js';
 import { syncLegacyBookingStatuses } from '../utils/bookingLifecycle.js';
 import { generateOtpForBooking } from './WorkTimerService.js';
 
+export const ACTIVE_BOOKING_STATUSES = [
+    'ACCEPTED',
+    'CONFIRMED',
+    'WORKER_EN_ROUTE',
+    'STARTED',
+    'IN_PROGRESS',
+    'COMPLETION_REQUESTED',
+];
+
 // Strict transition matrix per spec
 const ALLOWED_TRANSITIONS = {
     REQUESTED: ['PAYMENT_PENDING', 'ACCEPTED', 'CANCELLED', 'REJECTED'],
@@ -159,7 +168,7 @@ export class BookingStatusTransitionService {
                 const existingActive = await Booking.findOne({
                     _id: { $ne: booking._id },
                     workerId: booking.workerId,
-                    bookingStatus: { $in: ['ACCEPTED', 'CONFIRMED', 'WORKER_EN_ROUTE', 'STARTED', 'IN_PROGRESS', 'COMPLETION_REQUESTED'] },
+                    bookingStatus: { $in: ACTIVE_BOOKING_STATUSES },
                 }).select('_id bookingNumber bookingStatus').lean();
                 if (existingActive) {
                     const error = new Error('Your previous booking is still open. Complete and close it before accepting another booking.');

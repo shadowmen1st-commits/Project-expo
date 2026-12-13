@@ -1282,4 +1282,51 @@ export const viewCompanyVerificationDocument = async (req, res, next) => {
     }
 };
 
+export const getWorkerActiveBookingDiagnosticAdmin = async (req, res, next) => {
+    try {
+        const { workerId } = req.params;
+        const { currentBookingId } = req.query;
+
+        const { ACTIVE_BOOKING_STATUSES } = await import('../services/BookingStatusTransitionService.js');
+
+        const bookings = await Booking.find({ workerId })
+            .select('_id bookingNumber bookingStatus workerId createdAt acceptedAt startedAt completedAt rejectedAt cancelledAt')
+            .sort({ createdAt: -1 })
+            .lean();
+
+        const results = bookings.map((b) => {
+            const isCurrentBooking = Boolean(currentBookingId && b._id.toString() === String(currentBookingId));
+            const isActiveStatus = ACTIVE_BOOKING_STATUSES.includes(b.bookingStatus);
+            const isBlocking = !isCurrentBooking && isActiveStatus;
+            return {
+                bookingId: b._id,
+                bookingNumber: b.bookingNumber,
+                bookingStatus: b.bookingStatus,
+                workerId: b.workerId,
+                createdAt: b.createdAt || null,
+                acceptedAt: b.acceptedAt || null,
+                startedAt: b.startedAt || null,
+                completedAt: b.completedAt || null,
+                rejectedAt: b.rejectedAt || null,
+                cancelledAt: b.cancelledAt || null,
+                isCurrentBooking,
+                isBlocking,
+                blockingReason: isBlocking
+                    ? `Booking ${b.bookingNumber || b._id} has active status ${b.bookingStatus}`
+                    : null,
+            };
+        });
+
+        res.status(200).json({
+            success: true,
+            workerId,
+            activeBookingStatuses: ACTIVE_BOOKING_STATUSES,
+            blockingCount: results.filter((r) => r.isBlocking).length,
+            bookings: results,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 
