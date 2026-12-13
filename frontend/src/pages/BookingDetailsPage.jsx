@@ -73,7 +73,11 @@ export const BookingDetailsPage = () => {
                     }));
                 }
             } catch (otpErr) {
-                if (otpErr?.response?.status !== 404) {
+                if (otpErr?.response?.data?.errorCode === 'OTP_ALREADY_ACTIVE') {
+                    if (otpErr.response.data.expiresAt) {
+                        setOtpExpiresAt(otpErr.response.data.expiresAt);
+                    }
+                } else if (otpErr?.response?.status !== 404) {
                     console.warn('[START_OTP_AUTO_REVEAL]', otpErr?.response?.data || otpErr?.message);
                 }
             } finally {
@@ -307,6 +311,15 @@ export const BookingDetailsPage = () => {
                                         </div>
                                     )}
                                 </>
+                            ) : otpExpiresAt && new Date(otpExpiresAt).getTime() > Date.now() ? (
+                                <div className="mt-3 rounded-xl border border-[#FED7AA] bg-[#FFF7ED] px-4 py-3 text-center">
+                                    <div className="text-xs font-bold text-[#C2410C]">
+                                        An active start OTP already exists.
+                                    </div>
+                                    <div className="mt-1 text-[11px] font-medium text-[#78716C]">
+                                        Expires {new Date(otpExpiresAt).toLocaleString('en-IN')}
+                                    </div>
+                                </div>
                             ) : (
                                 <button
                                     type="button"
@@ -324,6 +337,9 @@ export const BookingDetailsPage = () => {
                                                 }));
                                             }
                                         } catch (otpErr) {
+                                            if (otpErr?.response?.data?.errorCode === 'OTP_ALREADY_ACTIVE' && otpErr.response.data.expiresAt) {
+                                                setOtpExpiresAt(otpErr.response.data.expiresAt);
+                                            }
                                             setError(otpErr?.response?.data?.message || 'Unable to generate work start OTP.');
                                         } finally {
                                             setGeneratingOtp(false);

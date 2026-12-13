@@ -129,7 +129,18 @@ export async function generateOtpForBooking(booking) {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + Math.max(60, OTP_TTL_SECONDS) * 1000);
     const updated = await Booking.findOneAndUpdate(
-        { _id: booking._id, bookingStatus: { $in: ['CONFIRMED', 'ACCEPTED', 'WORKER_EN_ROUTE'] }, actualWorkStartedAt: null },
+        {
+            _id: booking._id,
+            bookingStatus: { $in: ['CONFIRMED', 'ACCEPTED', 'WORKER_EN_ROUTE'] },
+            actualWorkStartedAt: null,
+            startOtpVerifiedAt: null,
+            $or: [
+                { startOtpHash: null },
+                { startOtpHash: { $exists: false } },
+                { startOtpExpiresAt: null },
+                { startOtpExpiresAt: { $lte: now } },
+            ],
+        },
         {
             $set: {
                 startOtpHash: secureOtpHash(otp),
@@ -145,6 +156,13 @@ export async function generateOtpForBooking(booking) {
         { new: true }
     );
     if (!updated) {
+        const latest = await Booking.findById(booking._id).select('+startOtpHash +startOtpExpiresAt').lean();
+        if (latest?.startOtpHash && latest?.startOtpExpiresAt && new Date(latest.startOtpExpiresAt).getTime() > Date.now()) {
+            const error = new Error('An active start OTP already exists.');
+            error.statusCode = 409;
+            error.errorCode = 'OTP_ALREADY_ACTIVE';
+            throw error;
+        }
         const error = new Error('OTP could not be generated because the booking changed.');
         error.statusCode = 409;
         error.errorCode = 'OTP_GENERATION_CONFLICT';

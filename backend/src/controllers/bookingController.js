@@ -1650,7 +1650,19 @@ export const generateStartOtp = async (req, res, next) => {
         });
     } catch (error) {
         if (error.statusCode) {
-            return res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode, message: error.message });
+            const payload = {
+                success: false,
+                statusCode: error.statusCode,
+                errorCode: error.errorCode,
+                message: error.message,
+            };
+            if (error.errorCode === 'OTP_ALREADY_ACTIVE' && req.params?.id) {
+                const existing = await Booking.findById(req.params.id).select('+startOtpExpiresAt').lean();
+                if (existing?.startOtpExpiresAt) {
+                    payload.expiresAt = existing.startOtpExpiresAt;
+                }
+            }
+            return res.status(error.statusCode).json(payload);
         }
         next(error);
     }
@@ -1685,7 +1697,19 @@ export const verifyStartOtp = async (req, res, next) => {
         res.status(200).json({ success: true, verified: true, startUnlocked: true, verifiedAt: verified.startOtpVerifiedAt });
     } catch (error) {
         if (error.statusCode) {
-            return res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode, message: error.message });
+            const payload = {
+                success: false,
+                statusCode: error.statusCode,
+                errorCode: error.errorCode,
+                message: error.message,
+            };
+            if (error.errorCode === 'OTP_ALREADY_ACTIVE' && req.params?.id) {
+                const existing = await Booking.findById(req.params.id).select('+startOtpExpiresAt').lean();
+                if (existing?.startOtpExpiresAt) {
+                    payload.expiresAt = existing.startOtpExpiresAt;
+                }
+            }
+            return res.status(error.statusCode).json(payload);
         }
         next(error);
     }
