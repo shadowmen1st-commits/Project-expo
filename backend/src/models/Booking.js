@@ -185,6 +185,7 @@ const bookingSchema = new Schema(
             resumedAt: { type: Date },
         }],
         activeWorkDurationSeconds: { type: Number, default: 0 },
+        devSimulatedElapsedSeconds: { type: Number, default: 0 },
         finalBillPaise: { type: Number },
         outstandingBalancePaise: { type: Number, default: 0 },
         outstandingBalancePaidPaise: { type: Number, default: 0 },

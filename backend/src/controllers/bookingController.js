@@ -2761,4 +2761,40 @@ export const getWorkerLocation = async (req, res, next) => {
     }
 };
 
+export const devSimulateWorkTimer = async (req, res, next) => {
+    try {
+        if (process.env.NODE_ENV === 'production') {
+            return res.status(403).json({
+                success: false,
+                errorCode: 'DEV_ONLY_FEATURE',
+                message: 'Timer simulation is disabled in production.',
+            });
+        }
+        const { id } = req.params;
+        const { addMinutes = 30, reset = false } = req.body || {};
+        const booking = await Booking.findById(id);
+        if (!booking) {
+            return res.status(404).json({ success: false, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking not found.' });
+        }
+        if (String(booking.workerId) !== String(req.user?.userId)) {
+            return res.status(403).json({ success: false, errorCode: 'FORBIDDEN', message: 'Only the assigned worker can simulate the timer.' });
+        }
+        if (!booking.actualWorkStartedAt || booking.actualWorkCompletedAt) {
+            return res.status(409).json({ success: false, errorCode: 'TIMER_NOT_ACTIVE', message: 'Work timer is not currently active.' });
+        }
+        const update = reset
+            ? { $set: { devSimulatedElapsedSeconds: 0 } }
+            : { $inc: { devSimulatedElapsedSeconds: Math.max(0, Number(addMinutes) || 0) * 60 } };
+        const updated = await Booking.findByIdAndUpdate(id, update, { new: true });
+        const bill = calculateWorkBill(updated, new Date());
+        return res.status(200).json({
+            success: true,
+            devSimulatedElapsedSeconds: updated.devSimulatedElapsedSeconds || 0,
+            bill,
+        });
+    } catch (err) {
+        next(err);
+    }
+};
+
 

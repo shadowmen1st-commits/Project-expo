@@ -32,6 +32,7 @@ import {
     verifyStartOtp,
     startWork,
     getWorkStatus,
+    devSimulateWorkTimer,
     pauseWork,
     resumeWork,
     completeWork,
@@ -87,6 +88,7 @@ router.post('/:id/en-route', requireRole('WORKER'), markEnRoute);
 router.post('/:id/start-otp/generate', requireRole('CUSTOMER'), generateStartOtp);
 router.post('/:id/start-otp/verify', otpVerificationLimiter, requireRole('WORKER'), verifyStartOtp);
 router.get('/:id/work-status', getWorkStatus);
+router.post('/:id/dev-simulate-timer', requireRole('WORKER'), devSimulateWorkTimer);
 router.get('/:id', getBookingDetails);
 router.post('/:id/start-work', requireRole('WORKER'), startWork);
 router.post('/:id/pause-work', requireRole('WORKER'), pauseWork);

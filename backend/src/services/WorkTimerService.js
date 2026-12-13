@@ -38,7 +38,11 @@ export function getActiveDurationSeconds(booking, now = new Date()) {
             excludedMs += Math.max(0, now.getTime() - pausedMs);
         }
     }
-    return Math.max(0, Math.floor((now.getTime() - startMs - excludedMs) / 1000));
+    const baseSeconds = Math.max(0, Math.floor((now.getTime() - startMs - excludedMs) / 1000));
+    const devOffsetSeconds = process.env.NODE_ENV !== 'production'
+        ? Math.max(0, Number(booking.devSimulatedElapsedSeconds || 0))
+        : 0;
+    return baseSeconds + devOffsetSeconds;
 }
 
 export function calculateWorkBill(booking, now = new Date()) {

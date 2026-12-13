@@ -122,6 +122,47 @@ async function main() {
         assert.equal(settlement.outstandingPaymentStatus, expectedStatus, `${minutes}m status`);
     }
 
+    // DEV-only +30m timer simulation & reset test
+    const simBooking = {
+        pricingType: 'HOURLY',
+        durationMinutes: 60,
+        pricingSnapshot: { hourlyRatePaise: 10000 },
+        actualWorkStartedAt: start,
+        devSimulatedElapsedSeconds: 0,
+    };
+    const t40 = new Date(start.getTime() + 40 * 60000);
+    assert.equal(getActiveDurationSeconds(simBooking, t40), 40 * 60);
+    simBooking.devSimulatedElapsedSeconds = 30 * 60;
+    assert.equal(getActiveDurationSeconds(simBooking, t40), 70 * 60);
+    const simBill = calculateWorkBill(simBooking, t40);
+    assert.equal(simBill.overtimeMinutes, 5);
+    assert.equal(simBill.billableMinutes, 65);
+    simBooking.devSimulatedElapsedSeconds = 0;
+    assert.equal(getActiveDurationSeconds(simBooking, t40), 40 * 60);
+
+    // Exact worker service charge table for 60, 61, 65, 66, 70, 90, 120, 121 minutes (LOT=60 and LOT=120)
+    for (const lotMinutes of [60, 120]) {
+        const lotBooking = {
+            pricingType: 'HOURLY',
+            durationMinutes: lotMinutes,
+            pricingSnapshot: { hourlyRatePaise: 10000 },
+            actualWorkStartedAt: start,
+        };
+        for (const [minutes, expectedChargePaise] of [
+            [60, 10000],
+            [61, 10000],
+            [65, 10000],
+            [66, 10167],
+            [70, 10834],
+            [90, 14167],
+            [120, 19167],
+            [121, 19334],
+        ]) {
+            const bill = calculateWorkBill(lotBooking, new Date(start.getTime() + minutes * 60000));
+            assert.equal(bill.finalChargePaise, expectedChargePaise, `LOT=${lotMinutes} ${minutes}m finalChargePaise`);
+        }
+    }
+
     console.log('workTimer.test.js: PASS');
 }
 
