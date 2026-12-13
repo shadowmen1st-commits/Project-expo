@@ -96,6 +96,31 @@ export function calculateWorkBill(booking, now = new Date()) {
     };
 }
 
+export function computeFinalCustomerSettlement(booking, bill) {
+    const initialCustomerTotalPaise = Number(booking?.totalAmount || 0);
+    const overtimeChargePaise = Math.max(0, Number(bill?.overtimeChargePaise || 0));
+    const hasTax = Number(booking?.taxAmount || 0) > 0;
+    const taxRate = Number(booking?.pricingSnapshot?.taxPercentage ?? 18) / 100;
+    const incrementalTaxPaise = hasTax && overtimeChargePaise > 0
+        ? Math.round(overtimeChargePaise * taxRate)
+        : 0;
+    const finalCustomerTotalPaise = initialCustomerTotalPaise + overtimeChargePaise + incrementalTaxPaise;
+    const isPaid = booking?.paymentStatus === 'PAID';
+    const additionalAmountDuePaise = isPaid
+        ? Math.max(0, finalCustomerTotalPaise - initialCustomerTotalPaise)
+        : finalCustomerTotalPaise;
+    return {
+        initialCustomerTotalPaise,
+        overtimeChargePaise,
+        incrementalTaxPaise,
+        finalCustomerTotalPaise,
+        additionalAmountDuePaise,
+        outstandingPaymentStatus: isPaid
+            ? (additionalAmountDuePaise > 0 ? 'PENDING' : 'NOT_REQUIRED')
+            : 'NOT_REQUIRED',
+    };
+}
+
 export async function generateOtpForBooking(booking) {
     if (!['CONFIRMED', 'ACCEPTED', 'WORKER_EN_ROUTE'].includes(booking.bookingStatus)) {
         const error = new Error('OTP can only be generated for a confirmed booking.');

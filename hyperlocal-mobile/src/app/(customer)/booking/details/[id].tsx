@@ -241,19 +241,6 @@ export default function BookingDetailsScreen() {
     }
   };
 
-  const handleDisputeCompletion = async () => {
-    setConfirming(true);
-    setPaymentError('');
-    try {
-      await api.post(`/bookings/${rawId}/dispute`, { reason: 'Customer disputes the final work duration or bill.' });
-      await fetchDetails(true);
-    } catch (err: any) {
-      setPaymentError(err.response?.data?.message || 'Unable to dispute the final bill.');
-    } finally {
-      setConfirming(false);
-    }
-  };
-
   const handleCancelBooking = async () => {
     if (cancelling) return;
     Alert.alert('Cancel Booking', 'Are you sure you want to cancel this booking request?', [
@@ -567,13 +554,6 @@ export default function BookingDetailsScreen() {
                 loading={confirming}
                 onPress={handleConfirmCompletion}
               />
-              <AppButton
-                title="Dispute Final Bill"
-                variant="outline"
-                icon="alert-circle-outline"
-                loading={confirming}
-                onPress={handleDisputeCompletion}
-              />
             </View>
           ) : isCashBooking ? (
             <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
@@ -583,13 +563,6 @@ export default function BookingDetailsScreen() {
                 icon="cash-outline"
                 loading={confirming}
                 onPress={handleConfirmCashPayment}
-              />
-              <AppButton
-                title="Dispute Final Bill"
-                variant="outline"
-                icon="alert-circle-outline"
-                loading={confirming}
-                onPress={handleDisputeCompletion}
               />
               <AppButton
                 title="Pay Online / UPI"

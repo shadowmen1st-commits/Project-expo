@@ -38,6 +38,7 @@ import {
     verifyOtpForBooking,
     getActiveDurationSeconds,
     calculateWorkBill,
+    computeFinalCustomerSettlement,
 } from '../services/WorkTimerService.js';
 
 /**
@@ -1905,6 +1906,7 @@ export const completeWork = async (req, res, next) => {
                 workPausedAt: current.workPausedAt,
             }, now);
         }
+        const settlement = computeFinalCustomerSettlement(current, bill);
         const updated = await Booking.findOneAndUpdate(
             { _id: req.params.id, workerId: req.user.userId, bookingStatus: { $in: ['IN_PROGRESS', 'STARTED'] }, actualWorkCompletedAt: null },
             {
@@ -1916,15 +1918,11 @@ export const completeWork = async (req, res, next) => {
                     completionRequestedAt: now,
                     actualWorkStartedAt: legacyStart,
                     activeWorkDurationSeconds: bill.activeDurationSeconds,
-                    finalBillPaise: bill.finalChargePaise,
+                    finalBillPaise: settlement.finalCustomerTotalPaise,
                     overtimeBillBreakdown: bill,
                     finalBillStatus: 'PENDING',
-                    outstandingBalancePaise: current.paymentStatus === 'PAID'
-                        ? Math.max(0, bill.finalChargePaise - Number(current.totalAmount || 0))
-                        : bill.finalChargePaise,
-                    outstandingPaymentStatus: current.paymentStatus === 'PAID'
-                        ? (Math.max(0, bill.finalChargePaise - Number(current.totalAmount || 0)) > 0 ? 'PENDING' : 'NOT_REQUIRED')
-                        : 'NOT_REQUIRED',
+                    outstandingBalancePaise: settlement.additionalAmountDuePaise,
+                    outstandingPaymentStatus: settlement.outstandingPaymentStatus,
                 },
             },
             { new: true }
@@ -2153,21 +2151,18 @@ export const requestCompletion = async (req, res, next) => {
                     }, completionNow);
                 }
             }
+            const settlement = computeFinalCustomerSettlement(fresh, bill);
             await Booking.updateOne(
                 { _id: id, bookingStatus: 'STARTED', actualWorkCompletedAt: null },
                 {
                     $set: {
                         actualWorkCompletedAt: completionNow,
                         activeWorkDurationSeconds: bill.activeDurationSeconds,
-                        finalBillPaise: bill.finalChargePaise,
+                        finalBillPaise: settlement.finalCustomerTotalPaise,
                         overtimeBillBreakdown: bill,
                         finalBillStatus: 'PENDING',
-                        outstandingBalancePaise: fresh.paymentStatus === 'PAID'
-                            ? Math.max(0, bill.finalChargePaise - Number(fresh.totalAmount || 0))
-                            : bill.finalChargePaise,
-                        outstandingPaymentStatus: fresh.paymentStatus === 'PAID'
-                            ? (Math.max(0, bill.finalChargePaise - Number(fresh.totalAmount || 0)) > 0 ? 'PENDING' : 'NOT_REQUIRED')
-                            : 'NOT_REQUIRED',
+                        outstandingBalancePaise: settlement.additionalAmountDuePaise,
+                        outstandingPaymentStatus: settlement.outstandingPaymentStatus,
                     },
                 }
             );

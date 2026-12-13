@@ -2,6 +2,7 @@ process.env.NODE_ENV = 'test';
 
 import assert from 'node:assert/strict';
 import {
+    computeFinalCustomerSettlement,
     secureOtpHash,
     getActiveDurationSeconds,
     calculateWorkBill,
@@ -91,6 +92,36 @@ async function main() {
         getActiveDurationSeconds(paused, new Date(start.getTime() + 30 * 60000)),
         20 * 60
     );
+
+    // Additional customer settlement regression tests (initial payment ₹177 = ₹100 base + ₹50 platform fee + ₹27 tax)
+    const paidBooking = {
+        pricingType: 'HOURLY',
+        durationMinutes: 60,
+        paymentStatus: 'PAID',
+        baseAmount: 10000,
+        platformFee: 5000,
+        taxAmount: 2700,
+        totalAmount: 17700,
+        pricingSnapshot: { hourlyRatePaise: 10000, taxPercentage: 18 },
+        actualWorkStartedAt: start,
+    };
+
+    for (const [minutes, expectedOvertimePaise, expectedTaxPaise, expectedDuePaise, expectedStatus] of [
+        [60, 0, 0, 0, 'NOT_REQUIRED'],
+        [65, 0, 0, 0, 'NOT_REQUIRED'],
+        [66, 167, 30, 197, 'PENDING'],
+        [90, 4167, 750, 4917, 'PENDING'],
+        [120, 9167, 1650, 10817, 'PENDING'],
+    ]) {
+        const bill = calculateWorkBill(paidBooking, new Date(start.getTime() + minutes * 60000));
+        const settlement = computeFinalCustomerSettlement(paidBooking, bill);
+        assert.equal(settlement.overtimeChargePaise, expectedOvertimePaise, `${minutes}m overtime`);
+        assert.equal(settlement.incrementalTaxPaise, expectedTaxPaise, `${minutes}m incremental tax`);
+        assert.equal(settlement.additionalAmountDuePaise, expectedDuePaise, `${minutes}m additional due`);
+        assert.equal(settlement.finalCustomerTotalPaise, 17700 + expectedDuePaise, `${minutes}m final total`);
+        assert.equal(settlement.outstandingPaymentStatus, expectedStatus, `${minutes}m status`);
+    }
+
     console.log('workTimer.test.js: PASS');
 }
 
