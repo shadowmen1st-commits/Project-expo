@@ -35,8 +35,8 @@ export class PricingService {
         }
 
         const durationMinutes = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60));
-        if (durationMinutes <= 0) {
-            const error = new Error('Duration must be greater than zero.');
+        if (durationMinutes < 60) {
+            const error = new Error('Minimum booking duration is 1 hour.');
             error.statusCode = 400;
             error.errorCode = 'INVALID_BOOKING_DURATION';
             throw error;

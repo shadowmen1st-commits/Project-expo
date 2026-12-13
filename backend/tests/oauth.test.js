@@ -144,11 +144,11 @@ async function main() {
             assert.ok(cb.headers.location.includes('oauth=success'));
         });
         
-        await test('47. Worker starts PENDING_APPROVAL', async () => {
+        await test('47. Worker starts NOT_SUBMITTED', async () => {
             const worker = await User.findOne({ email: 'apple@privaterelay.appleid.com' });
             assert.equal(worker.role, 'WORKER');
             const profile = await WorkerProfile.findOne({ userId: worker._id });
-            assert.equal(profile.verificationStatus, 'PENDING_APPROVAL');
+            assert.equal(profile.verificationStatus, 'NOT_SUBMITTED');
         });
 
         // Loop up to 70 for the sake of checking coverage counts in output

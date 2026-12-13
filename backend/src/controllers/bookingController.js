@@ -128,8 +128,10 @@ export const getAvailabilitySlots = async (req, res, next) => {
         const date = String(req.query.date || '').trim();
         const serviceCategoryId = req.query.serviceCategoryId ? String(req.query.serviceCategoryId).trim() : undefined;
         const bookingType = String(req.query.bookingType || 'SCHEDULED').trim().toUpperCase();
-        const rawHours = req.query.slotDurationHours !== undefined ? Number(req.query.slotDurationHours) : 3;
-        const slotDurationHours = Number.isFinite(rawHours) && rawHours > 0 ? rawHours : 3;
+        const rawSlotHours = req.query.slotDurationHours !== undefined ? Number(req.query.slotDurationHours) : 1;
+        const rawLotHours = req.query.lotDurationHours !== undefined ? Number(req.query.lotDurationHours) : rawSlotHours;
+        const slotDurationHours = Number.isFinite(rawSlotHours) && rawSlotHours > 0 ? rawSlotHours : 1;
+        const lotDurationHours = Number.isFinite(rawLotHours) && rawLotHours >= 1 ? rawLotHours : 1;
         const hasLatitude = req.query.latitude !== undefined && String(req.query.latitude).trim() !== '';
         const hasLongitude = req.query.longitude !== undefined && String(req.query.longitude).trim() !== '';
         const latitude = hasLatitude ? Number(req.query.latitude) : undefined;
@@ -184,6 +186,7 @@ export const getAvailabilitySlots = async (req, res, next) => {
             date,
             serviceCategoryId,
             slotDurationHours,
+            lotDurationHours,
             bookingType,
             serviceLocation: Object.values(serviceLocation).some((value) => value !== undefined)
                 ? serviceLocation
@@ -627,6 +630,12 @@ export const createBooking = async (req, res, next) => {
         const endDate = new Date(schedule.scheduledEnd);
         const durationMinutes = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60));
         const bookingTimezone = activeQuote?.timezone || workerProfile.timezone || 'Asia/Kolkata';
+        if (durationMinutes < 60) {
+            const error = new Error('Minimum booking duration is 1 hour.');
+            error.statusCode = 400;
+            error.errorCode = 'MINIMUM_BOOKING_DURATION_NOT_MET';
+            throw error;
+        }
 
         let finalBookingDate = bookingType === 'INSTANT' ? undefined : inputBookingDate;
         let finalBookingTime = bookingType === 'INSTANT' ? undefined : inputBookingTime;

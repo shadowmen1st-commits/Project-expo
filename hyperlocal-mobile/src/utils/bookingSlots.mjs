@@ -57,11 +57,11 @@ export function getISTWeekday(dateStr) {
 }
 
 /**
- * Builds complete 3-hour slot candidates from a worker's saved availability
+ * Builds hourly calendar-slot candidates from a worker's saved availability
  * for a given YYYY-MM-DD date in Asia/Kolkata timezone.
  * Never hardcodes working hours; respects disabled days and multiple ranges.
  */
-export function buildThreeHourSlotsFromWorker(worker, dateStr, slotDurationHours = 3) {
+export function buildThreeHourSlotsFromWorker(worker, dateStr, lotDurationHours = 1) {
   const dayOfWeek = getISTWeekday(dateStr);
   if (dayOfWeek === null) return [];
   const availability = Array.isArray(worker?.availability) ? worker.availability : [];
@@ -84,15 +84,21 @@ export function buildThreeHourSlotsFromWorker(worker, dateStr, slotDurationHours
   }
 
   ranges.sort((a, b) => a.startMin - b.startMin);
-  const slotDurationMinutes = Math.max(1, Number(slotDurationHours) || 3) * 60;
+  const calendarSlotMinutes = 60;
+  const lotDurationMinutes = Math.max(1, Number(lotDurationHours) || 1) * 60;
   const slots = [];
   const seen = new Set();
 
   for (const range of ranges) {
-    if (range.endMin - range.startMin < slotDurationMinutes) continue;
+    if (range.endMin - range.startMin < calendarSlotMinutes) continue;
     let cursor = range.startMin;
-    while (cursor + slotDurationMinutes <= range.endMin) {
-      const endMin = cursor + slotDurationMinutes;
+    while (cursor + calendarSlotMinutes <= range.endMin) {
+      const endMin = cursor + calendarSlotMinutes;
+      const lotEndMin = cursor + lotDurationMinutes;
+      if (lotEndMin > range.endMin) {
+        cursor = endMin;
+        continue;
+      }
       const key = `${cursor}-${endMin}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -104,7 +110,9 @@ export function buildThreeHourSlotsFromWorker(worker, dateStr, slotDurationHours
           label: `${startTime} – ${endTime}`,
           startIso: formatToISTIso(dateStr, cursor),
           endIso: formatToISTIso(dateStr, endMin),
-          durationHours: slotDurationHours,
+          lotEndIso: formatToISTIso(dateStr, lotEndMin),
+          durationHours: 1,
+          lotDurationHours: lotDurationMinutes / 60,
         });
       }
       cursor = endMin;

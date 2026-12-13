@@ -170,6 +170,11 @@ export const AdminBookingDetailsModal = ({ bookingId, onClose }) => {
                                     <Detail label="Scheduled start" value={formatDateTime(booking.scheduledStart)} />
                                     <Detail label="Scheduled end" value={formatDateTime(booking.scheduledEnd)} />
                                     <Detail label="Duration" value={booking.durationMinutes != null ? `${booking.durationMinutes} minutes` : null} />
+                                    <Detail label="Reserved LOT duration" value={booking.reservedLotDurationMinutes != null ? `${booking.reservedLotDurationMinutes} minutes` : (booking.durationMinutes != null ? `${booking.durationMinutes} minutes` : null)} />
+                                    <Detail label="Actual active working duration" value={booking.activeWorkingMinutes != null ? `${booking.activeWorkingMinutes} minutes` : (booking.activeWorkDurationSeconds != null ? `${Math.ceil(booking.activeWorkDurationSeconds / 60)} minutes` : null)} />
+                                    <Detail label="Billable duration" value={booking.billableDurationMinutes != null ? `${booking.billableDurationMinutes} minutes` : null} />
+                                    <Detail label="Overtime duration" value={booking.lotOvertimeMinutes != null ? `${booking.lotOvertimeMinutes} minutes beyond LOT` : (booking.overtimeMinutes != null ? `${booking.overtimeMinutes} minutes beyond grace` : null)} />
+                                    <Detail label="Final bill" value={booking.finalBillPaise != null ? formatMoney(booking.finalBillPaise, booking.currency) : null} />
                                     <Detail label="Description" value={booking.customWorkDescription || booking.customWorkTitle} />
                                     <Detail label="Customer notes" value={booking.customerNotes} />
                                     <Detail label="Worker notes" value={booking.workerNotes} />

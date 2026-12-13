@@ -44,15 +44,35 @@ async function main() {
     assert.equal(sixty.finalChargePaise, 25000);
     assert.equal(sixty.overtimeMinutes, 0);
 
+    const thirty = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 30 * 60000));
+    assert.equal(thirty.billableMinutes, 60);
+    assert.equal(thirty.finalChargePaise, 25000);
+
+    const seventyFive = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 75 * 60000));
+    assert.equal(seventyFive.billableMinutes, 70);
+    assert.equal(seventyFive.finalChargePaise, 29167);
+
     const sixtyTen = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 70 * 60000));
     assert.equal(sixtyTen.overtimeMinutes, 5);
-    assert.equal(sixtyTen.overtimeChargePaise, 2083);
-    assert.equal(sixtyTen.finalChargePaise, 27083);
+    assert.equal(sixtyTen.overtimeChargePaise, 2084);
+    assert.equal(sixtyTen.finalChargePaise, 27084);
 
     const twoHours = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 120 * 60000));
     assert.equal(twoHours.overtimeMinutes, 55);
     assert.equal(twoHours.overtimeChargePaise, 22917);
     assert.equal(twoHours.finalChargePaise, 47917);
+
+    const threeHours = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 180 * 60000));
+    assert.equal(threeHours.billableMinutes, 175);
+    assert.equal(threeHours.finalChargePaise, 72917);
+
+    const threeHalfHours = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 210 * 60000));
+    assert.equal(threeHalfHours.billableMinutes, 205);
+    assert.equal(threeHalfHours.finalChargePaise, 85417);
+
+    const fourHours = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 240 * 60000));
+    assert.equal(fourHours.billableMinutes, 235);
+    assert.equal(fourHours.finalChargePaise, 97917);
 
     const fixed = calculateWorkBill({
         ...bookingAt(start),

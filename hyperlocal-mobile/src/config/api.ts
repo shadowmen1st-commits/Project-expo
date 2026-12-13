@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { Platform } from 'react-native';
 import { storage } from '../utils/storage';
+import { isTerminalAuthenticationFailure } from '../utils/authSession';
 
 const DEFAULT_PUBLIC_HTTPS_BACKEND = 'https://project-expo-md7o.onrender.com';
 
@@ -94,6 +95,23 @@ api.interceptors.request.use(
 
 let isRefreshing = false;
 let failedQueue: Array<{ resolve: (token: string) => void; reject: (err: any) => void }> = [];
+
+const clearStoredSessionTokens = async () => {
+  await storage.removeItem('accessToken');
+  await storage.removeItem('refreshToken');
+  delete api.defaults.headers.common.Authorization;
+};
+
+export const getAuthenticatedHeaders = async (additionalHeaders: Record<string, string> = {}) => {
+  const token = await storage.getItem('accessToken');
+  if (!token || token === 'null' || token === 'undefined' || !token.trim()) {
+    return { ...additionalHeaders };
+  }
+  return {
+    ...additionalHeaders,
+    Authorization: `Bearer ${token.trim()}`,
+  };
+};
 
 const processQueue = (error: any, token: string | null = null) => {
   failedQueue.forEach((prom) => {
@@ -196,8 +214,7 @@ api.interceptors.response.use(
       try {
         const refreshToken = await storage.getItem('refreshToken');
         if (!refreshToken || refreshToken === 'null' || refreshToken === 'undefined' || !refreshToken.trim()) {
-          await storage.removeItem('accessToken');
-          await storage.removeItem('refreshToken');
+          await clearStoredSessionTokens();
           processQueue(new Error('No refresh token available'), null);
           return Promise.reject(error);
         }
@@ -222,15 +239,16 @@ api.interceptors.response.use(
           processQueue(null, newToken);
           return api(originalRequest);
         } else {
-          processQueue(new Error('Refresh response missing token'), null);
-          await storage.removeItem('accessToken');
-          await storage.removeItem('refreshToken');
+          const missingTokenError = new Error('Refresh response missing token');
+          processQueue(missingTokenError, null);
           return Promise.reject(error);
         }
       } catch (refreshErr) {
         processQueue(refreshErr, null);
-        await storage.removeItem('accessToken');
-        await storage.removeItem('refreshToken');
+        const refreshStatus = (refreshErr as any)?.response?.status;
+        if (isTerminalAuthenticationFailure(refreshStatus)) {
+          await clearStoredSessionTokens();
+        }
         return Promise.reject(refreshErr);
       } finally {
         isRefreshing = false;

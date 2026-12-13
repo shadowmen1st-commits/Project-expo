@@ -2,6 +2,12 @@ import { useState, useCallback, useEffect } from 'react';
 import { Alert, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { isValidCoordinate } from '../utils/trackingMapGeometry';
+import {
+  classifyLocationError,
+  getLocationFailureMessage,
+  getPositionWithTimeout,
+  LOCATION_TIMEOUT_MS,
+} from '../utils/locationDetection';
 
 export { isValidCoordinate } from '../utils/trackingMapGeometry';
 
@@ -100,13 +106,26 @@ export function useLocation(autoRequest = false): UseLocationResult {
         }
 
         // 3. Obtain fresh real GPS position
-        const pos = await Location.getCurrentPositionAsync({
-          accuracy: forceHighAccuracy ? Location.Accuracy.High : Location.Accuracy.Balanced,
-        }).catch(async (posErr) => {
-          console.log('[GPS_CURRENT_POSITION_FALLBACK]', posErr?.message);
-          // Only fallback to last known location temporarily if fresh GPS fails
-          return await Location.getLastKnownPositionAsync().catch(() => null);
-        });
+        let pos: Location.LocationObject | null = null;
+        let positionFailure: ReturnType<typeof classifyLocationError> | null = null;
+        try {
+          pos = await getPositionWithTimeout(
+            () => Location.getCurrentPositionAsync({
+              accuracy: forceHighAccuracy ? Location.Accuracy.High : Location.Accuracy.Balanced,
+            }),
+            LOCATION_TIMEOUT_MS
+          );
+        } catch (positionError: unknown) {
+          positionFailure = classifyLocationError(positionError);
+          if (positionFailure === 'permission-denied') {
+            setPermissionStatus(Location.PermissionStatus.DENIED);
+          }
+          console.warn(`[GPS_${positionFailure.toUpperCase().replace('-', '_')}]`, (positionError as Error)?.message);
+        }
+
+        if (!pos && positionFailure !== 'permission-denied') {
+          pos = await Location.getLastKnownPositionAsync().catch(() => null);
+        }
 
         if (pos && isValidCoordinate(pos.coords.latitude, pos.coords.longitude)) {
           const coords: LocationCoords = {
@@ -129,11 +148,15 @@ export function useLocation(autoRequest = false): UseLocationResult {
         }
 
         // No valid GPS signal acquired
-        setError('Waiting for GPS signal...');
+        setError(positionFailure
+          ? getLocationFailureMessage(positionFailure)
+          : getLocationFailureMessage('unavailable'));
         return null;
       } catch (err: any) {
-        const msg = err?.message || 'Unable to retrieve your physical location.';
+        const failure = classifyLocationError(err);
+        const msg = getLocationFailureMessage(failure);
         console.log('[GPS_ERROR]', msg);
+        if (failure === 'permission-denied') setPermissionStatus(Location.PermissionStatus.DENIED);
         setError(msg);
         return null;
       } finally {
@@ -145,7 +168,7 @@ export function useLocation(autoRequest = false): UseLocationResult {
 
   useEffect(() => {
     if (autoRequest) {
-      requestLocation({ promptIfDenied: false });
+      requestLocation({ promptIfDenied: Platform.OS !== 'web' });
     }
   }, [autoRequest, requestLocation]);
 

@@ -96,7 +96,7 @@ export const CustomerHome = () => {
     const [selectedWorker, setSelectedWorker] = useState(null);
     const [bookingDate, setBookingDate] = useState('');
     const [bookingTime, setBookingTime] = useState('');
-    const [bookingDuration, setBookingDuration] = useState(2);
+    const [bookingDuration, setBookingDuration] = useState(1);
     const [pricingType, setPricingType] = useState('HOURLY');
     const [notes, setNotes] = useState('');
     const [selectedBookingCategory, setSelectedBookingCategory] = useState('');
@@ -311,6 +311,10 @@ export const CustomerHome = () => {
         }
         if (!/^\d{6}$/.test(pincode)) {
             setSlotError('PIN code must be exactly 6 digits.');
+            return;
+        }
+        if (!Number.isFinite(Number(bookingDuration)) || Number(bookingDuration) < 1) {
+            setSlotError('Minimum booking duration is 1 hour.');
             return;
         }
         setIsCheckingSlot(true);

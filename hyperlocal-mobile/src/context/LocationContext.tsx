@@ -1,6 +1,15 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { AppState, AppStateStatus, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
+import {
+  classifyLocationError,
+  getLocationFailureMessage,
+  getPositionWithTimeout,
+  isValidCoordinate,
+  LOCATION_TIMEOUT_MS,
+  type LocationFailureKind,
+} from '../utils/locationDetection';
+export { isValidCoordinate } from '../utils/locationDetection';
 
 export interface LocationState {
   latitude: number | null;
@@ -18,21 +27,24 @@ export interface LocationState {
   error: string | null;
   permissionStatus: Location.PermissionStatus | null;
   updatedAt: number | null;
-  refreshLocation: (forceHighAccuracy?: boolean) => Promise<void>;
+  refreshLocation: (forceHighAccuracy?: boolean) => Promise<DetectedLocation | null>;
   openSettings: () => Promise<void>;
 }
 
-const LocationContext = createContext<LocationState | undefined>(undefined);
-
-export function isValidCoordinate(latitude?: number | null, longitude?: number | null): boolean {
-  if (latitude === null || latitude === undefined || longitude === null || longitude === undefined) {
-    return false;
-  }
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    return false;
-  }
-  return latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
+export interface DetectedLocation {
+  latitude: number;
+  longitude: number;
+  city: string | null;
+  district: string | null;
+  state: string | null;
+  country: string | null;
+  postalCode: string | null;
+  street: string | null;
+  formattedAddress: string;
+  displayName: string;
 }
+
+const LocationContext = createContext<LocationState | undefined>(undefined);
 
 export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [latitude, setLatitude] = useState<number | null>(null);
@@ -53,6 +65,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const isFetchingRef = useRef(false);
   const lastFetchedRef = useRef<number>(0);
+  const lastAttemptedRef = useRef<number>(0);
 
   const openSettings = useCallback(async () => {
     try {
@@ -67,26 +80,27 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const fetchRealLocation = useCallback(
-    async (forceHighAccuracy = true) => {
-      if (isFetchingRef.current) return;
+    async (forceHighAccuracy = true, requestPermission = false): Promise<DetectedLocation | null> => {
+      if (isFetchingRef.current) return null;
       isFetchingRef.current = true;
+      lastAttemptedRef.current = Date.now();
       setLoading(true);
       setError(null);
 
       try {
         // 1. Check services
-        const isServicesEnabled = await Location.hasServicesEnabledAsync().catch(() => false);
+        const isServicesEnabled = await Location.hasServicesEnabledAsync().catch(() => true);
         if (!isServicesEnabled) {
-          const errText = 'Location services are disabled. Please enable GPS in device settings.';
+          const errText = 'Location services are disabled. Enable GPS in device settings or select an address manually.';
           console.warn('[LOCATION_UNAVAILABLE]', errText);
           setError(errText);
           setDisplayName('Location Unavailable');
-          return;
+          return null;
         }
 
         // 2. Request Foreground Permission
         let perm = await Location.getForegroundPermissionsAsync().catch(() => null);
-        if (!perm || perm.status !== Location.PermissionStatus.GRANTED) {
+        if ((!perm || perm.status !== Location.PermissionStatus.GRANTED) && requestPermission) {
           perm = await Location.requestForegroundPermissionsAsync().catch(() => null);
         }
 
@@ -97,28 +111,36 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (currentPermStatus !== Location.PermissionStatus.GRANTED) {
           const isPermanentlyDenied = perm?.canAskAgain === false;
           const errText = isPermanentlyDenied
-            ? 'Location permission is permanently denied. Please enable it in device settings.'
-            : 'Location permission is required to detect your current location.';
+            ? 'Location permission is permanently denied. Enable it in device settings or select an address manually.'
+            : 'Location permission is required to detect your current location. You can also select an address manually.';
           console.warn('[LOCATION_PERMISSION_DENIED]', errText);
           setError(errText);
           setDisplayName('Location Unavailable');
-          return;
+          return null;
         }
 
         // 3. Get Fresh GPS Position with timeout + recent last-known fallback
         let pos: Location.LocationObject | null = null;
+        let positionFailure: LocationFailureKind | null = null;
         try {
-          pos = await Promise.race([
-            Location.getCurrentPositionAsync({
+          pos = await getPositionWithTimeout(
+            () => Location.getCurrentPositionAsync({
               accuracy: forceHighAccuracy ? Location.Accuracy.High : Location.Accuracy.Balanced,
             }),
-            new Promise<null>((res) => setTimeout(() => res(null), 10000)),
-          ]);
-        } catch (posErr: any) {
-          console.log('[LOCATION_GPS_RETRY]', posErr?.message);
+            LOCATION_TIMEOUT_MS
+          );
+        } catch (posErr: unknown) {
+          positionFailure = classifyLocationError(posErr);
+          if (positionFailure === 'permission-denied') {
+            console.warn('[LOCATION_GPS_PERMISSION_ERROR]', (posErr as Error)?.message);
+          } else if (positionFailure === 'timeout') {
+            console.warn('[LOCATION_GPS_TIMEOUT]', (posErr as Error)?.message);
+          } else {
+            console.warn('[LOCATION_GPS_UNAVAILABLE]', (posErr as Error)?.message);
+          }
         }
 
-        if (!pos || !isValidCoordinate(pos.coords?.latitude, pos.coords?.longitude)) {
+        if (!pos && positionFailure !== 'permission-denied') {
           const lastKnown = await Location.getLastKnownPositionAsync({
             maxAge: 5 * 60 * 1000,
             requiredAccuracy: 500,
@@ -129,12 +151,17 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
 
         if (!pos || !isValidCoordinate(pos.coords?.latitude, pos.coords?.longitude)) {
-          const errText = 'Unable to detect your current location. Please try again.';
-          console.warn('[LOCATION_GPS_TIMEOUT]', errText);
+          const kind = positionFailure || 'unavailable';
+          const errText = getLocationFailureMessage(kind);
           setError(errText);
           setDisplayName('Location Unavailable');
-          return;
+          return null;
         }
+
+        /*
+         * Position lookup is performed once per explicit request. A cached location
+         * is only used for timeout/unavailable errors, never after permission denial.
+         */
 
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
@@ -153,10 +180,10 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         let detectedCity: string | null = null;
         let detectedDistrict: string | null = null;
         let detectedState: string | null = null;
-        let detectedCountry: string | null = 'India';
+        let detectedCountry: string | null = null;
         let detectedPostalCode: string | null = null;
         let detectedStreet: string | null = null;
-        let constructedDisplay = 'New Delhi, Delhi';
+        let constructedDisplay = 'Current location';
         let constructedFormatted = '';
 
         try {
@@ -207,7 +234,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           console.log('[LOCATION_REVERSE_GEOCODE_FAIL]', geoErr?.message);
         }
 
-        const finalCity = detectedCity || constructedDisplay || 'New Delhi, Delhi';
+        const finalCity = detectedCity || '';
         console.log(`[LOCATION_CITY] ${finalCity}`);
 
         setCity(finalCity);
@@ -216,14 +243,27 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setCountry(detectedCountry);
         setPostalCode(detectedPostalCode);
         setStreet(detectedStreet);
-        setFormattedAddress(constructedFormatted || constructedDisplay);
+        setFormattedAddress(constructedFormatted);
         setDisplayName(constructedDisplay);
         setError(null);
+        return {
+          latitude: lat,
+          longitude: lng,
+          city: finalCity,
+          district: detectedDistrict,
+          state: detectedState,
+          country: detectedCountry,
+          postalCode: detectedPostalCode,
+          street: detectedStreet,
+          formattedAddress: constructedFormatted,
+          displayName: constructedDisplay,
+        };
       } catch (err: any) {
-        const errText = err?.message || 'Unable to detect your current location. Please try again.';
+        const errText = err?.message || 'Unable to detect your current location. You can select an address manually.';
         console.error('[LOCATION_ERROR]', errText);
         setError(errText);
         setDisplayName('Location Unavailable');
+        return null;
       } finally {
         setLoading(false);
         isFetchingRef.current = false;
@@ -232,19 +272,19 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
-  // Initial fetch on mount
+  // Detect silently on mount; permission prompts are triggered by an explicit user action.
   useEffect(() => {
-    fetchRealLocation(true);
+    void fetchRealLocation(true, false);
   }, [fetchRealLocation]);
 
   // Refresh on app resume
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       if (nextState === 'active') {
-        const elapsed = Date.now() - lastFetchedRef.current;
+        const elapsed = Date.now() - Math.max(lastFetchedRef.current, lastAttemptedRef.current);
         // Refresh if older than 45 seconds
         if (elapsed > 45000) {
-          fetchRealLocation(false);
+          void fetchRealLocation(false, false);
         }
       }
     });
@@ -256,7 +296,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const refreshLocation = useCallback(
     async (forceHighAccuracy = true) => {
-      await fetchRealLocation(forceHighAccuracy);
+      return fetchRealLocation(forceHighAccuracy, true);
     },
     [fetchRealLocation]
   );

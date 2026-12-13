@@ -15,6 +15,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, typography, radius, shadows } from '../theme';
 import { isValidCoordinate } from '../context/LocationContext';
 import api from '../config/api';
+import {
+  classifyLocationError,
+  getLocationFailureMessage,
+  getPositionWithTimeout,
+  LOCATION_TIMEOUT_MS,
+  type LocationFailureKind,
+} from '../utils/locationDetection';
 
 export interface CustomerAddressData {
   houseNumber: string;
@@ -162,14 +169,14 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   const [houseNumber, setHouseNumber] = useState(initialAddress?.houseNumber || 'Flat 101');
   const [street, setStreet] = useState(initialAddress?.street || '');
   const [landmark, setLandmark] = useState(initialAddress?.landmark || '');
-  const [city, setCity] = useState(initialAddress?.city || 'New Delhi');
-  const [state, setState] = useState(initialAddress?.state || 'Delhi');
-  const [pincode, setPincode] = useState(initialAddress?.pincode || '110001');
+  const [city, setCity] = useState(initialAddress?.city || '');
+  const [state, setState] = useState(initialAddress?.state || '');
+  const [pincode, setPincode] = useState(initialAddress?.pincode || '');
   const [addressType, setAddressType] = useState<'HOME' | 'OFFICE' | 'OTHER'>(
     initialAddress?.addressType || 'HOME'
   );
-  const [latitude, setLatitude] = useState<number | null>(initialAddress?.latitude || 28.6139);
-  const [longitude, setLongitude] = useState<number | null>(initialAddress?.longitude || 77.2090);
+  const [latitude, setLatitude] = useState<number | null>(initialAddress?.latitude ?? null);
+  const [longitude, setLongitude] = useState<number | null>(initialAddress?.longitude ?? null);
   const [source, setSource] = useState<'GPS' | 'MANUAL'>(initialAddress?.source || 'GPS');
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<LocationSearchResult[]>([]);
@@ -187,7 +194,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
     try {
       // 1. Check services
-      const hasServices = await Location.hasServicesEnabledAsync().catch(() => false);
+      const hasServices = await Location.hasServicesEnabledAsync().catch(() => true);
       if (!hasServices) {
         setServicesDisabled(true);
         setGpsError('Location services are turned off. Please enable GPS in device settings.');
@@ -207,15 +214,25 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       }
 
       // 3. Get Position
-      const pos = await Promise.race([
-        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
-        new Promise<any>((res) => setTimeout(() => res(null), 3000)),
-      ]).catch(async () => {
-        return await Location.getLastKnownPositionAsync().catch(() => null);
-      });
+      let pos: Location.LocationObject | null = null;
+      let positionFailure: LocationFailureKind | null = null;
+      try {
+        pos = await getPositionWithTimeout(
+          () => Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
+          LOCATION_TIMEOUT_MS
+        );
+      } catch (error: unknown) {
+        positionFailure = classifyLocationError(error);
+      }
+
+      if (!pos && positionFailure !== 'permission-denied') {
+        pos = await Location.getLastKnownPositionAsync().catch(() => null);
+      }
 
       if (!pos || !isValidCoordinate(pos.coords?.latitude, pos.coords?.longitude)) {
-        setGpsError("Couldn't detect your location. You can select your address manually.");
+        const failure = positionFailure || 'unavailable';
+        setPermissionDenied(failure === 'permission-denied');
+        setGpsError(getLocationFailureMessage(failure));
         return;
       }
 
@@ -224,16 +241,20 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       setLatitude(lat);
       setLongitude(lng);
       setSource('GPS');
+      setStreet('');
+      setCity('');
+      setState('');
+      setPincode('');
 
       // 4. Reverse Geocode
       try {
         const geocode = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lng });
         if (geocode && geocode.length > 0) {
           const first = geocode[0];
-          const detectedCity = first.city || first.subregion || first.region || 'New Delhi';
-          const detectedStreet = first.street || first.name || first.district || 'Main Road';
-          const detectedState = first.region || 'Delhi';
-          const detectedPincode = first.postalCode || '110001';
+          const detectedCity = first.city || first.subregion || first.region || '';
+          const detectedStreet = first.street || first.name || first.district || '';
+          const detectedState = first.region || '';
+          const detectedPincode = first.postalCode || '';
 
           setCity(detectedCity);
           setStreet(detectedStreet);
@@ -245,23 +266,46 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       } catch (geoErr) {
         console.log('[REVERSE_GEOCODE_FAIL]', geoErr);
       }
-    } catch (err: any) {
-      setGpsError("Couldn't detect your location. Please try again or select manually.");
+    } catch (err: unknown) {
+      const failure = classifyLocationError(err);
+      setPermissionDenied(failure === 'permission-denied');
+      setGpsError(getLocationFailureMessage(failure));
     } finally {
       setDetectingGps(false);
     }
   }, []);
 
   useEffect(() => {
-    if (visible) {
-      if (initialAddress?.source === 'MANUAL') {
-        setActiveTab('MANUAL');
-      } else {
-        setActiveTab('GPS');
-        handleDetectCurrentLocation();
-      }
-    }
-  }, [visible]);
+    if (!visible) return;
+    setActiveTab('MANUAL');
+    setHouseNumber(initialAddress?.houseNumber || 'Flat 101');
+    setStreet(initialAddress?.street || '');
+    setLandmark(initialAddress?.landmark || '');
+    setCity(initialAddress?.city || '');
+    setState(initialAddress?.state || '');
+    setPincode(initialAddress?.pincode || '');
+    setAddressType(initialAddress?.addressType || 'HOME');
+    setLatitude(isValidCoordinate(initialAddress?.latitude, initialAddress?.longitude)
+      ? initialAddress?.latitude ?? null
+      : null);
+    setLongitude(isValidCoordinate(initialAddress?.latitude, initialAddress?.longitude)
+      ? initialAddress?.longitude ?? null
+      : null);
+    setSource(initialAddress?.source || 'MANUAL');
+    setValidationError('');
+  }, [
+    visible,
+    initialAddress?.houseNumber,
+    initialAddress?.street,
+    initialAddress?.landmark,
+    initialAddress?.city,
+    initialAddress?.state,
+    initialAddress?.pincode,
+    initialAddress?.addressType,
+    initialAddress?.latitude,
+    initialAddress?.longitude,
+    initialAddress?.source,
+  ]);
 
   useEffect(() => {
     const query = searchQuery.trim();
@@ -344,6 +388,11 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       setValidationError('Please enter a valid 6-digit Indian PIN code.');
       return;
     }
+    if (!isValidCoordinate(latitude, longitude)) {
+      setActiveTab('MANUAL');
+      setValidationError('Search and select a location result or popular location to set valid map coordinates.');
+      return;
+    }
 
     const formattedParts = [
       houseNumber.trim(),
@@ -362,8 +411,8 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       state: state.trim() || 'Delhi',
       pincode: pincode.trim(),
       addressType,
-      latitude: latitude ?? 28.6139,
-      longitude: longitude ?? 77.2090,
+      latitude,
+      longitude,
       source,
       formattedAddress: formattedParts.join(', '),
     };
@@ -404,7 +453,6 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
               style={[styles.tabButton, activeTab === 'GPS' && styles.activeTabButton]}
               onPress={() => {
                 setActiveTab('GPS');
-                setSource('GPS');
                 handleDetectCurrentLocation();
               }}
             >
@@ -669,6 +717,8 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                     onChangeText={(val) => {
                       setStreet(val);
                       setSource('MANUAL');
+                      setLatitude(null);
+                      setLongitude(null);
                     }}
                     placeholder="e.g. Connaught Place"
                     placeholderTextColor={colors.textMuted}
@@ -696,6 +746,8 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                     onChangeText={(val) => {
                       setCity(val);
                       setSource('MANUAL');
+                      setLatitude(null);
+                      setLongitude(null);
                     }}
                     placeholder="e.g. New Delhi"
                     placeholderTextColor={colors.textMuted}

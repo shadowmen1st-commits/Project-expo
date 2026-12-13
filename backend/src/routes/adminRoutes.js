@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import {
-    getPendingWorkers, verifyWorker, approveWorkerAdmin, rejectWorkerAdmin, suspendWorkerAdmin, reactivateWorkerAdmin, updateWorkerServiceAreaAdmin, viewDocumentDetails,
+    getPendingWorkers, verifyWorker, approveWorkerAdmin, rejectWorkerAdmin, suspendWorkerAdmin, reactivateWorkerAdmin, updateWorkerServiceAreaAdmin, updateWorkerHourlyRateAdmin, viewDocumentDetails,
     createCategory, getCategories, getAdminCategories, updateCategory, setCategoryStatus, deleteCategory, createCommissionRule, getCommissionRules,
     getAnalytics, getAuditLogs, getPayoutRequests, processPayout,
     getCompanies, getCompanyVerificationsList, verifyCompany, rejectCompany, suspendCompany, activateCompany,
@@ -67,6 +67,7 @@ router.patch('/workers/:id/reject', requirePermission('workers.approve'), reject
 router.patch('/workers/:id/suspend', requirePermission('workers.approve'), suspendWorkerAdmin);
 router.patch('/workers/:id/reactivate', requirePermission('workers.approve'), reactivateWorkerAdmin);
 router.patch('/workers/:id/service-area', requirePermission('workers.approve'), updateWorkerServiceAreaAdmin);
+router.patch('/workers/:id/hourly-rate', requirePermission('workers.approve'), updateWorkerHourlyRateAdmin);
 router.get('/documents/view/:docId', requirePermission('documents.review'), viewDocumentDetails);
 
 // ── Categories & Commission ────────────────────────────────────────────────────

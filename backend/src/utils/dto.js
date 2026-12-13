@@ -145,6 +145,12 @@ export const toSafeBookingDTO = (booking) => {
         activeWorkDurationSeconds: b.activeWorkDurationSeconds,
         finalBillPaise: b.finalBillPaise,
         overtimeBillBreakdown: b.overtimeBillBreakdown,
+        reservedLotDurationMinutes: b.durationMinutes,
+        activeWorkingMinutes: b.overtimeBillBreakdown?.activeWorkingMinutes
+            ?? (b.activeWorkDurationSeconds != null ? Math.ceil(Number(b.activeWorkDurationSeconds) / 60) : undefined),
+        billableDurationMinutes: b.overtimeBillBreakdown?.billableMinutes,
+        overtimeMinutes: b.overtimeBillBreakdown?.overtimeMinutes,
+        lotOvertimeMinutes: b.overtimeBillBreakdown?.lotOvertimeMinutes,
         finalBillStatus: b.finalBillStatus,
         outstandingBalancePaise: b.outstandingBalancePaise,
         outstandingBalancePaidPaise: b.outstandingBalancePaidPaise,

@@ -407,6 +407,51 @@ export const updateWorkerServiceAreaAdmin = async (req, res, next) => {
         return next(error);
     }
 };
+
+export const updateWorkerHourlyRateAdmin = async (req, res, next) => {
+    try {
+        const { id } = req.params;
+        const rawRupees = req.body?.hourlyRateRupees;
+        const rawPaise = req.body?.hourlyRate;
+        const hourlyRatePaise = rawRupees !== undefined
+            ? Math.round(Number(rawRupees) * 100)
+            : Math.round(Number(rawPaise));
+
+        if (!Number.isSafeInteger(hourlyRatePaise) || hourlyRatePaise <= 0) {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'INVALID_HOURLY_RATE',
+                message: 'Hourly rate must be a positive number.',
+            });
+        }
+
+        const profile = await WorkerProfile.findOneAndUpdate(
+            { $or: [{ _id: id }, { userId: id }] },
+            { $set: { hourlyRate: hourlyRatePaise } },
+            { new: true }
+        );
+        if (!profile) {
+            return res.status(404).json({
+                success: false,
+                errorCode: 'WORKER_NOT_FOUND',
+                message: 'Worker profile not found.',
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: 'Worker hourly rate updated.',
+            worker: {
+                id: String(profile._id),
+                userId: String(profile.userId),
+                hourlyRate: profile.hourlyRate,
+                hourlyRateRupees: Number((profile.hourlyRate / 100).toFixed(2)),
+            },
+        });
+    } catch (error) {
+        return next(error);
+    }
+};
 export const viewDocumentDetails = async (req, res, next) => {
     const { docId } = req.params;
     try {

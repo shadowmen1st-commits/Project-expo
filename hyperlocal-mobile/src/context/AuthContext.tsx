@@ -5,6 +5,7 @@ import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import api from '../config/api';
 import { storage } from '../utils/storage';
+import { getOAuthCallbackTokens, isTerminalAuthenticationFailure } from '../utils/authSession';
 
 // Complete auth session if redirected on web or deep linking
 WebBrowser.maybeCompleteAuthSession();
@@ -47,25 +48,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const token = await storage.getItem('accessToken');
       if (!token || token === 'null' || token === 'undefined' || !token.trim()) {
+        delete api.defaults.headers.common.Authorization;
         setUser(null);
         setLoading(false);
         return;
       }
       if (__DEV__) console.log('AUTH: Restoring session via /auth/me');
+      api.defaults.headers.common.Authorization = `Bearer ${token.trim()}`;
       const response = await api.get('/auth/me');
       if (response.data?.user) {
         setUser(response.data.user);
         if (__DEV__) console.log('AUTH: Session restored successfully for', response.data.user.email);
       } else {
-        await storage.removeItem('accessToken');
-        await storage.removeItem('refreshToken');
-        setUser(null);
+        throw new Error('Session restoration returned no user profile.');
       }
     } catch (err) {
-      if (__DEV__) console.log('AUTH: restoreSession failed, clearing session storage');
-      await storage.removeItem('accessToken');
-      await storage.removeItem('refreshToken');
-      setUser(null);
+      const status = (err as any)?.response?.status;
+      if (__DEV__) console.log('AUTH: restoreSession failed', { status, message: (err as any)?.message });
+      if (isTerminalAuthenticationFailure(status)) {
+        await storage.removeItem('accessToken');
+        await storage.removeItem('refreshToken');
+        delete api.defaults.headers.common.Authorization;
+        delete api.defaults.headers.common.Authorization;
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -115,6 +121,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (accessToken) {
         await storage.setItem('accessToken', accessToken);
+        api.defaults.headers.common.Authorization = `Bearer ${accessToken}`;
         console.log('[AUTH_TOKEN_STORAGE]', { accessTokenStored: true });
       }
       if (refreshToken) {
@@ -167,6 +174,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (accessToken) {
         await storage.setItem('accessToken', accessToken);
+        api.defaults.headers.common.Authorization = `Bearer ${accessToken}`;
       }
       if (refreshToken) {
         await storage.setItem('refreshToken', refreshToken);
@@ -186,10 +194,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       if (accessToken) {
         await storage.setItem('accessToken', accessToken);
+        api.defaults.headers.common.Authorization = `Bearer ${accessToken}`;
         if (__DEV__) console.log('AUTH: token stored successfully');
       }
       if (refreshToken) {
         await storage.setItem('refreshToken', refreshToken);
+      } else {
+        await storage.removeItem('refreshToken');
       }
       const response = await api.get('/auth/me');
       const userData = response.data?.user;
@@ -229,7 +240,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (authResult.type === 'success' && authResult.url) {
         const parsedUrl = Linking.parse(authResult.url);
-        const token = (parsedUrl.queryParams?.token as string) || (parsedUrl.queryParams?.accessToken as string);
+        const { accessToken: token, refreshToken } = getOAuthCallbackTokens(parsedUrl.queryParams || {});
         const oauthStatus = parsedUrl.queryParams?.oauth;
         const errorCode = parsedUrl.queryParams?.errorCode;
 
@@ -238,7 +249,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (token) {
-          const userObj = await loginWithToken(token);
+          const userObj = await loginWithToken(token, refreshToken);
           return userObj;
         } else {
           throw new Error('No authentication token received from Google callback.');

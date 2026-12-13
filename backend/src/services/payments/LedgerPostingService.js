@@ -332,6 +332,15 @@ export class LedgerPostingService {
      */
     static async postOutstandingPaymentCaptured(booking, paymentOrderId, paymentTransactionId, providerPaymentId, amountPaise, requestMeta = {}) {
         const idempotencyKey = `OUTSTANDING_PAYMENT_CAPTURED:${providerPaymentId}`;
+        const commissionBps = Number(
+            booking.pricingSnapshot?.commissionPercentageBps ||
+            (Number(booking.commissionPercentage || 0) * 100) ||
+            0
+        );
+        const commissionPaise = commissionBps > 0
+            ? Math.round((amountPaise * commissionBps) / 10000)
+            : 0;
+        const workerEarningPaise = Math.max(0, amountPaise - commissionPaise);
         const entries = [
             {
                 code: 'PAYMENT_GATEWAY_RECEIVABLE',
@@ -340,13 +349,21 @@ export class LedgerPostingService {
                 amountPaise,
                 description: `Razorpay outstanding balance receivable for booking ${booking.bookingNumber}`,
             },
-            {
-                code: 'CUSTOMER_FUNDS_HELD',
+            ...(workerEarningPaise > 0 ? [{
+                code: 'WORKER_EARNINGS_PENDING',
+                ownerType: 'WORKER',
+                ownerId: booking.workerId,
+                direction: 'CREDIT',
+                amountPaise: workerEarningPaise,
+                description: `Worker overtime earnings pending for booking ${booking.bookingNumber}`,
+            }] : []),
+            ...(commissionPaise > 0 ? [{
+                code: 'PLATFORM_COMMISSION_REVENUE',
                 ownerType: 'SYSTEM',
                 direction: 'CREDIT',
-                amountPaise,
-                description: `Customer outstanding funds held for booking ${booking.bookingNumber}`,
-            },
+                amountPaise: commissionPaise,
+                description: `Platform commission from overtime for booking ${booking.bookingNumber}`,
+            }] : []),
         ];
         const res = await LedgerPostingService.postTransaction({
             transactionType: 'OUTSTANDING_PAYMENT_CAPTURED',
@@ -373,6 +390,36 @@ export class LedgerPostingService {
                 ipAddress: requestMeta.ipAddress,
                 userAgent: requestMeta.userAgent,
             });
+            if (workerEarningPaise > 0 && booking.workerId) {
+                await WorkerEarning.findOneAndUpdate(
+                    { bookingId: booking._id },
+                    {
+                        $inc: { amountPaise: workerEarningPaise },
+                        $setOnInsert: {
+                            earningNumber: `ERN-${crypto.randomBytes(6).toString('hex').toUpperCase()}`,
+                            workerId: booking.workerId,
+                            bookingId: booking._id,
+                            ledgerTransactionId: res.transaction._id,
+                            currency: 'INR',
+                            status: 'PENDING',
+                            earnedAt: new Date(),
+                            availableAt: new Date(Date.now() + (config.PAYMENT_SETTLEMENT_HOLD_HOURS || 24) * 60 * 60 * 1000),
+                            idempotencyKey: `WORKER_EARNING:${booking._id}`,
+                        },
+                    },
+                    { upsert: true, new: true }
+                );
+                const pendingAccount = await LedgerPostingService.resolveAccount(
+                    'WORKER_EARNINGS_PENDING',
+                    'WORKER',
+                    booking.workerId
+                );
+                await WorkerWallet.findOneAndUpdate(
+                    { workerId: booking.workerId },
+                    { $set: { pendingBalancePaise: Math.max(0, pendingAccount.cachedBalancePaise) } },
+                    { upsert: true }
+                );
+            }
         }
         return res;
     }

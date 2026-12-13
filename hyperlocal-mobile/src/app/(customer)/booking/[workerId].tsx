@@ -31,6 +31,7 @@ import { resolveWorkerImage } from '../../../utils/imageUtils';
 import RazorpayCheckout from 'react-native-razorpay';
 import { storage } from '../../../utils/storage';
 import { normalizeBookingStatus } from '../../../utils/formatters';
+import { buildAvailabilityLocationKey } from '../../../utils/availabilityLocation';
 import {
   buildThreeHourSlotsFromWorker,
   getTodayISTDateString,
@@ -40,10 +41,12 @@ import {
 
 export interface SlotAvailability {
   time: string; // e.g. "08:00 AM"
-  endTime?: string; // e.g. "11:00 AM"
-  label?: string; // e.g. "08:00 AM – 11:00 AM"
+  endTime?: string; // e.g. "09:00 AM"
+  label?: string; // e.g. "08:00 AM – 09:00 AM"
   startIso: string;
   endIso: string;
+  lotEndIso?: string;
+  lotDurationHours?: number;
   durationHours?: number;
   available: boolean;
   status?: 'AVAILABLE' | 'BUSY' | 'UNAVAILABLE';
@@ -105,6 +108,14 @@ function getAvailabilityServiceLocation(location: {
     state: location.serviceState.trim() || location.detectedState || undefined,
     postalCode: location.pincode.trim() || location.detectedPostalCode || undefined,
   };
+}
+
+function getApiRejectionMessage(error: unknown): string | null {
+  const responseMessage = (error as { response?: { data?: { message?: unknown } } } | null)
+    ?.response?.data?.message;
+  return typeof responseMessage === 'string' && responseMessage.trim()
+    ? responseMessage
+    : null;
 }
 
 /**
@@ -233,6 +244,7 @@ export default function CreateBookingScreen() {
     latitude: customerLat,
     longitude: customerLng,
     loading: locationLoading,
+    error: locationError,
     refreshLocation,
   } = useLocationContext();
 
@@ -256,7 +268,7 @@ export default function CreateBookingScreen() {
 
   const [date, setDate] = useState(defaultDate);
   const [startTime, setStartTime] = useState('');
-  const [duration, setDuration] = useState<number>(3);
+  const [duration, setDuration] = useState<number>(1);
   const [showTimeModal, setShowTimeModal] = useState(false);
 
   // Booking Mode: INSTANT ('Book Now') vs SCHEDULED ('Schedule for Later')
@@ -299,24 +311,32 @@ export default function CreateBookingScreen() {
   const [pincode, setPincode] = useState(detectedPostalCode || '');
   const [instructions, setInstructions] = useState('');
   const [addressType, setAddressType] = useState<'HOME' | 'OFFICE' | 'OTHER'>('HOME');
-  const [locationSource, setLocationSource] = useState<'GPS' | 'MANUAL'>('GPS');
+  const [locationSource, setLocationSource] = useState<'GPS' | 'MANUAL'>(
+    isValidCoordinate(customerLat, customerLng) ? 'GPS' : 'MANUAL'
+  );
   const [selectedLat, setSelectedLat] = useState<number | null>(customerLat);
   const [selectedLng, setSelectedLng] = useState<number | null>(customerLng);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const manualAddressEditedRef = useRef(false);
 
   // Auto-sync address once if location finishes detecting after mount
   useEffect(() => {
+    if (manualAddressEditedRef.current) return;
     if (detectedCity) setCity((prev) => prev || detectedCity);
     if (detectedPostalCode) setPincode((prev) => prev || detectedPostalCode);
     if (detectedStreet || detectedDistrict) {
       setStreet((prev) => prev || detectedStreet || detectedDistrict || '');
     }
     if (detectedState) setServiceState((prev) => prev || detectedState);
-    if (customerLat !== null) setSelectedLat((prev) => (prev === null ? customerLat : prev));
-    if (customerLng !== null) setSelectedLng((prev) => (prev === null ? customerLng : prev));
+    if (isValidCoordinate(customerLat, customerLng)) {
+      setSelectedLat((prev) => (prev === null ? customerLat : prev));
+      setSelectedLng((prev) => (prev === null ? customerLng : prev));
+      setLocationSource((prev) => (prev === 'MANUAL' ? 'GPS' : prev));
+    }
   }, [detectedCity, detectedState, detectedPostalCode, detectedStreet, detectedDistrict, customerLat, customerLng]);
 
   const handleLocationPicked = (loc: CustomerAddressData) => {
+    manualAddressEditedRef.current = true;
     setHouseNo(loc.houseNumber);
     setStreet(loc.street);
     setLandmark(loc.landmark);
@@ -329,6 +349,13 @@ export default function CreateBookingScreen() {
     setLocationSource(loc.source);
   };
 
+  const invalidateCoordinatesForManualAddress = () => {
+    manualAddressEditedRef.current = true;
+    setLocationSource('MANUAL');
+    setSelectedLat(null);
+    setSelectedLng(null);
+  };
+
   const [loadingWorker, setLoadingWorker] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -337,6 +364,8 @@ export default function CreateBookingScreen() {
   const isProcessingRef = useRef(false);
   const instantAvailabilityRequestRef = useRef(0);
   const slotAvailabilityRequestRef = useRef(0);
+  const slotFetchKeyRef = useRef('');
+  const instantFetchKeyRef = useRef('');
   const startTimeRef = useRef(startTime);
   startTimeRef.current = startTime;
   const workerRef = useRef(worker);
@@ -393,7 +422,7 @@ export default function CreateBookingScreen() {
     nextDay.setDate(nextDay.getDate() + 1);
     setDate(nextDay.toISOString().split('T')[0]);
     setStartTime('');
-    setDuration(3);
+    setDuration(1);
     setInstantAvailable(null);
     setInstantAvailabilityMsg('');
     setCheckingInstantAvailability(false);
@@ -471,11 +500,16 @@ export default function CreateBookingScreen() {
       Number(category.minimumBookingDuration) || 1,
       Math.ceil(Number(category.durationHours) || 2)
     );
-    setDuration(estimatedHours);
+    setDuration(Math.max(1, estimatedHours));
   }, [bookingMode, selectedCategoryId, categories, canonicalParamId]);
 
   const selectedServiceCategory = categories.find(
     (item) => String(item._id || item.id) === selectedCategoryId
+  );
+  const minimumBookingHours = Math.max(
+    1,
+    Number(worker?.minimumBookingDuration) || 1,
+    Number(selectedServiceCategory?.minimumBookingDuration) || 1
   );
   const selectedCategoryName = selectedServiceCategory?.name || '';
   const selectedCategoryIsOffered = Boolean(selectedServiceCategory);
@@ -592,7 +626,8 @@ export default function CreateBookingScreen() {
           params: {
             workerId: String(effectiveWorkerId),
             date: targetDate,
-            slotDurationHours: targetDuration || 3,
+            slotDurationHours: 1,
+            lotDurationHours: targetDuration || 1,
             bookingType: targetBookingType,
             ...serviceLocation,
             ...(effectiveCatId && isValidObjectId(effectiveCatId) ? { serviceCategoryId: String(effectiveCatId) } : {}),
@@ -606,7 +641,7 @@ export default function CreateBookingScreen() {
         if (slotsErr?.response?.status !== 404) {
           throw slotsErr;
         }
-        let candidateSlots = buildThreeHourSlotsFromWorker(workerRef.current, targetDate, targetDuration || 3);
+        let candidateSlots: any[] = buildThreeHourSlotsFromWorker(workerRef.current, targetDate, targetDuration || 1);
         let unavailableReason: string | null = null;
 
         if (candidateSlots.length === 0 && !Array.isArray(workerRef.current?.availability)) {
@@ -637,7 +672,7 @@ export default function CreateBookingScreen() {
                 candidateSlots = buildThreeHourSlotsFromWorker(
                   { availability: parsedRanges },
                   targetDate,
-                  targetDuration || 3
+                  targetDuration || 1
                 );
               }
             }
@@ -660,7 +695,7 @@ export default function CreateBookingScreen() {
               const checkRes = await api.post('/bookings/availability/check', {
                 workerId: String(effectiveWorkerId),
                 scheduledStart: slot.startIso,
-                scheduledEnd: slot.endIso,
+                scheduledEnd: slot.lotEndIso || slot.endIso,
                 pricingType: 'HOURLY',
                 bookingType: targetBookingType,
                 serviceLocation,
@@ -706,6 +741,15 @@ export default function CreateBookingScreen() {
       const serviceLocation = getAvailabilityServiceLocation(locationSnapshotRef.current);
       const effectiveCatId = isValidObjectId(selectedCategoryId) ? selectedCategoryId : undefined;
 
+      if (!isValidCoordinate(serviceLocation.latitude, serviceLocation.longitude)) {
+        setSlotAvailabilities([]);
+        setStartTime('');
+        setServerPricePreview(null);
+        setAvailabilityWarning('Search and select an address or choose a saved location to check worker availability.');
+        setCheckingAvailability(false);
+        return;
+      }
+
       setCheckingAvailability(true);
       setAvailabilityWarning('');
       setServerPricePreview(null);
@@ -715,7 +759,7 @@ export default function CreateBookingScreen() {
           targetDate,
           effectiveWorkerId,
           effectiveCatId,
-          targetDuration || 3,
+          targetDuration || 1,
           serviceLocation
         );
 
@@ -731,28 +775,34 @@ export default function CreateBookingScreen() {
           : fetchedSlots.find((s) => s.available && s.pricePreview);
         setServerPricePreview(priceSlot?.pricePreview || null);
 
-        if (unavailableReason === 'WORKER_OUT_OF_SERVICE_AREA') {
+        const serviceAreaRejection = fetchedSlots.find(
+          (slot) => slot.reasonCode === 'WORKER_OUT_OF_SERVICE_AREA'
+        );
+        if (unavailableReason === 'WORKER_OUT_OF_SERVICE_AREA' || serviceAreaRejection) {
           if (activeStartTime) setStartTime('');
-          setAvailabilityWarning('This professional does not serve the selected service location.');
+          setAvailabilityWarning(serviceAreaRejection?.reason || 'This professional does not serve the selected service location.');
         } else if (activeStartTime && (!currentSlotObj || !currentSlotObj.available)) {
           setStartTime('');
           setAvailabilityWarning(
-            'The previously selected slot is no longer available. Please choose an available 3-hour slot.'
+            `The previously selected LOT is no longer available. Please choose another available ${targetDuration}-hour LOT.`
           );
         } else if (unavailableReason === 'WORKER_NOT_WORKING_TODAY') {
           setAvailabilityWarning('Worker is not available on the selected day of the week.');
         } else if (unavailableReason === 'WORKER_ON_LEAVE') {
           setAvailabilityWarning('Worker is on leave on the selected date.');
         } else if (fetchedSlots.length > 0 && availableCount === 0) {
-          setAvailabilityWarning(`All 3-hour slots on ${targetDate} are booked or passed. Please select another date.`);
+          setAvailabilityWarning(`All ${targetDuration}-hour LOTs on ${targetDate} are booked or passed. Please select another date.`);
         } else if (fetchedSlots.length === 0) {
-          setAvailabilityWarning(`No 3-hour slots are configured for this worker on ${targetDate}.`);
+          setAvailabilityWarning(`No ${targetDuration}-hour LOTs are configured for this worker on ${targetDate}.`);
         }
       } catch (err) {
         if (requestId === slotAvailabilityRequestRef.current) {
           console.error('Availability scan error:', err);
           setSlotAvailabilities([]);
-          setAvailabilityWarning('Unable to load available 3-hour slots right now.');
+          setAvailabilityWarning(
+            getApiRejectionMessage(err) ||
+            `Unable to load available ${targetDuration}-hour LOTs right now.`
+          );
         }
       } finally {
         if (requestId === slotAvailabilityRequestRef.current) {
@@ -784,11 +834,20 @@ export default function CreateBookingScreen() {
       const requestId = ++instantAvailabilityRequestRef.current;
 
       const effectiveCatId = isValidObjectId(selectedCategoryId) ? selectedCategoryId : undefined;
+      const serviceLocation = getAvailabilityServiceLocation(locationSnapshotRef.current);
+      if (!isValidCoordinate(serviceLocation.latitude, serviceLocation.longitude)) {
+        setSlotAvailabilities([]);
+        setStartTime('');
+        setServerPricePreview(null);
+        setInstantAvailable(null);
+        setInstantAvailabilityMsg('Search and select an address or choose a saved location to check availability.');
+        setCheckingInstantAvailability(false);
+        return;
+      }
       setCheckingInstantAvailability(true);
       setInstantAvailabilityMsg('');
 
       try {
-        const serviceLocation = getAvailabilityServiceLocation(locationSnapshotRef.current);
         const { slots, unavailableReason } = await fetchThreeHourSlotsForDate(
           instantDate,
           effectiveWorkerId,
@@ -821,6 +880,7 @@ export default function CreateBookingScreen() {
           setInstantAvailabilityMsg(`${availableSlots.length} available time slot(s) today. Select one to continue.`);
         } else {
           setInstantAvailable(false);
+          const rejectedSlot = slots.find((slot) => !slot.available && slot.reason);
           const reasonMessages: Record<string, string> = {
             SERVICE_LOCATION_REQUIRED: 'Select your service location to check availability.',
             WORKER_OUT_OF_SERVICE_AREA: 'This professional does not serve the selected service location.',
@@ -831,6 +891,7 @@ export default function CreateBookingScreen() {
           };
           setInstantAvailabilityMsg(
             reasonMessages[unavailableReason || ''] ||
+            rejectedSlot?.reason ||
             (slots.length > 0
               ? 'No available time slots remain today. Choose Scheduled Booking or another professional.'
               : 'No time slots are configured for this professional today.')
@@ -842,7 +903,9 @@ export default function CreateBookingScreen() {
         setSlotAvailabilities([]);
         setServerPricePreview(null);
         setInstantAvailable(null);
-        setInstantAvailabilityMsg('Unable to load today’s time slots right now.');
+        setInstantAvailabilityMsg(
+          getApiRejectionMessage(err) || 'Unable to load today’s time slots right now.'
+        );
       } finally {
         if (requestId === instantAvailabilityRequestRef.current) {
           setCheckingInstantAvailability(false);
@@ -878,9 +941,29 @@ export default function CreateBookingScreen() {
     if (!selectedCategoryIsOffered) return;
     if (bookingMode === 'INSTANT') {
       if (!activeInstantDuration) return;
+      const fetchKey = `${activeInstantDate}|${activeInstantDuration}|${selectedCategoryId || ''}|instant`;
+      const fetchKeyWithLocation = `${fetchKey}|${buildAvailabilityLocationKey({
+        latitude: selectedLat,
+        longitude: selectedLng,
+        city,
+        state: serviceState,
+        postalCode: pincode,
+      })}`;
+      if (instantFetchKeyRef.current === fetchKeyWithLocation) return;
+      instantFetchKeyRef.current = fetchKeyWithLocation;
       void checkInstantAvailability(activeInstantDuration);
     } else if (activeScheduledDate) {
-      void checkSlotAvailability(activeScheduledDate, activeScheduledDuration || 3);
+      const fetchKey = `${activeScheduledDate}|${activeScheduledDuration}|${selectedCategoryId || ''}|scheduled`;
+      const fetchKeyWithLocation = `${fetchKey}|${buildAvailabilityLocationKey({
+        latitude: selectedLat,
+        longitude: selectedLng,
+        city,
+        state: serviceState,
+        postalCode: pincode,
+      })}`;
+      if (slotFetchKeyRef.current === fetchKeyWithLocation) return;
+      slotFetchKeyRef.current = fetchKeyWithLocation;
+      void checkSlotAvailability(activeScheduledDate, activeScheduledDuration || 1);
     }
 
     return () => {
@@ -896,6 +979,12 @@ export default function CreateBookingScreen() {
     activeScheduledDuration,
     canonicalParamId,
     loadedWorkerKey,
+    selectedCategoryId,
+    selectedLat,
+    selectedLng,
+    city,
+    serviceState,
+    pincode,
     selectedCategoryIsOffered,
     checkInstantAvailability,
     checkSlotAvailability,
@@ -951,6 +1040,10 @@ export default function CreateBookingScreen() {
       setErrorMsg('Invalid worker ID. Please select a valid verified professional.');
       return;
     }
+    if (!isValidCoordinate(selectedLat, selectedLng)) {
+      setErrorMsg('Choose a service address from search or saved locations so we can verify its coordinates.');
+      return;
+    }
 
     // 2. Address validation with robust fallbacks
     const effectiveHouseNo = houseNo.trim() || 'Flat 101';
@@ -993,6 +1086,10 @@ export default function CreateBookingScreen() {
     let endIso = '';
     let effectiveBookingType: 'INSTANT' | 'SCHEDULED' = bookingMode;
     let bookingDuration = bookingMode === 'INSTANT' ? instantEstimatedDuration : duration;
+    if (!Number.isFinite(bookingDuration) || bookingDuration < 1) {
+      setErrorMsg('Minimum booking duration is 1 hour.');
+      return;
+    }
 
     if (bookingMode === 'INSTANT') {
       const selectedInstantSlot = slotAvailabilities.find((slot) => slot.time === startTime);
@@ -1008,19 +1105,19 @@ export default function CreateBookingScreen() {
       finalDate = instantDate;
       finalTime = selectedInstantSlot.time;
       startIso = selectedInstantSlot.startIso;
-      endIso = selectedInstantSlot.endIso;
+      endIso = selectedInstantSlot.lotEndIso || selectedInstantSlot.endIso;
     } else {
       if (!date.trim()) {
         setErrorMsg('Please select a valid service date.');
         return;
       }
       if (!startTime.trim()) {
-        setErrorMsg('Please select an available 3-hour time slot.');
+        setErrorMsg(`Please select an available ${bookingDuration}-hour LOT.`);
         return;
       }
       const selectedSlot = slotAvailabilities.find((slot) => slot.time === startTime);
       if (!selectedSlot?.available) {
-        setErrorMsg(selectedSlot?.reason || 'Please select a 3-hour time slot confirmed as available.');
+        setErrorMsg(selectedSlot?.reason || `Please select a ${bookingDuration}-hour LOT confirmed as available.`);
         return;
       }
       if (isSlotPassedInIST(date, startTime)) {
@@ -1028,7 +1125,7 @@ export default function CreateBookingScreen() {
         return;
       }
       startIso = selectedSlot.startIso || formatToISTIsoString(date, startTime);
-      endIso = selectedSlot.endIso || calculateScheduledEndIso(startIso, bookingDuration || 3);
+      endIso = selectedSlot.lotEndIso || calculateScheduledEndIso(startIso, bookingDuration || 1);
     }
 
     const fullAddress = [
@@ -1281,8 +1378,8 @@ export default function CreateBookingScreen() {
       setErrorMsg(msg);
       if (status === 409 && bookingMode === 'SCHEDULED') {
         setStartTime('');
-        setAvailabilityWarning('This slot is no longer available. Available 3-hour slots have been refreshed.');
-        void checkSlotAvailability(date, 3);
+        setAvailabilityWarning(`This LOT is no longer available. Available ${duration}-hour LOTs have been refreshed.`);
+        void checkSlotAvailability(date, duration);
       }
       if (status === 409 && bookingMode === 'INSTANT') {
         setStartTime('');
@@ -1610,6 +1707,11 @@ export default function CreateBookingScreen() {
                         >
                           {status}
                         </Text>
+                        {!isAvailable && slot.reason ? (
+                          <Text style={{ color: colors.textSecondary, fontSize: typography.sizes.xs }}>
+                            {slot.reason}
+                          </Text>
+                        ) : null}
                       </TouchableOpacity>
                     );
                   })}
@@ -1630,7 +1732,7 @@ export default function CreateBookingScreen() {
                   />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.fieldLabel}>3-Hour Slot (Asia/Kolkata)</Text>
+                  <Text style={styles.fieldLabel}>Available LOT (Asia/Kolkata)</Text>
                   <TouchableOpacity
                     style={[
                       styles.timeDropdownButton,
@@ -1664,7 +1766,7 @@ export default function CreateBookingScreen() {
                               if (activeSlot) {
                                 return activeSlot.label || `${formatTimeInIST(activeSlot.startIso)} – ${formatTimeInIST(activeSlot.endIso)}`;
                               }
-                              return startTime || 'Select 3-hr slot';
+                              return startTime || `Select ${duration}-hr LOT`;
                             })()}
                       </Text>
                     </View>
@@ -1673,11 +1775,41 @@ export default function CreateBookingScreen() {
                 </View>
               </View>
 
+              <View style={styles.lotDurationRow}>
+                <View>
+                  <Text style={styles.fieldLabel}>LOT Duration</Text>
+                  <Text style={styles.instantInfoSub}>Minimum booking: 1 hour</Text>
+                </View>
+                <View style={styles.lotDurationControls}>
+                  {Array.from({ length: 12 - minimumBookingHours + 1 }, (_, index) => minimumBookingHours + index)
+                    .filter((hours) => hours <= 12)
+                    .map((hours) => (
+                      <TouchableOpacity
+                        key={hours}
+                        style={[
+                          styles.lotDurationChip,
+                          duration === hours && styles.lotDurationChipActive,
+                        ]}
+                        onPress={() => handleDurationChange(hours)}
+                      >
+                        <Text
+                          style={[
+                            styles.lotDurationChipText,
+                            duration === hours && styles.lotDurationChipTextActive,
+                          ]}
+                        >
+                          {hours}h
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                </View>
+              </View>
+
               <View style={styles.slotSummaryRow}>
                 <Text style={styles.slotCountText}>
                   {checkingAvailability
-                    ? 'Loading 3-hour slots...'
-                    : `${availableSlotsCount} of ${slotAvailabilities.length} 3-hour slot(s) available for ${date} (IST)`}
+                    ? `Loading ${duration}-hour LOTs...`
+                    : `${availableSlotsCount} of ${slotAvailabilities.length} ${duration}-hour LOT(s) available for ${date} (IST)`}
                 </Text>
                 {availableSlotsCount === 0 && !checkingAvailability && (
                   <TouchableOpacity
@@ -1695,12 +1827,13 @@ export default function CreateBookingScreen() {
               {startTime ? (() => {
                 const activeSlot = slotAvailabilities.find((s) => s.time === startTime);
                 const startDisplay = activeSlot?.startIso ? formatTimeInIST(activeSlot.startIso) : startTime;
-                const endDisplay = activeSlot?.endIso ? formatTimeInIST(activeSlot.endIso) : '';
+                const lotEndIso = activeSlot?.lotEndIso || activeSlot?.endIso;
+                const endDisplay = lotEndIso ? formatTimeInIST(lotEndIso) : '';
                 return (
                   <View style={styles.infoBanner}>
                     <Ionicons name="checkmark-circle-outline" size={18} color="#2563EB" />
                     <Text style={styles.infoText}>
-                      Selected slot: {startDisplay}{endDisplay ? ` – ${endDisplay}` : ''} (Asia/Kolkata · 3 hrs)
+                      Selected LOT: {startDisplay}{endDisplay ? ` – ${endDisplay}` : ''} (Asia/Kolkata · {duration} hrs)
                     </Text>
                   </View>
                 );
@@ -1723,7 +1856,6 @@ export default function CreateBookingScreen() {
                         ]}
                         onPress={() => {
                           setStartTime(slot.time);
-                          setDuration(slot.durationHours || 3);
                           setServerPricePreview(slot.pricePreview || null);
                           setErrorMsg('');
                           setAvailabilityWarning('');
@@ -1756,6 +1888,11 @@ export default function CreateBookingScreen() {
                         >
                           {slot.isPast ? 'Past' : isAvailable ? 'Available' : ['BOOKING_CONFLICT', 'BUFFER_CONFLICT', 'ACTIVE_BOOKING'].includes(String((slot as any).unavailableReason || '')) ? 'Booked' : 'Unavailable'}
                         </Text>
+                        {!isAvailable && slot.reason ? (
+                          <Text style={{ color: colors.textSecondary, fontSize: typography.sizes.xs }}>
+                            {slot.reason}
+                          </Text>
+                        ) : null}
                       </TouchableOpacity>
                     );
                   })}
@@ -1793,7 +1930,15 @@ export default function CreateBookingScreen() {
                 <TouchableOpacity
                   style={styles.locationActionBtn}
                   onPress={async () => {
-                    await refreshLocation(true);
+                    const detected = await refreshLocation(true);
+                    if (!detected) return;
+                    manualAddressEditedRef.current = false;
+                    setSelectedLat(detected.latitude);
+                    setSelectedLng(detected.longitude);
+                    setStreet(detected.street || '');
+                    setCity(detected.city || '');
+                    setServiceState(detected.state || '');
+                    setPincode(detected.postalCode && /^\d{6}$/.test(detected.postalCode) ? detected.postalCode : '');
                     setLocationSource('GPS');
                   }}
                   activeOpacity={0.7}
@@ -1814,6 +1959,12 @@ export default function CreateBookingScreen() {
                 </TouchableOpacity>
               </View>
             </View>
+
+            {!isValidCoordinate(selectedLat, selectedLng) ? (
+              <Text style={{ color: colors.error, marginTop: spacing.xs }}>
+                {locationError || 'Search and select an address or choose a saved location to set coordinates and check availability.'}
+              </Text>
+            ) : null}
 
             <View style={styles.addressTypeRow}>
               {(['HOME', 'OFFICE', 'OTHER'] as const).map((type) => (
@@ -1848,7 +1999,10 @@ export default function CreateBookingScreen() {
                   label="Street / Area *"
                   placeholder="e.g. Main Road, Sector 5"
                   value={street}
-                  onChangeText={setStreet}
+                  onChangeText={(value) => {
+                    setStreet(value);
+                    invalidateCoordinatesForManualAddress();
+                  }}
                 />
               </View>
             </View>
@@ -1866,7 +2020,10 @@ export default function CreateBookingScreen() {
                   label="City *"
                   placeholder={detectedCity || "Enter City"}
                   value={city}
-                  onChangeText={setCity}
+                  onChangeText={(value) => {
+                    setCity(value);
+                    invalidateCoordinatesForManualAddress();
+                  }}
                 />
               </View>
               <View style={{ flex: 1 }}>
@@ -1874,7 +2031,11 @@ export default function CreateBookingScreen() {
                   label="Pincode (6 digits) *"
                   placeholder={detectedPostalCode || "e.g. 110001"}
                   value={pincode}
-                  onChangeText={setPincode}
+                  onChangeText={(value) => {
+                    setPincode(value);
+                    manualAddressEditedRef.current = true;
+                    setLocationSource('MANUAL');
+                  }}
                   keyboardType="numeric"
                   maxLength={6}
                 />
@@ -2005,7 +2166,7 @@ export default function CreateBookingScreen() {
             </View>
 
             <Text style={styles.modalSubtitle}>
-              Showing 3-hour slots for {date} · Asia/Kolkata (IST)
+              Showing {duration}-hour LOTs for {date} · Asia/Kolkata (IST)
             </Text>
 
             {checkingAvailability ? (
@@ -2018,7 +2179,7 @@ export default function CreateBookingScreen() {
                 <Ionicons name="calendar-outline" size={32} color={colors.textMuted} />
                 <Text style={styles.noSlotsTitle}>No Available Slots</Text>
                 <Text style={styles.emptySlotsText}>
-                  No 3-hour slots are available on {date} for this worker.
+                  No {duration}-hour LOTs are available on {date} for this worker.
                 </Text>
                 <TouchableOpacity
                   style={styles.changeDateBtn}
@@ -2054,7 +2215,6 @@ export default function CreateBookingScreen() {
                       ]}
                       onPress={() => {
                         setStartTime(slot.time);
-                        setDuration(slot.durationHours || 3);
                         setServerPricePreview(slot.pricePreview || null);
                         setErrorMsg('');
                         setAvailabilityWarning('');
@@ -2393,6 +2553,42 @@ const styles = StyleSheet.create({
     fontWeight: typography.weights.semibold,
     color: colors.textSecondary,
     marginBottom: spacing.xs,
+  },
+  lotDurationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginBottom: spacing.sm,
+  },
+  lotDurationControls: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 6,
+    flexShrink: 1,
+  },
+  lotDurationChip: {
+    minWidth: 38,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    backgroundColor: colors.surface,
+  },
+  lotDurationChipActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primary,
+  },
+  lotDurationChipText: {
+    fontSize: 12,
+    fontWeight: typography.weights.bold,
+    color: colors.textSecondary,
+  },
+  lotDurationChipTextActive: {
+    color: colors.textPrimary,
   },
   slotSummaryRow: {
     flexDirection: 'row',

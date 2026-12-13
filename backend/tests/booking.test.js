@@ -246,6 +246,19 @@ async function main(){
     assert.equal(wrongCategoryAvailability.body.errorCode, 'WORKER_SERVICE_MISMATCH');
   });
 
+  const belowOneHourAvailability = await request(app).post('/api/v1/bookings/availability/check').set(authHeaderFor(customer)).send({
+    workerId: worker._id.toString(),
+    serviceCategoryId: category._id.toString(),
+    scheduledStart: start.toISOString(),
+    scheduledEnd: new Date(start.getTime() + 30 * 60 * 1000).toISOString(),
+    pricingType: 'HOURLY',
+    bookingType: 'SCHEDULED',
+  });
+  await test('below 1-hour booking is rejected by availability validation', () => {
+    assert.equal(belowOneHourAvailability.status, 400);
+    assert.equal(belowOneHourAvailability.body.errorCode, 'MINIMUM_BOOKING_DURATION_NOT_MET');
+  });
+
   const overlappingBookingRes = await request(app).post('/api/v1/bookings').set(authHeaderFor(otherCustomer)).send(payload);
   await test('overlapping booking returns an explicit 409 conflict reason', () => {
     assert.equal(overlappingBookingRes.status, 409);
@@ -976,13 +989,13 @@ async function main(){
   });
   await test('booking DTO masks email and phone',async()=>{const res=await request(app).get(`/api/v1/bookings/${bookingId}`).set(authHeaderFor(customer));const text=JSON.stringify(res.body);assert.ok(!text.includes(customer.email)&&!text.includes(customer.phone)&&!text.includes(worker.email));});
 
-  // 3-hour slot generation, multi-range, disabled day, buffer conflicts, and concurrent slot booking
+  // Hourly slot generation, LOT reservation, multi-range, disabled day, buffer conflicts, and concurrent slot booking
   const slotWorker = await createApprovedWorker({ category });
   const [fY, fM, fD] = futureDateStr.split('-').map(Number);
   const weekdayMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
   const targetWeekday = weekdayMap[new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short' }).format(new Date(Date.UTC(fY, fM - 1, fD, 6, 30)))];
 
-  await test('3-hour slot generation from 08:00-20:00 and incomplete range omission', async () => {
+  await test('Hourly slot generation from 08:00-20:00 and incomplete range omission', async () => {
     await WorkerProfile.findOneAndUpdate(
       { userId: slotWorker._id },
       {
@@ -1005,13 +1018,17 @@ async function main(){
       serviceCategoryId: category._id.toString(),
     });
     assert.equal(res.status, 200);
-    assert.equal(res.body.slots.length, 4);
+    assert.equal(res.body.slots.length, 12);
     assert.deepEqual(
       res.body.slots.map((s) => s.label),
-      ['08:00 AM – 11:00 AM', '11:00 AM – 02:00 PM', '02:00 PM – 05:00 PM', '05:00 PM – 08:00 PM']
+      [
+        '08:00 AM – 09:00 AM','09:00 AM – 10:00 AM','10:00 AM – 11:00 AM','11:00 AM – 12:00 PM',
+        '12:00 PM – 01:00 PM','01:00 PM – 02:00 PM','02:00 PM – 03:00 PM','03:00 PM – 04:00 PM',
+        '04:00 PM – 05:00 PM','05:00 PM – 06:00 PM','06:00 PM – 07:00 PM','07:00 PM – 08:00 PM',
+      ]
     );
 
-    // Shorter than 3 hours (08:00 - 10:30) produces 0 slots; 08:00 - 13:00 produces 1 slot
+    // Exact generated slots remain hourly within the configured range.
     await WorkerProfile.findOneAndUpdate(
       { userId: slotWorker._id },
       { $set: { 'availability.$[el].start': '08:00', 'availability.$[el].end': '10:30' } },
@@ -1022,10 +1039,11 @@ async function main(){
       date: futureDateStr,
     });
     assert.equal(shortRes.status, 200);
-    assert.equal(shortRes.body.slots.length, 0);
+    assert.equal(shortRes.body.slots.length, 2);
+    assert.deepEqual(shortRes.body.slots.map((s) => s.label), ['08:00 AM – 09:00 AM', '09:00 AM – 10:00 AM']);
   });
 
-  await test('multiple working-hour ranges in one day generate separate 3-hour slots', async () => {
+  await test('multiple working-hour ranges in one day generate separate hourly slots', async () => {
     const multiAvail = Array.from({ length: 7 }, (_, d) =>
       d === targetWeekday
         ? {
@@ -1052,7 +1070,11 @@ async function main(){
     assert.equal(res.status, 200);
     assert.deepEqual(
       res.body.slots.map((s) => s.label),
-      ['08:00 AM – 11:00 AM', '02:00 PM – 05:00 PM', '05:00 PM – 08:00 PM']
+      [
+        '08:00 AM – 09:00 AM','09:00 AM – 10:00 AM','10:00 AM – 11:00 AM',
+        '02:00 PM – 03:00 PM','03:00 PM – 04:00 PM','04:00 PM – 05:00 PM',
+        '05:00 PM – 06:00 PM','06:00 PM – 07:00 PM','07:00 PM – 08:00 PM',
+      ]
     );
   });
 
@@ -1093,11 +1115,16 @@ async function main(){
       workerId: slotWorker._id.toString(),
       date: futureDateStr,
       serviceCategoryId: category._id.toString(),
+      lotDurationHours: 3,
+      slotDurationHours: 1,
     });
     assert.equal(slotsRes1.status, 200);
-    const slot0 = slotsRes1.body.slots[0]; // 08:00 AM - 11:00 AM
-    const slot1 = slotsRes1.body.slots[1]; // 11:00 AM - 02:00 PM (overlaps 30-min buffer after slot0!)
-    const slot2 = slotsRes1.body.slots[2]; // 02:00 PM - 05:00 PM (outside 30-min buffer)
+    const slot0 = slotsRes1.body.slots[0]; // 08:00 AM - 09:00 AM
+    const slot1 = slotsRes1.body.slots[1]; // 09:00 AM - 10:00 AM
+    const slot2 = slotsRes1.body.slots[2]; // 10:00 AM - 11:00 AM
+    assert.equal(slot0.durationHours, 1);
+    assert.equal(slot0.lotDurationHours, 3);
+    assert.equal(new Date(slot0.lotEndIso).getTime() - new Date(slot0.startIso).getTime(), 180 * 60 * 1000);
 
     // Book slot0 -> should succeed
     const bookSlot0 = await request(app)
@@ -1108,22 +1135,28 @@ async function main(){
         serviceCategoryId: category._id.toString(),
         serviceAddress: '123 Slot Test Avenue',
         scheduledStart: slot0.startIso,
-        scheduledEnd: slot0.endIso,
+        scheduledEnd: slot0.lotEndIso,
         pricingType: 'HOURLY',
         bookingType: 'SCHEDULED',
       });
     assert.equal(bookSlot0.status, 201);
 
-    // Refresh slots: slot0 (booked) AND slot1 (within 30-min buffer after 11:00 AM) must be unavailable; slot2 must remain available
+    // Refresh slots: booked LOT and overlapping buffer slots must be unavailable.
     const slotsRes2 = await request(app).get('/api/v1/bookings/availability/slots').query({
       workerId: slotWorker._id.toString(),
       date: futureDateStr,
       serviceCategoryId: category._id.toString(),
+      lotDurationHours: 3,
+      slotDurationHours: 1,
     });
     assert.equal(slotsRes2.status, 200);
     assert.equal(slotsRes2.body.slots[0].available, false);
     assert.equal(slotsRes2.body.slots[1].available, false);
-    assert.equal(slotsRes2.body.slots[2].available, true);
+    const laterAvailableSlot = slotsRes2.body.slots.find((slot) =>
+        slot.available &&
+        new Date(slot.startIso).getTime() >= new Date(slot0.lotEndIso).getTime() + 30 * 60 * 1000
+    );
+    assert.ok(laterAvailableSlot);
 
     // Concurrent booking attempts by two customers for slot2: 1 succeeds (201), 1 conflicts (409)
     const concurrentPayloads = [
@@ -1134,8 +1167,8 @@ async function main(){
           workerId: slotWorker._id.toString(),
           serviceCategoryId: category._id.toString(),
           serviceAddress: '124 Slot Test Avenue',
-          scheduledStart: slot2.startIso,
-          scheduledEnd: slot2.endIso,
+          scheduledStart: laterAvailableSlot.startIso,
+          scheduledEnd: laterAvailableSlot.lotEndIso,
           pricingType: 'HOURLY',
           bookingType: 'SCHEDULED',
         }),
@@ -1146,8 +1179,8 @@ async function main(){
           workerId: slotWorker._id.toString(),
           serviceCategoryId: category._id.toString(),
           serviceAddress: '125 Slot Test Avenue',
-          scheduledStart: slot2.startIso,
-          scheduledEnd: slot2.endIso,
+          scheduledStart: laterAvailableSlot.startIso,
+          scheduledEnd: laterAvailableSlot.lotEndIso,
           pricingType: 'HOURLY',
           bookingType: 'SCHEDULED',
         }),
@@ -1169,11 +1202,24 @@ async function main(){
         ],
       },
       futureDateStr,
-      3
+      1
     );
     assert.deepEqual(
       mobileSlots.map((s) => s.label),
-      ['08:00 AM – 11:00 AM', '11:00 AM – 02:00 PM', '02:00 PM – 05:00 PM', '05:00 PM – 08:00 PM']
+      [
+        '08:00 AM – 09:00 AM',
+        '09:00 AM – 10:00 AM',
+        '10:00 AM – 11:00 AM',
+        '11:00 AM – 12:00 PM',
+        '12:00 PM – 01:00 PM',
+        '01:00 PM – 02:00 PM',
+        '02:00 PM – 03:00 PM',
+        '03:00 PM – 04:00 PM',
+        '04:00 PM – 05:00 PM',
+        '05:00 PM – 06:00 PM',
+        '06:00 PM – 07:00 PM',
+        '07:00 PM – 08:00 PM',
+      ]
     );
     const parsedFromErr = parseWorkingHoursMessage('Outside working hours. Worker operates between 08:00 and 20:00.', futureDateStr);
     assert.deepEqual(parsedFromErr, [{ day: targetWeekday, start: '08:00', end: '20:00', isWorking: true }]);

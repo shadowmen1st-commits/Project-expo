@@ -43,25 +43,51 @@ export function getActiveDurationSeconds(booking, now = new Date()) {
 
 export function calculateWorkBill(booking, now = new Date()) {
     const activeSeconds = getActiveDurationSeconds(booking, now);
-    const bookedMinutes = Math.max(60, Number(booking.durationMinutes || 60));
+    const reservedLotMinutes = Math.max(60, Number(booking.durationMinutes || 60));
     const hourlyRatePaise = Number(booking.pricingSnapshot?.hourlyRatePaise || 0);
-    const baseChargePaise = Number(
-        booking.pricingSnapshot?.baseAmountPaise ||
-        booking.pricingSnapshot?.customerTotalPaise ||
-        booking.baseAmount ||
-        0
-    );
-    const actualMinutes = Math.ceil(activeSeconds / 60);
-    const overtimeMinutes = Math.max(0, actualMinutes - bookedMinutes - GRACE_MINUTES);
-    const overtimeChargePaise = booking.pricingType === 'HOURLY' && overtimeMinutes > 0 && hourlyRatePaise > 0
-        ? Math.floor((hourlyRatePaise * overtimeMinutes + 30) / 60)
-        : 0;
-    const finalChargePaise = baseChargePaise + overtimeChargePaise;
+    if (booking.pricingType !== 'HOURLY' || hourlyRatePaise <= 0) {
+        const baseChargePaise = Number(
+            booking.pricingSnapshot?.baseAmountPaise ||
+            booking.pricingSnapshot?.customerTotalPaise ||
+            booking.baseAmount ||
+            0
+        );
+        return {
+            reservedLotDurationMinutes: reservedLotMinutes,
+            bookedDurationMinutes: reservedLotMinutes,
+            minimumMinutes: 60,
+            graceMinutes: 0,
+            activeDurationSeconds: activeSeconds,
+            activeWorkingMinutes: Math.ceil(activeSeconds / 60),
+            billableMinutes: reservedLotMinutes,
+            overtimeMinutes: 0,
+            lotOvertimeMinutes: Math.max(0, Math.ceil(activeSeconds / 60) - reservedLotMinutes),
+            overtimeChargePaise: 0,
+            baseChargePaise,
+            finalChargePaise: baseChargePaise,
+            hourlyRatePaise,
+            calculatedAt: now,
+        };
+    }
+    const activeWorkingMinutes = Math.ceil(activeSeconds / 60);
+    const billableMinutes = activeWorkingMinutes <= 65
+        ? 60
+        : activeWorkingMinutes - GRACE_MINUTES;
+    const overtimeMinutes = Math.max(0, activeWorkingMinutes - 65);
+    const lotOvertimeMinutes = Math.max(0, activeWorkingMinutes - reservedLotMinutes);
+    const baseChargePaise = hourlyRatePaise;
+    const finalChargePaise = Math.ceil((hourlyRatePaise * billableMinutes) / 60);
+    const overtimeChargePaise = Math.max(0, finalChargePaise - baseChargePaise);
     return {
-        bookedDurationMinutes: bookedMinutes,
+        reservedLotDurationMinutes: reservedLotMinutes,
+        bookedDurationMinutes: reservedLotMinutes,
+        minimumMinutes: 60,
         graceMinutes: GRACE_MINUTES,
         activeDurationSeconds: activeSeconds,
+        activeWorkingMinutes,
+        billableMinutes,
         overtimeMinutes,
+        lotOvertimeMinutes,
         overtimeChargePaise,
         baseChargePaise,
         finalChargePaise,

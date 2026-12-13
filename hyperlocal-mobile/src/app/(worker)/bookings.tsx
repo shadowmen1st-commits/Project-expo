@@ -8,7 +8,8 @@ import {
   RefreshControl,
   Alert,
   Linking,
-  TextInput
+  TextInput,
+  useWindowDimensions
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MobileHeader } from '../../components/MobileHeader';
@@ -18,7 +19,7 @@ import Badge from '../../components/Badge';
 import { BookingStatusTimeline } from '../../components/BookingStatusTimeline';
 import { AppButton } from '../../components/AppButton';
 import { Ionicons } from '@expo/vector-icons';
-import api, { SOCKET_BASE_URL } from '../../config/api';
+import api, { SOCKET_BASE_URL, getAuthenticatedHeaders } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
 import { storage } from '../../utils/storage';
 import { WorkerLocationService } from '../../utils/WorkerLocationService';
@@ -36,6 +37,8 @@ import { io, Socket } from 'socket.io-client';
 export default function WorkerBookingsScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { width: viewportWidth } = useWindowDimensions();
+  const isNarrowScreen = viewportWidth < 430;
   const [jobs, setJobs] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
@@ -136,7 +139,8 @@ export default function WorkerBookingsScreen() {
     const refreshTimers = async () => {
       const entries = await Promise.all(startedIds.map(async (bookingId) => {
         try {
-          const response = await api.get(`/bookings/${bookingId}/work-status`);
+          const headers = await getAuthenticatedHeaders();
+          const response = await api.get(`/bookings/${bookingId}/work-status`, { headers });
           return [bookingId, response.data] as const;
         } catch (err: any) {
           console.warn('[WORK_STATUS_FETCH_FAILED]', {
@@ -215,7 +219,8 @@ export default function WorkerBookingsScreen() {
   const pauseWork = async (bookingId: string) => {
     setActionLoadingId(bookingId);
     try {
-      await api.post(`/bookings/${bookingId}/pause-work`);
+      const headers = await getAuthenticatedHeaders();
+      await api.post(`/bookings/${bookingId}/pause-work`, {}, { headers });
       await fetchJobs();
     } catch (err: any) {
       Alert.alert('Unable to Pause', err.response?.data?.message || 'Work could not be paused.');
@@ -227,10 +232,39 @@ export default function WorkerBookingsScreen() {
   const resumeWork = async (bookingId: string) => {
     setActionLoadingId(bookingId);
     try {
-      await api.post(`/bookings/${bookingId}/resume-work`);
+      const headers = await getAuthenticatedHeaders();
+      await api.post(`/bookings/${bookingId}/resume-work`, {}, { headers });
       await fetchJobs();
     } catch (err: any) {
       Alert.alert('Unable to Resume', err.response?.data?.message || 'Work could not be resumed.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const completeWork = async (bookingId: string) => {
+    if (!bookingId) {
+      Alert.alert('Unable to Complete', 'Booking ID is missing.');
+      return;
+    }
+    setActionLoadingId(bookingId);
+    try {
+      const headers = await getAuthenticatedHeaders();
+      if (!headers.Authorization) {
+        Alert.alert('Session Required', 'Your worker session is unavailable. Sign in again.');
+        return;
+      }
+      const response = await api.post(`/bookings/${bookingId}/complete-work`, {}, { headers });
+      Alert.alert(
+        'Work Completed',
+        typeof response.data?.finalBillPaise === 'number'
+          ? `Final bill: ₹${(response.data.finalBillPaise / 100).toFixed(2)}`
+          : 'The final bill is ready for customer review.'
+      );
+      await fetchJobs();
+    } catch (err: any) {
+      const message = err?.response?.data?.message || err?.userMessage || 'Unable to complete the work.';
+      Alert.alert('Complete Job Failed', message);
     } finally {
       setActionLoadingId(null);
     }
@@ -247,7 +281,8 @@ export default function WorkerBookingsScreen() {
       } else if (action === 'cash-payment/collect') {
         await api.post(`/bookings/${bookingId}/cash-payment/collect`);
       } else if (action === 'request-completion') {
-        await api.post(`/bookings/${bookingId}/complete-work`);
+        await completeWork(bookingId);
+        return;
       } else {
         await api.post(`/bookings/${bookingId}/${action}`);
       }
@@ -319,7 +354,10 @@ export default function WorkerBookingsScreen() {
         <FlatList
           data={filteredJobs}
           keyExtractor={(item) => String(item.id || item._id)}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            isNarrowScreen && styles.listContentNarrow,
+          ]}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primaryDark]} />
           }
@@ -376,7 +414,10 @@ export default function WorkerBookingsScreen() {
             const isTrackingActive = ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'STARTED', 'IN_PROGRESS'].includes(status);
 
             return (
-              <View style={styles.card}>
+              <View style={[
+                styles.card,
+                isNarrowScreen && styles.cardNarrow,
+              ]}>
                 <View style={styles.cardHeader}>
                   <View style={{ flex: 1, marginRight: 8 }}>
                     {isCustomWork ? (
@@ -470,8 +511,11 @@ export default function WorkerBookingsScreen() {
                 ) : null}
 
                 {/* Footer & Actions */}
-                <View style={styles.cardFooter}>
-                  <View>
+                <View style={[
+                  styles.cardFooter,
+                  isNarrowScreen && styles.cardFooterNarrow,
+                ]}>
+                  <View style={[styles.footerInfo, isNarrowScreen && styles.footerInfoNarrow]}>
                     {['CANCELLED', 'REJECTED', 'REFUNDED', 'FAILED'].includes(status) ? (
                       <>
                         <Text style={styles.earningLabel}>Booking Status</Text>
@@ -517,14 +561,18 @@ export default function WorkerBookingsScreen() {
                   </View>
 
                   {/* Contextual Action Buttons */}
-                  <View style={styles.actionsContainer}>
+                  <View style={[
+                    styles.actionsContainer,
+                    isNarrowScreen && styles.actionsContainerNarrow,
+                  ]}>
                     {isPaidPendingAccept ? (
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <View style={styles.actionRowWrap}>
                         <AppButton
                           title="Reject"
                           size="sm"
                           fullWidth={false}
                           variant="secondary"
+                          style={styles.actionButtonFlex}
                           onPress={() => handleBookingAction(bookingId, 'reject')}
                           loading={isProcessing}
                         />
@@ -533,18 +581,20 @@ export default function WorkerBookingsScreen() {
                           size="sm"
                           fullWidth={false}
                           variant="primary"
+                          style={styles.actionButtonFlex}
                           onPress={() => handleBookingAction(bookingId, 'accept')}
                           loading={isProcessing}
                         />
                       </View>
                     ) : isConfirmedOrAccepted ? (
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <View style={styles.actionRowWrap}>
                         {isTrackingActive && (
                           <AppButton
                             title="Live GPS"
                             size="sm"
                             fullWidth={false}
                             variant="secondary"
+                            style={styles.actionButtonFlex}
                             onPress={() => router.push(`/(worker)/tracking/${bookingId}` as any)}
                           />
                         )}
@@ -554,24 +604,26 @@ export default function WorkerBookingsScreen() {
                             size="sm"
                             fullWidth={false}
                             variant="primary"
+                            style={styles.actionButtonFlex}
                             onPress={() => startWork(bookingId)}
                             loading={isProcessing}
                           />
                         ) : (
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <View style={styles.otpActionRow}>
                             <TextInput
                               value={otpInputs[bookingId] || ''}
                               onChangeText={(value) => setOtpInputs((prev) => ({ ...prev, [bookingId]: value.replace(/\D/g, '').slice(0, 6) }))}
                               placeholder="6-digit OTP"
                               keyboardType="number-pad"
                               maxLength={6}
-                              style={{ width: 110, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 7 }}
+                              style={styles.otpInput}
                             />
                             <AppButton
                               title="Verify OTP"
                               size="sm"
                               fullWidth={false}
                               variant="primary"
+                              style={styles.otpVerifyButton}
                               onPress={() => verifyCustomerOtp(bookingId)}
                               loading={isProcessing}
                             />
@@ -582,17 +634,19 @@ export default function WorkerBookingsScreen() {
                           size="sm"
                           fullWidth={false}
                           variant="primary"
+                          style={styles.actionButtonFlex}
                           onPress={() => handleBookingAction(bookingId, 'en-route')}
                           loading={isProcessing}
                         />
                       </View>
                     ) : isEnRoute ? (
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <View style={styles.actionRowWrap}>
                         <AppButton
                           title="Live GPS"
                           size="sm"
                           fullWidth={false}
                           variant="secondary"
+                          style={styles.actionButtonFlex}
                           onPress={() => router.push(`/(worker)/tracking/${bookingId}` as any)}
                         />
                         {item.startOtpVerified ? (
@@ -601,24 +655,26 @@ export default function WorkerBookingsScreen() {
                             size="sm"
                             fullWidth={false}
                             variant="primary"
+                            style={styles.actionButtonFlex}
                             onPress={() => startWork(bookingId)}
                             loading={isProcessing}
                           />
                         ) : (
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <View style={styles.otpActionRow}>
                             <TextInput
                               value={otpInputs[bookingId] || ''}
                               onChangeText={(value) => setOtpInputs((prev) => ({ ...prev, [bookingId]: value.replace(/\D/g, '').slice(0, 6) }))}
                               placeholder="6-digit OTP"
                               keyboardType="number-pad"
                               maxLength={6}
-                              style={{ width: 110, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 7 }}
+                              style={styles.otpInput}
                             />
                             <AppButton
                               title="Verify OTP"
                               size="sm"
                               fullWidth={false}
                               variant="primary"
+                              style={styles.otpVerifyButton}
                               onPress={() => verifyCustomerOtp(bookingId)}
                               loading={isProcessing}
                             />
@@ -626,18 +682,28 @@ export default function WorkerBookingsScreen() {
                         )}
                       </View>
                     ) : isStarted ? (
-                      <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                      <View style={styles.startedActions}>
                         {workStatusById[bookingId]?.activeDurationSeconds != null ? (
-                          <Text style={styles.detailText}>
+                          <Text style={styles.timerText}>
                             Timer: {Math.floor(workStatusById[bookingId].activeDurationSeconds / 3600)}h {Math.floor((workStatusById[bookingId].activeDurationSeconds % 3600) / 60)}m
                           </Text>
                         ) : null}
-                        <View style={{ flexDirection: 'row', gap: 6 }}>
+                        <Text style={styles.timerText}>
+                          Reserved LOT: {item.durationMinutes ? `${item.durationMinutes / 60} hrs` : '1 hr'}
+                        </Text>
+                        {workStatusById[bookingId]?.estimate?.lotOvertimeMinutes != null &&
+                          workStatusById[bookingId].estimate.lotOvertimeMinutes > 0 ? (
+                          <Text style={styles.timerText}>
+                            LOT overtime: {workStatusById[bookingId].estimate.lotOvertimeMinutes} min · ₹{(workStatusById[bookingId].estimate.overtimeChargePaise / 100).toFixed(2)}
+                          </Text>
+                        ) : null}
+                        <View style={styles.actionRowWrap}>
                         <AppButton
                           title="Live GPS"
                           size="sm"
                           fullWidth={false}
                           variant="secondary"
+                          style={styles.actionButtonFlex}
                           onPress={() => router.push(`/(worker)/tracking/${bookingId}` as any)}
                         />
                         {item.workPausedAt ? (
@@ -646,6 +712,7 @@ export default function WorkerBookingsScreen() {
                             size="sm"
                             fullWidth={false}
                             variant="secondary"
+                            style={styles.actionButtonFlex}
                             onPress={() => resumeWork(bookingId)}
                             loading={isProcessing}
                           />
@@ -655,6 +722,7 @@ export default function WorkerBookingsScreen() {
                             size="sm"
                             fullWidth={false}
                             variant="secondary"
+                            style={styles.actionButtonFlex}
                             onPress={() => pauseWork(bookingId)}
                             loading={isProcessing}
                           />
@@ -664,7 +732,8 @@ export default function WorkerBookingsScreen() {
                           size="sm"
                           fullWidth={false}
                           variant="primary"
-                          onPress={() => handleBookingAction(bookingId, 'request-completion')}
+                          style={styles.actionButtonFlex}
+                          onPress={() => completeWork(bookingId)}
                           loading={isProcessing}
                         />
                         </View>
@@ -672,12 +741,13 @@ export default function WorkerBookingsScreen() {
                     ) : isCompletionRequested ? (
                       item.paymentStatus !== 'PAID' ? (
                         item.paymentMethod !== 'ONLINE' ? (
-                          <View style={{ flexDirection: 'row', gap: 8 }}>
+                          <View style={styles.actionRowWrap}>
                             <AppButton
                               title="Record Cash"
                               size="sm"
                               fullWidth={false}
                               variant="primary"
+                              style={styles.actionButtonFlex}
                               onPress={() => handleBookingAction(bookingId, 'cash-payment/collect')}
                               loading={isProcessing}
                             />
@@ -686,6 +756,7 @@ export default function WorkerBookingsScreen() {
                               size="sm"
                               fullWidth={false}
                               variant="outline"
+                              style={styles.actionButtonFlex}
                               onPress={() => handleBookingAction(bookingId, 'payment/online')}
                               loading={isProcessing}
                             />
@@ -754,15 +825,25 @@ const styles = StyleSheet.create({
   listContent: {
     padding: spacing.lg,
     paddingBottom: spacing.xxxl * 2,
+    alignItems: 'center',
+  },
+  listContentNarrow: {
+    paddingHorizontal: spacing.sm,
   },
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.lg,
     padding: spacing.lg,
     marginBottom: spacing.md,
+    width: '100%',
+    maxWidth: 760,
+    alignSelf: 'center',
     borderWidth: 1,
     borderColor: colors.borderLight,
     ...shadows.sm,
+  },
+  cardNarrow: {
+    padding: spacing.md,
   },
   cardHeader: {
     flexDirection: 'row',
@@ -827,6 +908,17 @@ const styles = StyleSheet.create({
     paddingTop: spacing.sm,
     borderTopWidth: 1,
     borderTopColor: colors.borderLight,
+    gap: spacing.sm,
+  },
+  cardFooterNarrow: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
+  footerInfo: {
+    flexShrink: 1,
+  },
+  footerInfoNarrow: {
+    width: '100%',
   },
   earningLabel: {
     fontSize: 10,
@@ -842,6 +934,61 @@ const styles = StyleSheet.create({
   actionsContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'flex-end',
+    maxWidth: '58%',
+  },
+  actionsContainerNarrow: {
+    width: '100%',
+    maxWidth: '100%',
+  },
+  actionRowWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+    width: '100%',
+  },
+  actionButtonFlex: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 120,
+    minWidth: 112,
+  },
+  otpActionRow: {
+    flexDirection: 'row',
+    flexWrap: 'nowrap',
+    alignItems: 'center',
+    gap: 6,
+    width: '100%',
+  },
+  otpInput: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 120,
+    maxWidth: 180,
+    height: 38,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  otpVerifyButton: {
+    flexGrow: 1,
+    flexShrink: 0,
+    minWidth: 112,
+  },
+  startedActions: {
+    alignItems: 'stretch',
+    gap: 6,
+    width: '100%',
+  },
+  timerText: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+    textAlign: 'right',
   },
   waitingBadge: {
     flexDirection: 'row',

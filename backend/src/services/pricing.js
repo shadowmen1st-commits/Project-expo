@@ -18,6 +18,12 @@ export const calculatePricing = async (params) => {
     if (durationMs <= 0) {
         throw new Error('End date must be after start date');
     }
+    if (durationMs < 60 * 60 * 1000) {
+        const error = new Error('Minimum booking duration is 1 hour');
+        error.statusCode = 400;
+        error.errorCode = 'INVALID_BOOKING_DURATION';
+        throw error;
+    }
     let baseAmount = 0;
     let durationUnits = 0;
     if (pricingType === 'HOURLY') {

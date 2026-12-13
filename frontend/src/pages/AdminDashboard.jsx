@@ -47,6 +47,33 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const [userMgmtFilter, setUserMgmtFilter] = useState('ALL');
     const [userActionLoading, setUserActionLoading] = useState(null);
     const [userDeleteConfirm, setUserDeleteConfirm] = useState(null); // { id, name }
+    const [editingRateUserId, setEditingRateUserId] = useState(null);
+    const [rateInput, setRateInput] = useState('');
+    const [savingRate, setSavingRate] = useState(false);
+
+    const handleSaveHourlyRate = async (workerId) => {
+        const parsed = Number(rateInput);
+        if (!Number.isFinite(parsed) || parsed <= 0) {
+            setError('Hourly rate must be a positive number.');
+            return;
+        }
+        setSavingRate(true);
+        setError('');
+        setSuccess('');
+        try {
+            const res = await api.patch(`/admin/workers/${workerId}/hourly-rate`, {
+                hourlyRateRupees: parsed,
+            });
+            setSuccess(res.data?.message || 'Worker hourly rate updated successfully.');
+            setEditingRateUserId(null);
+            setRateInput('');
+            await fetchUsersList();
+        } catch (err) {
+            setError(err.response?.data?.message || 'Failed to update worker hourly rate.');
+        } finally {
+            setSavingRate(false);
+        }
+    };
 
     // Category delete modal
     const [deleteModal, setDeleteModal] = useState({ open: false, id: null, name: '' });
@@ -1748,6 +1775,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                             <th className="p-4">User</th>
                                             <th className="p-4">Contact</th>
                                             <th className="p-4">Role</th>
+                                            <th className="p-4">Hourly Rate (₹/Hour)</th>
                                             <th className="p-4">Status</th>
                                             <th className="p-4">Joined</th>
                                             <th className="p-4 text-right">Actions</th>
@@ -1772,6 +1800,64 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                         </td>
                                                         <td className="p-4">
                                                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]">{u.role}</span>
+                                                        </td>
+                                                        <td className="p-4">
+                                                            {u.role === 'WORKER' ? (
+                                                                editingRateUserId === u._id ? (
+                                                                    <div className="flex items-center gap-1.5">
+                                                                        <input
+                                                                            type="number"
+                                                                            min="1"
+                                                                            step="1"
+                                                                            value={rateInput}
+                                                                            onChange={(e) => setRateInput(e.target.value)}
+                                                                            disabled={savingRate}
+                                                                            className="w-20 px-2 py-1 text-xs border border-[#FED7AA] rounded bg-white text-[#1C1917] focus:outline-none focus:ring-1 focus:ring-[#EA580C]"
+                                                                            placeholder="₹/hr"
+                                                                        />
+                                                                        <button
+                                                                            onClick={() => handleSaveHourlyRate(u._id)}
+                                                                            disabled={savingRate}
+                                                                            className="px-2 py-1 text-[10px] font-bold rounded bg-[#EA580C] text-white hover:bg-[#C2410C] disabled:opacity-50"
+                                                                        >
+                                                                            {savingRate ? 'Saving...' : 'Save'}
+                                                                        </button>
+                                                                        <button
+                                                                            onClick={() => {
+                                                                                setEditingRateUserId(null);
+                                                                                setRateInput('');
+                                                                            }}
+                                                                            disabled={savingRate}
+                                                                            className="px-2 py-1 text-[10px] font-bold rounded border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                                                                        >
+                                                                            Cancel
+                                                                        </button>
+                                                                    </div>
+                                                                ) : (
+                                                                    <div className="flex items-center gap-2">
+                                                                        <span className="font-semibold text-[#1C1917] text-xs">
+                                                                            {typeof u.hourlyRate === 'number' && u.hourlyRate > 0
+                                                                                ? `₹${(u.hourlyRate / 100).toFixed(0)}/hr`
+                                                                                : '—'}
+                                                                        </span>
+                                                                        <button
+                                                                            onClick={() => {
+                                                                                setEditingRateUserId(u._id);
+                                                                                setRateInput(
+                                                                                    typeof u.hourlyRate === 'number' && u.hourlyRate > 0
+                                                                                        ? String(u.hourlyRate / 100)
+                                                                                        : ''
+                                                                                );
+                                                                            }}
+                                                                            className="px-2 py-0.5 text-[10px] font-bold rounded border border-[#FED7AA] text-[#C2410C] hover:bg-[#FFF7ED]"
+                                                                        >
+                                                                            Edit
+                                                                        </button>
+                                                                    </div>
+                                                                )
+                                                            ) : (
+                                                                <span className="text-xs text-[#9CA3AF]">—</span>
+                                                            )}
                                                         </td>
                                                         <td className="p-4">
                                                             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${

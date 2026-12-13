@@ -2,6 +2,7 @@ import Booking from '../models/Booking.js';
 import AuditLog from '../models/AuditLog.js';
 import Notification from '../models/Notification.js';
 import WorkerProfile from '../models/WorkerProfile.js';
+import AvailabilityService from './availabilityService.js';
 import { recordTransaction } from './ledger.js';
 import LedgerPostingService from './payments/LedgerPostingService.js';
 import { emitToUser, emitToRoom } from '../socketServer.js';
@@ -145,6 +146,29 @@ export class BookingStatusTransitionService {
             throw error;
         }
 
+        // 3b. Enforce single active/in-progress booking per worker on ACCEPTED / STARTED with atomic worker lock
+        let workerLock = null;
+        if ((targetStatus === 'ACCEPTED' || targetStatus === 'STARTED') && booking.workerId) {
+            const wp = await WorkerProfile.findOne({ userId: booking.workerId }).select('_id').lean();
+            if (wp?._id) {
+                workerLock = await AvailabilityService.acquireBookingLock(wp._id);
+            }
+        }
+        try {
+            if ((targetStatus === 'ACCEPTED' || targetStatus === 'STARTED') && booking.workerId) {
+                const existingActive = await Booking.findOne({
+                    _id: { $ne: booking._id },
+                    workerId: booking.workerId,
+                    bookingStatus: { $in: ['ACCEPTED', 'CONFIRMED', 'WORKER_EN_ROUTE', 'STARTED', 'IN_PROGRESS', 'COMPLETION_REQUESTED'] },
+                }).select('_id bookingNumber bookingStatus').lean();
+                if (existingActive) {
+                    const error = new Error('Your previous booking is still open. Complete and close it before accepting another booking.');
+                    error.statusCode = 409;
+                    error.errorCode = 'WORKER_ACTIVE_BOOKING_EXISTS';
+                    throw error;
+                }
+            }
+
         // 4. Update Timestamps & Fields based on state
         const now = new Date();
         booking.bookingStatus = targetStatus;
@@ -193,6 +217,11 @@ export class BookingStatusTransitionService {
 
         syncLegacyBookingStatuses(booking);
         await booking.save();
+        } finally {
+            if (workerLock) {
+                await AvailabilityService.releaseBookingLock(workerLock.workerProfileId, workerLock.lockToken);
+            }
+        }
 
         if (['ACCEPTED', 'CONFIRMED'].includes(targetStatus) || booking.bookingStatus === 'CONFIRMED') {
             if (!booking.actualWorkStartedAt && !booking.startOtpHash) {

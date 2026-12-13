@@ -23,24 +23,51 @@ export const storage = {
   },
 
   async setItem(key: string, value: string): Promise<void> {
+    let secureStoreWritten = false;
+    let secureStoreError: unknown = null;
+    let asyncStorageWritten = false;
+    let asyncStorageError: unknown = null;
     try {
       if (Platform.OS !== 'web') {
         await SecureStore.setItemAsync(key, value);
+        secureStoreWritten = true;
       }
-      await AsyncStorage.setItem(key, value);
-    } catch {
-      await AsyncStorage.setItem(key, value);
+    } catch (error) {
+      secureStoreError = error;
     }
+    try {
+      await AsyncStorage.setItem(key, value);
+      asyncStorageWritten = true;
+    } catch (error) {
+      asyncStorageError = error;
+    }
+    if (Platform.OS !== 'web' && !secureStoreWritten && asyncStorageWritten) {
+      try {
+        await SecureStore.deleteItemAsync(key);
+      } catch {
+        throw secureStoreError;
+      }
+    }
+    if (secureStoreWritten || asyncStorageWritten) return;
+    throw secureStoreError || asyncStorageError || new Error('Unable to persist session data.');
   },
 
   async removeItem(key: string): Promise<void> {
+    const errors: unknown[] = [];
     try {
       if (Platform.OS !== 'web') {
         await SecureStore.deleteItemAsync(key);
       }
+    } catch (error) {
+      errors.push(error);
+    }
+    try {
       await AsyncStorage.removeItem(key);
-    } catch {
-      await AsyncStorage.removeItem(key);
+    } catch (error) {
+      errors.push(error);
+    }
+    if (errors.length > 1) {
+      throw errors[0];
     }
   }
 };

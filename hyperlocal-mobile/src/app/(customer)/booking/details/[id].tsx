@@ -387,6 +387,9 @@ export default function BookingDetailsScreen() {
             ) : null}
             {workStatus.estimate ? (
               <>
+                <View style={styles.priceRow}><Text style={styles.priceLabel}>Reserved LOT</Text><Text style={styles.priceVal}>{Math.round((workStatus.estimate.reservedLotDurationMinutes || workStatus.estimate.bookedDurationMinutes || 60) / 60 * 100) / 100} hrs</Text></View>
+                <View style={styles.priceRow}><Text style={styles.priceLabel}>Active working time</Text><Text style={styles.priceVal}>{workStatus.estimate.activeWorkingMinutes || 0} min</Text></View>
+                <View style={styles.priceRow}><Text style={styles.priceLabel}>Billable time</Text><Text style={styles.priceVal}>{workStatus.estimate.billableMinutes || 60} min</Text></View>
                 <View style={styles.priceRow}><Text style={styles.priceLabel}>Base charge</Text><Text style={styles.priceVal}>₹{(workStatus.estimate.baseChargePaise / 100).toFixed(2)}</Text></View>
                 <View style={styles.priceRow}><Text style={styles.priceLabel}>Grace period</Text><Text style={styles.priceVal}>5 minutes free</Text></View>
                 <View style={styles.priceRow}><Text style={styles.priceLabel}>Additional charge</Text><Text style={styles.priceVal}>₹{(workStatus.estimate.overtimeChargePaise / 100).toFixed(2)}</Text></View>

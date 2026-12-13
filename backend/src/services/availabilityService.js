@@ -129,6 +129,12 @@ export class AvailabilityService {
         }
 
         const durationMs = requestedEnd.getTime() - requestedStart.getTime();
+        if (durationMs < 60 * 60 * 1000) {
+            const error = new Error('Minimum booking duration is 1 hour.');
+            error.statusCode = 400;
+            error.errorCode = 'MINIMUM_BOOKING_DURATION_NOT_MET';
+            throw error;
+        }
         return {
             scheduledStart: requestedStart,
             scheduledEnd: new Date(requestedStart.getTime() + durationMs),
@@ -261,6 +267,12 @@ export class AvailabilityService {
 
         // 4. Minimum Duration Check
         const durationMinutes = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60));
+        if (durationMinutes < 60) {
+            const error = new Error('Minimum booking duration is 1 hour.');
+            error.statusCode = 400;
+            error.errorCode = 'MINIMUM_BOOKING_DURATION_NOT_MET';
+            throw error;
+        }
         let minDurationMinutes = (workerProfile.minimumBookingDuration || 1) * 60;
         
         if (serviceCategoryId) {
@@ -396,8 +408,9 @@ export class AvailabilityService {
         };
     }
 
-    static generateThreeHourSlotWindows(dayRanges = [], slotDurationHours = 3) {
-        const slotDurationMinutes = Math.max(1, Number(slotDurationHours) || 3) * 60;
+    static generateHourlySlotWindows(dayRanges = [], lotDurationHours = 1) {
+        const calendarSlotMinutes = 60;
+        const lotDurationMinutes = Math.max(1, Number(lotDurationHours) || 1) * 60;
         const windows = [];
         const seen = new Set();
 
@@ -408,24 +421,34 @@ export class AvailabilityService {
             const endMin = Number.isFinite(range?.endMin)
                 ? range.endMin
                 : parseHhMmToMinutes(range?.end);
-            if (startMin === null || endMin === null || endMin - startMin < slotDurationMinutes) {
+            if (startMin === null || endMin === null || endMin - startMin < calendarSlotMinutes) {
                 continue;
             }
 
             let cursor = startMin;
-            while (cursor + slotDurationMinutes <= endMin) {
-                const slotEndMin = cursor + slotDurationMinutes;
+            while (cursor + calendarSlotMinutes <= endMin) {
+                const slotEndMin = cursor + calendarSlotMinutes;
+                const lotEndMin = cursor + lotDurationMinutes;
+                if (lotEndMin > endMin) {
+                    cursor = slotEndMin;
+                    continue;
+                }
                 const key = `${cursor}-${slotEndMin}`;
                 if (!seen.has(key)) {
                     seen.add(key);
                     const startTime = formatMinutesTo12Hour(cursor);
                     const endTime = formatMinutesTo12Hour(slotEndMin);
+                    const lotEndTime = formatMinutesTo12Hour(lotEndMin);
                     windows.push({
                         startMin: cursor,
                         endMin: slotEndMin,
+                        lotEndMin,
                         startTime,
                         endTime,
                         label: `${startTime} – ${endTime}`,
+                        lotLabel: `${startTime} – ${lotEndTime}`,
+                        durationHours: 1,
+                        lotDurationHours: lotDurationMinutes / 60,
                     });
                 }
                 cursor = slotEndMin;
@@ -435,15 +458,32 @@ export class AvailabilityService {
         return windows.sort((a, b) => a.startMin - b.startMin);
     }
 
+    // Backward-compatible alias for existing callers; generated slots are now hourly.
+    static generateThreeHourSlotWindows(dayRanges = [], lotDurationHours = 1) {
+        return this.generateHourlySlotWindows(dayRanges, lotDurationHours);
+    }
+
     static async getDailyBookingSlots({
         workerId,
         date,
         serviceCategoryId,
-        slotDurationHours = 3,
+        slotDurationHours = 1,
+        lotDurationHours,
         bookingType = 'SCHEDULED',
         serviceLocation,
         now = new Date(),
     }) {
+        const lotDuration = lotDurationHours !== undefined
+            ? Number(lotDurationHours)
+            : Number(slotDurationHours);
+        if (!Number.isFinite(lotDuration) || lotDuration < 1 || lotDuration > 24) {
+            const error = new Error('LOT duration must be between 1 and 24 hours.');
+            error.statusCode = 400;
+            error.errorCode = 'INVALID_LOT_DURATION';
+            throw error;
+        }
+        slotDurationHours = 1;
+        const lotDurationHoursNormalized = lotDuration;
         const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date || '').trim());
         if (!dateMatch) {
             const error = new Error('Provide a valid date in YYYY-MM-DD format.');
@@ -583,7 +623,7 @@ export class AvailabilityService {
             };
         }
 
-        const rawWindows = this.generateThreeHourSlotWindows(dayRanges, slotDurationHours);
+        const rawWindows = this.generateHourlySlotWindows(dayRanges, lotDurationHoursNormalized);
         if (rawWindows.length === 0) {
             return {
                 workerId: String(resolvedWorkerUserId),
@@ -682,16 +722,25 @@ export class AvailabilityService {
                 0,
                 targetTimeZone
             );
+            const lotEnd = getUtcDateForZoneTime(
+                year,
+                month,
+                day,
+                Math.floor(win.lotEndMin / 60),
+                win.lotEndMin % 60,
+                0,
+                targetTimeZone
+            );
 
             const isPast = slotStart.getTime() < now.getTime() + 60000;
             const isBlocked = (workerProfile.blockedRanges || []).some((br) => {
                 const bStart = new Date(br.start).getTime();
                 const bEnd = new Date(br.end).getTime();
-                return slotStart.getTime() < bEnd && slotEnd.getTime() > bStart;
+                return slotStart.getTime() < bEnd && lotEnd.getTime() > bStart;
             });
 
             const bufferedStartMs = slotStart.getTime() - bufferMs;
-            const bufferedEndMs = slotEnd.getTime() + bufferMs;
+            const bufferedEndMs = lotEnd.getTime() + bufferMs;
             const hasBookingConflict = activeBookings.some((booking) => {
                 const bStart = new Date(booking.scheduledStart).getTime();
                 const bEnd = new Date(booking.scheduledEnd).getTime();
@@ -718,7 +767,9 @@ export class AvailabilityService {
                 label: win.label,
                 startIso: slotStart.toISOString(),
                 endIso: slotEnd.toISOString(),
-                durationHours: slotDurationHours,
+                lotEndIso: lotEnd.toISOString(),
+                lotDurationHours: lotDurationHoursNormalized,
+                durationHours: 1,
                 available,
                 status,
                 isPast,
