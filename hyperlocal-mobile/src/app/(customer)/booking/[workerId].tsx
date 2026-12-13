@@ -498,7 +498,7 @@ export default function CreateBookingScreen() {
     if (!category) return;
     const estimatedHours = Math.max(
       Number(category.minimumBookingDuration) || 1,
-      Math.ceil(Number(category.durationHours) || 2)
+      Math.ceil(Number(category.durationHours) || 1)
     );
     setDuration(Math.max(1, estimatedHours));
   }, [bookingMode, selectedCategoryId, categories, canonicalParamId]);
