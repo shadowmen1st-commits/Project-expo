@@ -61,6 +61,10 @@ export const BookingDetailsPage = () => {
             !bookingData.actualWorkStartedAt &&
             user?.role === 'CUSTOMER'
         ) {
+            if (bookingData.startOtpExpiresAt && new Date(bookingData.startOtpExpiresAt).getTime() > Date.now()) {
+                setOtpExpiresAt(bookingData.startOtpExpiresAt);
+                return;
+            }
             setGeneratingOtp(true);
             try {
                 const otpRes = await api.post(`/bookings/${id}/start-otp/generate`);
@@ -314,7 +318,7 @@ export const BookingDetailsPage = () => {
                             ) : otpExpiresAt && new Date(otpExpiresAt).getTime() > Date.now() ? (
                                 <div className="mt-3 rounded-xl border border-[#FED7AA] bg-[#FFF7ED] px-4 py-3 text-center">
                                     <div className="text-xs font-bold text-[#C2410C]">
-                                        An active start OTP already exists.
+                                        Work Start OTP already generated
                                     </div>
                                     <div className="mt-1 text-[11px] font-medium text-[#78716C]">
                                         Expires {new Date(otpExpiresAt).toLocaleString('en-IN')}
