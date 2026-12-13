@@ -33,6 +33,12 @@ import {
     getTrackingBookingQuery,
     isBookingTrackingEligible,
 } from '../utils/bookingLifecycle.js';
+import {
+    generateOtpForBooking,
+    verifyOtpForBooking,
+    getActiveDurationSeconds,
+    calculateWorkBill,
+} from '../services/WorkTimerService.js';
 
 /**
  * Check Worker Availability & Calculate Price Preview
@@ -1608,6 +1614,308 @@ export const getBookingDetails = async (req, res, next) => {
     }
 };
 
+export const generateStartOtp = async (req, res, next) => {
+    try {
+        const booking = await Booking.findById(req.params.id)
+            .select('+startOtpHash +startOtpExpiresAt +startOtpVerifiedAt +startOtpUsedAt');
+        if (!booking) {
+            return res.status(404).json({ success: false, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking not found.' });
+        }
+        if (String(booking.customerId) !== String(req.user.userId)) {
+            return res.status(403).json({ success: false, errorCode: 'FORBIDDEN', message: 'Only the customer can view the start OTP.' });
+        }
+        const result = await generateOtpForBooking(booking);
+        await new Notification({
+            recipientId: booking.customerId,
+            title: 'Work Start OTP Generated',
+            message: `A start verification OTP was generated for booking ${booking.bookingNumber}.`,
+            type: 'INFO',
+            bookingId: booking._id,
+        }).save();
+        emitToUser(String(booking.customerId), 'booking:otp-generated', { bookingId: String(booking._id), expiresAt: result.expiresAt });
+        res.status(201).json({
+            success: true,
+            otp: result.otp,
+            expiresAt: result.expiresAt,
+            validitySeconds: result.validitySeconds,
+        });
+    } catch (error) {
+        if (error.statusCode) {
+            return res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode, message: error.message });
+        }
+        next(error);
+    }
+};
+
+export const verifyStartOtp = async (req, res, next) => {
+    try {
+        const booking = await Booking.findById(req.params.id).select('customerId workerId');
+        if (!booking) {
+            return res.status(404).json({ success: false, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking not found.' });
+        }
+        const verified = await verifyOtpForBooking(
+            req.params.id,
+            req.user.userId,
+            booking.customerId,
+            req.body?.otp
+        );
+        await new Notification({
+            recipientId: booking.workerId,
+            title: 'OTP Verification Succeeded',
+            message: `Customer OTP verified for booking ${verified.bookingNumber}. Start Work is now unlocked.`,
+            type: 'SUCCESS',
+            bookingId: verified._id,
+        }).save();
+        await new Notification({
+            recipientId: booking.customerId,
+            title: 'Worker Verified Start OTP',
+            message: `The assigned worker verified the OTP for booking ${verified.bookingNumber}.`,
+            type: 'SUCCESS',
+            bookingId: verified._id,
+        }).save();
+        res.status(200).json({ success: true, verified: true, startUnlocked: true, verifiedAt: verified.startOtpVerifiedAt });
+    } catch (error) {
+        if (error.statusCode) {
+            return res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode, message: error.message });
+        }
+        next(error);
+    }
+};
+
+export const startWork = async (req, res, next) => {
+    try {
+        const now = new Date();
+        const booking = await Booking.findOneAndUpdate(
+            {
+                _id: req.params.id,
+                workerId: req.user.userId,
+                bookingStatus: { $in: ['CONFIRMED', 'WORKER_EN_ROUTE', 'STARTED', 'ACCEPTED'] },
+                actualWorkStartedAt: null,
+                startOtpVerifiedAt: { $ne: null },
+                startOtpUsedAt: null,
+            },
+            {
+                $set: {
+                    bookingStatus: 'IN_PROGRESS',
+                    status: 'IN_PROGRESS',
+                    serviceStatus: 'IN_PROGRESS',
+                    startedAt: now,
+                    actualWorkStartedAt: now,
+                    startOtpUsedAt: now,
+                    activeWorkDurationSeconds: 0,
+                },
+            },
+            { new: true }
+        );
+        if (!booking) {
+            const current = await Booking.findById(req.params.id);
+            if (!current) throw Object.assign(new Error('Booking not found.'), { statusCode: 404, errorCode: 'BOOKING_NOT_FOUND' });
+            if (current.bookingStatus === 'CANCELLED' || current.bookingStatus === 'REJECTED') throw Object.assign(new Error('Cancelled bookings cannot be started.'), { statusCode: 409, errorCode: 'BOOKING_CANCELLED' });
+            if (String(current.workerId) !== String(req.user.userId)) throw Object.assign(new Error('Only the assigned worker can start this booking.'), { statusCode: 403, errorCode: 'BOOKING_WORKER_MISMATCH' });
+            if (!current.startOtpVerifiedAt) throw Object.assign(new Error('Customer OTP verification is required before start.'), { statusCode: 409, errorCode: 'OTP_NOT_VERIFIED' });
+            if (current.actualWorkStartedAt) throw Object.assign(new Error('Work has already started.'), { statusCode: 409, errorCode: 'WORK_ALREADY_STARTED' });
+            throw Object.assign(new Error('Booking is not eligible for work start.'), { statusCode: 409, errorCode: 'INVALID_WORK_START_STATE' });
+        }
+        await new AuditLog({
+            actor: req.user.userId,
+            action: 'WORK_START',
+            resourceType: 'Booking',
+            resourceId: booking._id.toString(),
+            beforeSnapshot: { bookingStatus: 'CONFIRMED' },
+            afterSnapshot: { bookingStatus: 'IN_PROGRESS', actualWorkStartedAt: now, startOtpVerifiedAt: booking.startOtpVerifiedAt },
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent'),
+        }).save();
+        await new Notification({
+            recipientId: booking.customerId,
+            title: 'Work Started',
+            message: `The worker started work for booking ${booking.bookingNumber}.`,
+            type: 'SUCCESS',
+            bookingId: booking._id,
+        }).save();
+        res.status(200).json({ success: true, serverTime: now, actualWorkStartedAt: now, booking: toSafeBookingDTO(booking) });
+    } catch (error) {
+        if (error.statusCode) return res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode, message: error.message });
+        next(error);
+    }
+};
+
+export const getWorkStatus = async (req, res, next) => {
+    try {
+        if (!req.params.id || !req.params.id.match(/^[0-9a-fA-F]{24}$/)) {
+            return res.status(400).json({
+                success: false,
+                statusCode: 400,
+                errorCode: 'INVALID_BOOKING_ID',
+                message: 'Provide a valid 24-character booking ID.',
+            });
+        }
+        const booking = await Booking.findById(req.params.id);
+        if (!booking) return res.status(404).json({ success: false, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking not found.' });
+        const isCustomer = String(booking.customerId) === String(req.user.userId);
+        const isWorker = Boolean(booking.workerId) && String(booking.workerId) === String(req.user.userId);
+        if (!isCustomer && !isWorker && !['ADMIN', 'SUPER_ADMIN'].includes(req.user.role)) {
+            return res.status(403).json({ success: false, errorCode: 'FORBIDDEN', message: 'Unauthorized access to work timer.' });
+        }
+        const now = new Date();
+        const activeDurationSeconds = getActiveDurationSeconds(booking, now);
+        let billBooking = booking;
+        if (booking.pricingType === 'HOURLY' && !booking.pricingSnapshot?.hourlyRatePaise) {
+            const profile = await WorkerProfile.findOne({ userId: booking.workerId }).select('hourlyRate');
+            if (profile?.hourlyRate) {
+                billBooking = {
+                    ...booking.toObject(),
+                    pricingSnapshot: {
+                        ...(booking.pricingSnapshot?.toObject ? booking.pricingSnapshot.toObject() : booking.pricingSnapshot),
+                        hourlyRatePaise: Number(profile.hourlyRate),
+                    },
+                };
+            }
+        }
+        const bill = calculateWorkBill(billBooking, now);
+        res.status(200).json({
+            success: true,
+            serverTime: now,
+            bookingStatus: booking.bookingStatus,
+            otpVerificationStatus: {
+                verified: Boolean(booking.startOtpVerifiedAt),
+                used: Boolean(booking.startOtpUsedAt),
+            },
+            actualWorkStartedAt: booking.actualWorkStartedAt,
+            actualWorkCompletedAt: booking.actualWorkCompletedAt,
+            workPausedAt: booking.workPausedAt,
+            activeDurationSeconds,
+            bookedDurationMinutes: Number(booking.durationMinutes || 60),
+            estimate: bill,
+            finalBillStatus: booking.finalBillStatus,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const pauseWork = async (req, res, next) => {
+    try {
+        const now = new Date();
+        const booking = await Booking.findOneAndUpdate(
+            { _id: req.params.id, workerId: req.user.userId, bookingStatus: 'IN_PROGRESS', workPausedAt: null, actualWorkStartedAt: { $ne: null } },
+            { $set: { workPausedAt: now } },
+            { new: true }
+        );
+        if (!booking) return res.status(409).json({ success: false, errorCode: 'WORK_NOT_PAUSABLE', message: 'Work is not running or is already paused.' });
+        res.status(200).json({ success: true, serverTime: now, workPausedAt: now, activeDurationSeconds: getActiveDurationSeconds(booking, now) });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const resumeWork = async (req, res, next) => {
+    try {
+        const now = new Date();
+        const current = await Booking.findOne({ _id: req.params.id, workerId: req.user.userId });
+        if (!current) return res.status(404).json({ success: false, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking or assigned worker not found.' });
+        if (current.bookingStatus !== 'IN_PROGRESS' || !current.workPausedAt) {
+            return res.status(409).json({ success: false, errorCode: 'WORK_NOT_PAUSED', message: 'Work is not currently paused.' });
+        }
+        const result = await Booking.findOneAndUpdate(
+            { _id: req.params.id, workerId: req.user.userId, bookingStatus: 'IN_PROGRESS', workPausedAt: current.workPausedAt },
+            {
+                $set: { workPausedAt: null },
+                $push: { workPauseResumeEvents: { pausedAt: current.workPausedAt, resumedAt: now } },
+            },
+            { new: true }
+        );
+        if (!result) return res.status(409).json({ success: false, errorCode: 'WORK_RESUME_CONFLICT', message: 'Work resume conflict. Refresh and try again.' });
+        res.status(200).json({ success: true, serverTime: now, resumedAt: now, activeDurationSeconds: getActiveDurationSeconds(result, now) });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const completeWork = async (req, res, next) => {
+    try {
+        const now = new Date();
+        const current = await Booking.findById(req.params.id);
+        if (!current) return res.status(404).json({ success: false, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking not found.' });
+        if (String(current.workerId) !== String(req.user.userId)) {
+            return res.status(403).json({ success: false, errorCode: 'BOOKING_WORKER_MISMATCH', message: 'Only the assigned worker can complete this work.' });
+        }
+        const legacyStart = current.actualWorkStartedAt || (current.bookingStatus === 'STARTED' ? (current.startedAt || now) : null);
+        if (!legacyStart) {
+            return res.status(409).json({ success: false, errorCode: 'WORK_NOT_STARTED', message: 'Work has not been started.' });
+        }
+        if (current.bookingStatus === 'COMPLETION_REQUESTED' && current.actualWorkCompletedAt && current.finalBillPaise != null) {
+            return res.status(200).json({ success: true, duplicate: true, serverTime: now, actualWorkCompletedAt: current.actualWorkCompletedAt, finalBillPaise: current.finalBillPaise, bill: current.overtimeBillBreakdown, booking: toSafeBookingDTO(current) });
+        }
+        if (current.bookingStatus !== 'IN_PROGRESS' && current.bookingStatus !== 'STARTED') {
+            return res.status(409).json({ success: false, errorCode: 'INVALID_COMPLETION_STATE', message: `Work cannot be completed from ${current.bookingStatus}.` });
+        }
+        const billBooking = {
+            ...current.toObject(),
+            actualWorkStartedAt: legacyStart,
+        };
+        let bill = calculateWorkBill(billBooking, now);
+        if (bill.hourlyRatePaise === 0 && current.pricingType === 'HOURLY') {
+            const profile = await WorkerProfile.findOne({ userId: current.workerId }).select('hourlyRate');
+            if (profile?.hourlyRate) bill.hourlyRatePaise = Number(profile.hourlyRate);
+            bill = calculateWorkBill({
+                ...billBooking,
+                pricingSnapshot: {
+                    ...(current.pricingSnapshot?.toObject ? current.pricingSnapshot.toObject() : current.pricingSnapshot),
+                    hourlyRatePaise: bill.hourlyRatePaise,
+                },
+            }, now);
+        }
+        if (current.workPausedAt) {
+            bill = calculateWorkBill({
+                ...current.toObject(),
+                workPausedAt: current.workPausedAt,
+            }, now);
+        }
+        const updated = await Booking.findOneAndUpdate(
+            { _id: req.params.id, workerId: req.user.userId, bookingStatus: { $in: ['IN_PROGRESS', 'STARTED'] }, actualWorkCompletedAt: null },
+            {
+                $set: {
+                    bookingStatus: 'COMPLETION_REQUESTED',
+                    status: 'COMPLETION_REQUESTED',
+                    serviceStatus: 'COMPLETION_REQUESTED',
+                    actualWorkCompletedAt: now,
+                    completionRequestedAt: now,
+                    actualWorkStartedAt: legacyStart,
+                    activeWorkDurationSeconds: bill.activeDurationSeconds,
+                    finalBillPaise: bill.finalChargePaise,
+                    overtimeBillBreakdown: bill,
+                    finalBillStatus: 'PENDING',
+                    outstandingBalancePaise: current.paymentStatus === 'PAID'
+                        ? Math.max(0, bill.finalChargePaise - Number(current.totalAmount || 0))
+                        : bill.finalChargePaise,
+                    outstandingPaymentStatus: current.paymentStatus === 'PAID'
+                        ? (Math.max(0, bill.finalChargePaise - Number(current.totalAmount || 0)) > 0 ? 'PENDING' : 'NOT_REQUIRED')
+                        : 'NOT_REQUIRED',
+                },
+            },
+            { new: true }
+        );
+        if (!updated) return res.status(409).json({ success: false, errorCode: 'WORK_COMPLETION_CONFLICT', message: 'Work completion conflict. Refresh and try again.' });
+        await new AuditLog({
+            actor: req.user.userId,
+            action: 'WORK_COMPLETE',
+            resourceType: 'Booking',
+            resourceId: updated._id.toString(),
+            beforeSnapshot: { bookingStatus: current.bookingStatus },
+            afterSnapshot: { bookingStatus: 'COMPLETION_REQUESTED', actualWorkCompletedAt: now, finalBillPaise: bill.finalChargePaise },
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent'),
+        }).save();
+        await new Notification({ recipientId: updated.customerId, title: 'Work Completed', message: `The worker completed booking ${updated.bookingNumber}.`, type: 'SUCCESS', bookingId: updated._id }).save();
+        await new Notification({ recipientId: updated.customerId, title: 'Final Bill Ready', message: `The final bill for booking ${updated.bookingNumber} is ready for review.`, type: 'INFO', bookingId: updated._id }).save();
+        res.status(200).json({ success: true, serverTime: now, actualWorkCompletedAt: now, finalBillPaise: bill.finalChargePaise, bill, booking: toSafeBookingDTO(updated) });
+    } catch (error) {
+        if (error.statusCode) return res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode, message: error.message });
+        next(error);
+    }
+};
+
 export const acceptBooking = async (req, res, next) => {
     try {
         const { id } = req.params;
@@ -1674,6 +1982,20 @@ export const acceptBooking = async (req, res, next) => {
             ipAddress: req.ip,
             userAgent: req.get('user-agent'),
         });
+        const updatedWithOtp = await Booking.findById(updated._id)
+            .select('+startOtpHash +startOtpExpiresAt');
+        if (updatedWithOtp && !updatedWithOtp.actualWorkStartedAt && !updatedWithOtp.startOtpHash) {
+            const otpResult = await generateOtpForBooking(updatedWithOtp);
+            emitToUser(
+                updatedWithOtp.customerId.toString(),
+                'booking:otp-generated',
+                {
+                    bookingId: updatedWithOtp._id.toString(),
+                    otp: otpResult.otp,
+                    expiresAt: otpResult.expiresAt,
+                }
+            );
+        }
         res.status(200).json({ success: true, message: 'Booking accepted.', booking: toSafeBookingDTO(updated) });
     } catch (error) {
         if (error.statusCode) {
@@ -1772,6 +2094,50 @@ export const requestCompletion = async (req, res, next) => {
                 errorCode: 'KYC_NOT_APPROVED',
                 message: 'Your account must be APPROVED with completed KYC to request completion.'
             });
+        }
+        const current = await Booking.findById(id);
+        if (current && current.actualWorkStartedAt == null) {
+            const legacyStart = current.startedAt || new Date();
+            await Booking.updateOne(
+                { _id: id, actualWorkCompletedAt: null },
+                { $set: { actualWorkStartedAt: legacyStart } }
+            );
+        }
+        const completionNow = new Date();
+        const fresh = await Booking.findById(id);
+        if (fresh && fresh.bookingStatus === 'STARTED') {
+            const billBooking = fresh.toObject();
+            let bill = calculateWorkBill(billBooking, completionNow);
+            if (fresh.pricingType === 'HOURLY' && !bill.hourlyRatePaise) {
+                const profile = await WorkerProfile.findOne({ userId: fresh.workerId }).select('hourlyRate');
+                if (profile?.hourlyRate) {
+                    bill = calculateWorkBill({
+                        ...billBooking,
+                        pricingSnapshot: {
+                            ...(billBooking.pricingSnapshot || {}),
+                            hourlyRatePaise: Number(profile.hourlyRate),
+                        },
+                    }, completionNow);
+                }
+            }
+            await Booking.updateOne(
+                { _id: id, bookingStatus: 'STARTED', actualWorkCompletedAt: null },
+                {
+                    $set: {
+                        actualWorkCompletedAt: completionNow,
+                        activeWorkDurationSeconds: bill.activeDurationSeconds,
+                        finalBillPaise: bill.finalChargePaise,
+                        overtimeBillBreakdown: bill,
+                        finalBillStatus: 'PENDING',
+                        outstandingBalancePaise: fresh.paymentStatus === 'PAID'
+                            ? Math.max(0, bill.finalChargePaise - Number(fresh.totalAmount || 0))
+                            : bill.finalChargePaise,
+                        outstandingPaymentStatus: fresh.paymentStatus === 'PAID'
+                            ? (Math.max(0, bill.finalChargePaise - Number(fresh.totalAmount || 0)) > 0 ? 'PENDING' : 'NOT_REQUIRED')
+                            : 'NOT_REQUIRED',
+                    },
+                }
+            );
         }
         const updated = await BookingStatusTransitionService.transition({
             bookingId: id,
@@ -1985,6 +2351,13 @@ export const confirmCashPayment = async (req, res, next) => {
 export const confirmCompletion = async (req, res, next) => {
     try {
         const { id } = req.params;
+        const existing = await Booking.findById(id);
+        if (!existing) {
+            return res.status(404).json({ success: false, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking not found.' });
+        }
+        if (String(existing.customerId) !== String(req.user.userId)) {
+            return res.status(403).json({ success: false, errorCode: 'CUSTOMER_ACTION_ONLY', message: 'Only the booking customer can confirm the final bill.' });
+        }
         const updated = await BookingStatusTransitionService.transition({
             bookingId: id,
             targetStatus: 'COMPLETED',
@@ -1992,6 +2365,10 @@ export const confirmCompletion = async (req, res, next) => {
             ipAddress: req.ip,
             userAgent: req.get('user-agent'),
         });
+        await Booking.updateOne(
+            { _id: id, customerId: req.user.userId },
+            { $set: { finalBillStatus: 'CONFIRMED' } }
+        );
         res.status(200).json({ success: true, message: 'Job completion confirmed.', booking: toSafeBookingDTO(updated) });
     } catch (error) {
         if (error.statusCode) {
@@ -2036,6 +2413,10 @@ export const disputeBooking = async (req, res, next) => {
             ipAddress: req.ip,
             userAgent: req.get('user-agent'),
         });
+        await Booking.updateOne(
+            { _id: id, customerId: req.user.userId },
+            { $set: { finalBillStatus: 'DISPUTED' } }
+        );
         res.status(200).json({ success: true, message: 'Dispute raised.', booking: toSafeBookingDTO(updated) });
     } catch (error) {
         if (error.statusCode) {

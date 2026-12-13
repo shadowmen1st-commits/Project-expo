@@ -134,5 +134,20 @@ export const toSafeBookingDTO = (booking) => {
         expiresAt: b.expiresAt,
         createdAt: b.createdAt,
         updatedAt: b.updatedAt,
+        startOtpEligible: ['CONFIRMED', 'ACCEPTED', 'WORKER_EN_ROUTE'].includes(bookingStatus)
+            && !b.actualWorkStartedAt
+            && !b.startOtpUsedAt,
+        startOtpVerified: Boolean(b.startOtpVerifiedAt),
+        startOtpExpiresAt: b.startOtpExpiresAt,
+        actualWorkStartedAt: b.actualWorkStartedAt,
+        actualWorkCompletedAt: b.actualWorkCompletedAt,
+        workPausedAt: b.workPausedAt,
+        activeWorkDurationSeconds: b.activeWorkDurationSeconds,
+        finalBillPaise: b.finalBillPaise,
+        overtimeBillBreakdown: b.overtimeBillBreakdown,
+        finalBillStatus: b.finalBillStatus,
+        outstandingBalancePaise: b.outstandingBalancePaise,
+        outstandingBalancePaidPaise: b.outstandingBalancePaidPaise,
+        outstandingPaymentStatus: b.outstandingPaymentStatus,
     };
 };

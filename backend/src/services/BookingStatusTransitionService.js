@@ -7,6 +7,7 @@ import LedgerPostingService from './payments/LedgerPostingService.js';
 import { emitToUser, emitToRoom } from '../socketServer.js';
 import { toSafeBookingDTO } from '../utils/dto.js';
 import { syncLegacyBookingStatuses } from '../utils/bookingLifecycle.js';
+import { generateOtpForBooking } from './WorkTimerService.js';
 
 // Strict transition matrix per spec
 const ALLOWED_TRANSITIONS = {
@@ -18,6 +19,7 @@ const ALLOWED_TRANSITIONS = {
     CONFIRMED: ['WORKER_EN_ROUTE', 'STARTED', 'CANCELLED', 'DISPUTED'],
     WORKER_EN_ROUTE: ['STARTED', 'CANCELLED', 'DISPUTED'],
     STARTED: ['COMPLETION_REQUESTED', 'DISPUTED'],
+    IN_PROGRESS: ['COMPLETION_REQUESTED', 'DISPUTED'],
     COMPLETION_REQUESTED: ['COMPLETED', 'DISPUTED'],
     COMPLETED: ['DISPUTED'],
     CANCELLED: [],
@@ -191,6 +193,35 @@ export class BookingStatusTransitionService {
 
         syncLegacyBookingStatuses(booking);
         await booking.save();
+
+        if (['ACCEPTED', 'CONFIRMED'].includes(targetStatus) || booking.bookingStatus === 'CONFIRMED') {
+            if (!booking.actualWorkStartedAt && !booking.startOtpHash) {
+                try {
+                    const otpResult = await generateOtpForBooking(booking);
+                    await new Notification({
+                        recipientId: booking.customerId,
+                        title: 'Work Start OTP Ready',
+                        message: `A work start OTP is ready for booking ${booking.bookingNumber}. Open the booking details to retrieve it securely.`,
+                        type: 'INFO',
+                        bookingId: booking._id,
+                    }).save();
+                    emitToUser(
+                        booking.customerId.toString(),
+                        'booking:otp-generated',
+                        {
+                            bookingId: booking._id.toString(),
+                            otp: otpResult.otp,
+                            expiresAt: otpResult.expiresAt,
+                        }
+                    );
+                } catch (otpError) {
+                    console.warn('[OTP_GENERATION_FAILED_AFTER_CONFIRMATION]', {
+                        bookingId: booking._id.toString(),
+                        errorCode: otpError.errorCode || 'OTP_GENERATION_ERROR',
+                    });
+                }
+            }
+        }
 
         // 5. Create Immutable Audit Log
         await new AuditLog({

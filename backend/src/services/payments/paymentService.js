@@ -244,6 +244,189 @@ export async function createPaymentOrder({ bookingId, customerId, idempotencyKey
 }
 
 /**
+ * Create a Razorpay order for the server-calculated post-work outstanding balance.
+ * This flow never accepts or returns an amount supplied by the client.
+ */
+export async function createOutstandingBalancePaymentOrder({ bookingId, customerId, idempotencyKey, requestId }) {
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+        const err = new Error('Booking not found.');
+        err.statusCode = 404;
+        err.errorCode = 'BOOKING_NOT_FOUND';
+        throw err;
+    }
+    if (booking.customerId.toString() !== customerId) {
+        const err = new Error('You do not own this booking.');
+        err.statusCode = 403;
+        err.errorCode = 'PAYMENT_ORDER_OWNERSHIP_ERROR';
+        throw err;
+    }
+    if (booking.paymentMethod !== 'ONLINE' && booking.paymentMethod !== 'RAZORPAY') {
+        const err = new Error('Outstanding balance collection is not available for cash bookings.');
+        err.statusCode = 409;
+        err.errorCode = 'CASH_BOOKING_OUTSTANDING_NOT_APPLICABLE';
+        throw err;
+    }
+    if (booking.finalBillStatus !== 'CONFIRMED') {
+        const err = new Error('The final bill must be approved by the customer before payment.');
+        err.statusCode = 409;
+        err.errorCode = 'FINAL_BILL_NOT_APPROVED';
+        throw err;
+    }
+    if (!['COMPLETION_REQUESTED', 'COMPLETED'].includes(booking.bookingStatus)) {
+        const err = new Error('Outstanding payment is available only after final bill approval.');
+        err.statusCode = 409;
+        err.errorCode = 'OUTSTANDING_PAYMENT_NOT_READY';
+        throw err;
+    }
+    if (!['PAID', 'CAPTURED'].includes(booking.paymentStatus)) {
+        const err = new Error('The original verified payment must be PAID before collecting overtime.');
+        err.statusCode = 409;
+        err.errorCode = 'ORIGINAL_PAYMENT_NOT_VERIFIED';
+        throw err;
+    }
+
+    const serverOutstandingPaise = Math.max(
+        0,
+        Number(booking.finalBillPaise || 0) - Number(booking.totalAmount || 0)
+    );
+    const recordedOutstandingPaise = Number(booking.outstandingBalancePaise || 0);
+    if (!Number.isInteger(serverOutstandingPaise) || serverOutstandingPaise < 1) {
+        const err = new Error('There is no outstanding balance for this booking.');
+        err.statusCode = 409;
+        err.errorCode = 'OUTSTANDING_BALANCE_ALREADY_PAID';
+        throw err;
+    }
+    if (serverOutstandingPaise !== recordedOutstandingPaise) {
+        booking.outstandingBalancePaise = serverOutstandingPaise;
+        await booking.save();
+    }
+
+    const paidPaise = Number(booking.outstandingBalancePaidPaise || 0);
+    const remainingPaise = Math.max(0, serverOutstandingPaise - paidPaise);
+    if (remainingPaise < 1) {
+        const err = new Error('The outstanding balance is already paid.');
+        err.statusCode = 409;
+        err.errorCode = 'OUTSTANDING_BALANCE_ALREADY_PAID';
+        throw err;
+    }
+
+    const scopedKey = `${customerId}::create-outstanding-order::${idempotencyKey}`;
+    const existingByKey = await PaymentOrder.findOne({ idempotencyKey: scopedKey });
+    if (existingByKey) {
+        if (existingByKey.bookingId.toString() !== bookingId) {
+            const err = new Error('Idempotency key has already been used for a different booking.');
+            err.statusCode = 409;
+            err.errorCode = 'IDEMPOTENCY_KEY_REUSED';
+            throw err;
+        }
+        if (existingByKey.status === 'PAID') {
+            return buildSafeOutstandingOrderResponse(existingByKey, booking);
+        }
+        if (existingByKey.providerOrderId && ['PROVIDER_ORDER_CREATED', 'ATTEMPTED'].includes(existingByKey.status)) {
+            return buildSafeOutstandingOrderResponse(existingByKey, booking);
+        }
+        if (['FAILED', 'EXPIRED', 'CANCELLED'].includes(existingByKey.status)) {
+            const err = new Error('The previous outstanding payment attempt failed or expired. Use a new Idempotency-Key.');
+            err.statusCode = 409;
+            err.errorCode = 'OUTSTANDING_PAYMENT_ATTEMPT_FAILED';
+            throw err;
+        }
+    }
+
+    const activeOrder = await PaymentOrder.findOne({
+        bookingId,
+        status: { $in: ['PROVIDER_ORDER_CREATED', 'ATTEMPTED'] },
+        expiresAt: { $gt: new Date() },
+        'metadata.paymentPurpose': 'OUTSTANDING_BALANCE',
+    });
+    if (activeOrder) {
+        if (activeOrder.amountPaise === remainingPaise) {
+            return buildSafeOutstandingOrderResponse(activeOrder, booking);
+        }
+        const err = new Error('An outstanding balance order exists for a different amount.');
+        err.statusCode = 409;
+        err.errorCode = 'OUTSTANDING_ORDER_AMOUNT_CHANGED';
+        throw err;
+    }
+
+    const attemptCount = await PaymentOrder.countDocuments({
+        bookingId,
+        'metadata.paymentPurpose': 'OUTSTANDING_BALANCE',
+        status: { $nin: ['FAILED', 'EXPIRED', 'CANCELLED'] },
+    });
+    if (attemptCount >= 10) {
+        const err = new Error('Maximum outstanding payment attempts reached.');
+        err.statusCode = 429;
+        err.errorCode = 'OUTSTANDING_PAYMENT_ATTEMPT_LIMIT';
+        throw err;
+    }
+
+    const expiresAt = new Date(Date.now() + EXPIRY_MINUTES * 60 * 1000);
+    const orderRecord = new PaymentOrder({
+        bookingId,
+        customerId,
+        provider: 'razorpay',
+        amountPaise: remainingPaise,
+        currency: 'INR',
+        status: 'CREATED',
+        bookingAmountSnapshot: {
+            totalAmount: booking.totalAmount,
+            finalBillPaise: booking.finalBillPaise,
+            outstandingBalancePaise: remainingPaise,
+            currency: 'INR',
+        },
+        idempotencyKey: scopedKey,
+        attemptNumber: attemptCount + 1,
+        expiresAt,
+        metadata: {
+            paymentPurpose: 'OUTSTANDING_BALANCE',
+            outstandingBalancePaise: remainingPaise,
+        },
+    });
+    await orderRecord.save();
+
+    const receipt = `OT-${booking.bookingNumber}-${orderRecord.attemptNumber}`.substring(0, 40);
+    orderRecord.providerReceipt = receipt;
+
+    let providerOrder;
+    try {
+        providerOrder = await razorpayProvider.createOrder({
+            amountPaise: remainingPaise,
+            currency: 'INR',
+            receipt,
+            notes: {
+                bookingNumber: booking.bookingNumber,
+                internalOrderId: orderRecord._id.toString(),
+                paymentPurpose: 'OUTSTANDING_BALANCE',
+            },
+        });
+    } catch (providerErr) {
+        orderRecord.status = 'FAILED';
+        orderRecord.failedAt = new Date();
+        await orderRecord.save();
+        booking.outstandingPaymentStatus = 'FAILED';
+        await booking.save();
+        throw Object.assign(
+            new Error(providerErr?.message || 'Payment provider is unavailable.'),
+            {
+                statusCode: providerErr?.statusCode || 502,
+                errorCode: providerErr?.errorCode || 'PAYMENT_PROVIDER_ERROR',
+            }
+        );
+    }
+
+    orderRecord.providerOrderId = providerOrder.id;
+    orderRecord.lastProviderStatus = providerOrder.status;
+    orderRecord.status = 'PROVIDER_ORDER_CREATED';
+    await orderRecord.save();
+    booking.outstandingPaymentStatus = 'PENDING';
+    await booking.save();
+
+    return buildSafeOutstandingOrderResponse(orderRecord, booking);
+}
+
+/**
  * Get the current payment status for a booking (customer-safe view).
  */
 export async function getPaymentStatusForBooking(bookingId, customerId) {
@@ -270,6 +453,10 @@ export async function getPaymentStatusForBooking(bookingId, customerId) {
         bookingNumber: booking.bookingNumber,
         bookingStatus: booking.bookingStatus,
         paymentStatus: booking.paymentStatus,
+        finalBillStatus: booking.finalBillStatus,
+        outstandingBalancePaise: Number(booking.outstandingBalancePaise || 0),
+        outstandingBalancePaidPaise: Number(booking.outstandingBalancePaidPaise || 0),
+        outstandingPaymentStatus: booking.outstandingPaymentStatus,
         orders: orders.map(o => ({
             orderNumber: o.orderNumber,
             status: o.status,
@@ -300,5 +487,21 @@ function buildSafeOrderResponse(orderRecord, booking) {
         status: orderRecord.status,
         attemptNumber: orderRecord.attemptNumber,
         // Never include: RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, idempotencyKey
+    };
+}
+
+function buildSafeOutstandingOrderResponse(orderRecord, booking) {
+    return {
+        internalPaymentOrderId: orderRecord._id.toString(),
+        razorpayOrderId: orderRecord.providerOrderId,
+        amount: orderRecord.amountPaise,
+        currency: orderRecord.currency,
+        publicKeyId: config.RAZORPAY_KEY_ID,
+        bookingNumber: booking.bookingNumber,
+        orderNumber: orderRecord.orderNumber,
+        expiresAt: orderRecord.expiresAt,
+        status: orderRecord.status,
+        paymentPurpose: 'OUTSTANDING_BALANCE',
+        attemptNumber: orderRecord.attemptNumber,
     };
 }

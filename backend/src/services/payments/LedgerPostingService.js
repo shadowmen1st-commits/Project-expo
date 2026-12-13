@@ -325,6 +325,58 @@ export class LedgerPostingService {
         return res;
     }
 
+    /**
+     * Post an additional post-work/outstanding Razorpay capture.
+     * This is deliberately separate from the original booking payment capture
+     * and is idempotent by provider payment ID.
+     */
+    static async postOutstandingPaymentCaptured(booking, paymentOrderId, paymentTransactionId, providerPaymentId, amountPaise, requestMeta = {}) {
+        const idempotencyKey = `OUTSTANDING_PAYMENT_CAPTURED:${providerPaymentId}`;
+        const entries = [
+            {
+                code: 'PAYMENT_GATEWAY_RECEIVABLE',
+                ownerType: 'SYSTEM',
+                direction: 'DEBIT',
+                amountPaise,
+                description: `Razorpay outstanding balance receivable for booking ${booking.bookingNumber}`,
+            },
+            {
+                code: 'CUSTOMER_FUNDS_HELD',
+                ownerType: 'SYSTEM',
+                direction: 'CREDIT',
+                amountPaise,
+                description: `Customer outstanding funds held for booking ${booking.bookingNumber}`,
+            },
+        ];
+        const res = await LedgerPostingService.postTransaction({
+            transactionType: 'OUTSTANDING_PAYMENT_CAPTURED',
+            businessEvent: 'OUTSTANDING_PAYMENT_CAPTURED',
+            referenceType: 'PaymentTransaction',
+            referenceId: paymentTransactionId,
+            bookingId: booking._id,
+            paymentOrderId,
+            paymentTransactionId,
+            customerId: booking.customerId,
+            idempotencyKey,
+            description: `Outstanding Razorpay balance captured for booking ${booking.bookingNumber}`,
+            entries,
+            ...requestMeta,
+        });
+        if (!res.alreadyProcessed) {
+            await AuditLog.create({
+                actor: requestMeta.actorId || booking.customerId.toString(),
+                action: 'LEDGER_OUTSTANDING_PAYMENT_CAPTURED_POSTED',
+                resourceType: 'Booking',
+                resourceId: booking._id.toString(),
+                afterSnapshot: { outstandingAmountPaise: amountPaise, ledgerTransactionId: res.transaction._id.toString() },
+                requestId: requestMeta.requestId,
+                ipAddress: requestMeta.ipAddress,
+                userAgent: requestMeta.userAgent,
+            });
+        }
+        return res;
+    }
+
     static async postCashCompletionAllocation(booking, actor, requestMeta = {}) {
         const snap = booking.pricingSnapshot;
         if (!snap) throw Object.assign(new Error('Booking pricing snapshot is missing.'), { statusCode: 400, errorCode: 'BOOKING_SNAPSHOT_MISSING' });

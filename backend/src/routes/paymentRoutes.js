@@ -10,6 +10,7 @@ import {
     getPaymentOrderById,
     renderCheckoutPage,
     handlePaymentRedirectCallback,
+    createOutstandingOrder,
 } from '../controllers/paymentOrderController.js';
 import { authMiddleware } from '../middleware/auth.js';
 
@@ -25,6 +26,7 @@ router.use(authMiddleware);
 // Create a Razorpay payment order for a PAYMENT_PENDING booking
 router.post('/orders', createOrder);
 router.post('/create-order', createOrder);
+router.post('/outstanding-order', createOutstandingOrder);
 
 // Verify Razorpay checkout callback signature
 router.post('/verify', verifyPayment);

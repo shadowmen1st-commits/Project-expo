@@ -6,6 +6,7 @@ const ledgerTransactionSchema = new Schema({
         type: String,
         enum: [
             'PAYMENT_CAPTURED',
+            'OUTSTANDING_PAYMENT_CAPTURED',
             'BOOKING_FUNDS_HELD',
             'BOOKING_COMPLETION_ALLOCATION',
             'WORKER_EARNING_PENDING',

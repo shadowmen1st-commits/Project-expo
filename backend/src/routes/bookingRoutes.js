@@ -28,11 +28,26 @@ import {
     getAdminBookings,
     getAdminBookingDetails,
     getAdminLiveTracking,
+    generateStartOtp,
+    verifyStartOtp,
+    startWork,
+    getWorkStatus,
+    pauseWork,
+    resumeWork,
+    completeWork,
 } from '../controllers/bookingController.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { requireRole } from '../middleware/rbac.js';
+import rateLimit from 'express-rate-limit';
 
 const router = Router();
+const otpVerificationLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: process.env.NODE_ENV === 'test' ? 100000 : 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, statusCode: 429, errorCode: 'OTP_RATE_LIMITED', message: 'Too many OTP requests. Try again later.' },
+});
 
 // Availability Check (Public / Accessible during booking flow)
 router.post('/availability/check', checkAvailability);
@@ -64,13 +79,20 @@ router.post('/:id/location', updateWorkerLocation);
 router.patch('/:id/location', updateWorkerLocation);
 
 router.get('/details/:id', getBookingDetails);
-router.get('/:id', getBookingDetails);
 
 // Intention-based action endpoints
 router.post('/:id/accept', requireRole('WORKER'), acceptBooking);
 router.post('/:id/reject', requireRole('WORKER'), rejectBooking);
 router.post('/:id/en-route', requireRole('WORKER'), markEnRoute);
-router.post('/:id/start', requireRole('WORKER'), startBooking);
+router.post('/:id/start-otp/generate', requireRole('CUSTOMER'), generateStartOtp);
+router.post('/:id/start-otp/verify', otpVerificationLimiter, requireRole('WORKER'), verifyStartOtp);
+router.get('/:id/work-status', getWorkStatus);
+router.get('/:id', getBookingDetails);
+router.post('/:id/start-work', requireRole('WORKER'), startWork);
+router.post('/:id/pause-work', requireRole('WORKER'), pauseWork);
+router.post('/:id/resume-work', requireRole('WORKER'), resumeWork);
+router.post('/:id/complete-work', requireRole('WORKER'), completeWork);
+router.post('/:id/start', requireRole('WORKER'), startWork);
 router.post('/:id/request-completion', requireRole('WORKER'), requestCompletion);
 router.post('/:id/cash-payment/collect', requireRole('WORKER'), collectCashPayment);
 router.post('/:id/cash-payment/confirm', requireRole('CUSTOMER'), confirmCashPayment);

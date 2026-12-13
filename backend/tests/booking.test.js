@@ -11,6 +11,7 @@ import AvailabilityService from '../src/services/availabilityService.js';
 import AuditLog from '../src/models/AuditLog.js';
 import PaymentOrder from '../src/models/PaymentOrder.js';
 import PaymentTransaction from '../src/models/PaymentTransaction.js';
+import { secureOtpHash } from '../src/services/WorkTimerService.js';
 import { buildThreeHourSlotsFromWorker, parseWorkingHoursMessage } from '../../hyperlocal-mobile/src/utils/bookingSlots.mjs';
 
 let passed=0,failed=0; const failures=[];
@@ -277,11 +278,29 @@ async function main(){
   await Booking.findByIdAndUpdate(bookingId,{paymentStatus:'PAID',bookingStatus:'PAID',escrowStatus:'HELD'}); const snapshot=JSON.stringify((await Booking.findById(bookingId)).pricingSnapshot);
   const accepted=await request(app).post(`/api/v1/bookings/${bookingId}/accept`).set(authHeaderFor(worker));
   await test('worker accepts verified paid booking',()=>assert.equal(accepted.status,200));
+  await test('worker acceptance automatically generates an OTP hash',async()=>{
+    const generated = await Booking.findById(bookingId).select('+startOtpHash +startOtpExpiresAt');
+    assert.ok(generated.startOtpHash);
+    assert.ok(generated.startOtpExpiresAt);
+  });
   await test('accept action is idempotent',async()=>assert.equal((await request(app).post(`/api/v1/bookings/${bookingId}/accept`).set(authHeaderFor(worker))).status,200));
   await test('invalid completion transition rejected',async()=>assert.equal((await request(app).post(`/api/v1/bookings/${bookingId}/confirm-completion`).set(authHeaderFor(customer))).status,409));
   await test('pricing snapshot remains unchanged',async()=>assert.equal(JSON.stringify((await Booking.findById(bookingId)).pricingSnapshot),snapshot));
   await test('cancellation ownership enforced',async()=>assert.equal((await request(app).post(`/api/v1/bookings/${bookingId}/cancel`).set(authHeaderFor(otherCustomer)).send({reason:'Not owner'})).status,403));
   await test('worker can mark en route',async()=>assert.equal((await request(app).post(`/api/v1/bookings/${bookingId}/en-route`).set(authHeaderFor(worker))).status,200));
+  await test('active OTP cannot be regenerated after acceptance',async()=>assert.equal((await request(app).post(`/api/v1/bookings/${bookingId}/start-otp/generate`).set(authHeaderFor(customer))).status,409));
+  await Booking.findByIdAndUpdate(bookingId, {
+    $set: {
+      startOtpHash: secureOtpHash('123456'),
+      startOtpExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      startOtpAttempts: 0,
+      startOtpLockedUntil: null,
+      startOtpVerifiedAt: null,
+      startOtpUsedAt: null,
+    },
+  });
+  const otpVerifyRes = await request(app).post(`/api/v1/bookings/${bookingId}/start-otp/verify`).set(authHeaderFor(worker)).send({otp:'123456'});
+  await test('assigned worker can verify the correct start OTP',async()=>assert.equal(otpVerifyRes.status,200));
   await test('worker can start service',async()=>assert.equal((await request(app).post(`/api/v1/bookings/${bookingId}/start`).set(authHeaderFor(worker))).status,200));
   await test('worker requests completion',async()=>assert.equal((await request(app).post(`/api/v1/bookings/${bookingId}/request-completion`).set(authHeaderFor(worker)).send({notes:'Service completed'})).status,200));
   await test('protected transitions create audit logs',async()=>assert.ok(await AuditLog.countDocuments({resourceType:'Booking',resourceId:bookingId})>=4));
@@ -890,6 +909,18 @@ async function main(){
     assert.equal((await Booking.findById(instantBookingId)).paymentStatus, 'PENDING');
     assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/accept`).set(authHeaderFor(instantWorker))).status, 200);
     assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/en-route`).set(authHeaderFor(instantWorker))).status, 200);
+    await Booking.findByIdAndUpdate(instantBookingId, {
+      $set: {
+        startOtpHash: secureOtpHash('654321'),
+        startOtpExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        startOtpAttempts: 0,
+        startOtpLockedUntil: null,
+        startOtpVerifiedAt: null,
+        startOtpUsedAt: null,
+      },
+    });
+    const instantOtpVerify = await request(app).post(`/api/v1/bookings/${instantBookingId}/start-otp/verify`).set(authHeaderFor(instantWorker)).send({ otp: '654321' });
+    assert.equal(instantOtpVerify.status, 200, JSON.stringify(instantOtpVerify.body));
     assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/start`).set(authHeaderFor(instantWorker))).status, 200);
     assert.equal((await request(app).post(`/api/v1/bookings/${instantBookingId}/request-completion`).set(authHeaderFor(instantWorker))).status, 200);
     assert.equal((await Booking.findById(instantBookingId)).paymentStatus, 'PENDING');

@@ -149,6 +149,88 @@ class VerifiedPaymentServiceClass {
             lastProviderStatus: 'paid',
         });
 
+        const isOutstandingBalancePayment = freshOrder.metadata?.paymentPurpose === 'OUTSTANDING_BALANCE';
+        if (isOutstandingBalancePayment) {
+            if (booking.finalBillStatus !== 'CONFIRMED') {
+                throw new Error('Outstanding payment requires an approved final bill.');
+            }
+            const serverOutstandingPaise = Math.max(
+                0,
+                Number(booking.finalBillPaise || 0) - Number(booking.totalAmount || 0)
+            );
+            const remainingPaise = Math.max(
+                0,
+                serverOutstandingPaise - Number(booking.outstandingBalancePaidPaise || 0)
+            );
+            if (remainingPaise < 1 || amountPaise !== remainingPaise) {
+                throw new Error('Outstanding payment amount does not match the server balance.');
+            }
+
+            const updatedOutstanding = await Booking.findOneAndUpdate(
+                {
+                    _id: booking._id,
+                    customerId: booking.customerId,
+                    finalBillStatus: 'CONFIRMED',
+                    paymentMethod: { $in: ['ONLINE', 'RAZORPAY'] },
+                },
+                {
+                    $inc: { outstandingBalancePaidPaise: amountPaise },
+                    $set: {
+                        outstandingBalancePaise: serverOutstandingPaise,
+                        outstandingPaymentStatus: 'PAID',
+                    },
+                },
+                { new: true }
+            );
+            if (!updatedOutstanding) {
+                throw new Error('Outstanding booking state changed during payment verification.');
+            }
+
+            await LedgerPostingService.postOutstandingPaymentCaptured(
+                updatedOutstanding,
+                freshOrder._id,
+                transaction._id,
+                providerPaymentId,
+                amountPaise,
+                requestMeta
+            );
+
+            await AuditLog.create({
+                actor: requestMeta.actorId || freshOrder.customerId,
+                action: 'OUTSTANDING_PAYMENT_VERIFIED',
+                resourceType: 'Booking',
+                resourceId: booking._id.toString(),
+                beforeSnapshot: {
+                    outstandingBalancePaise: serverOutstandingPaise,
+                    outstandingBalancePaidPaise: Number(booking.outstandingBalancePaidPaise || 0),
+                },
+                afterSnapshot: {
+                    outstandingBalancePaise: serverOutstandingPaise,
+                    outstandingBalancePaidPaise: Number(updatedOutstanding.outstandingBalancePaidPaise || 0),
+                    transactionNumber: transaction.transactionNumber,
+                },
+                ipAddress: requestMeta.ipAddress || '',
+                userAgent: requestMeta.userAgent || '',
+                requestId: requestMeta.requestId || '',
+            });
+
+            await Notification.create({
+                recipientId: booking.customerId,
+                title: 'Outstanding Payment Confirmed',
+                message: `Your ₹${(amountPaise / 100).toFixed(2)} overtime payment for booking ${booking.bookingNumber} was verified.`,
+                type: 'SUCCESS',
+                bookingId: booking._id,
+                idempotencyKey: `outstanding-payment-verified::${providerPaymentId}`,
+            });
+
+            return {
+                transactionNumber: transaction.transactionNumber,
+                alreadyProcessed: false,
+                paymentPurpose: 'OUTSTANDING_BALANCE',
+                amountPaise,
+            };
+        }
+
         // ── 10. Update Booking → PAID ──────────────────────────────────────────────
         // bookingStatus: PAYMENT_PENDING → PAID
         // paymentStatus: PENDING → PAID

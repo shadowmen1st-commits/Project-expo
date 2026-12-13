@@ -26,7 +26,8 @@ import {
 } from '../../../../utils/formatters';
 
 export default function BookingPaymentScreen() {
-  const { id } = useLocalSearchParams();
+  const { id, mode } = useLocalSearchParams();
+  const isOutstandingPayment = Array.isArray(mode) ? mode[0] === 'outstanding' : mode === 'outstanding';
   const router = useRouter();
   const { user } = useAuth();
 
@@ -66,7 +67,7 @@ export default function BookingPaymentScreen() {
       if (isCashBooking && paymentStatus !== 'PAID') {
         router.replace({ pathname: '/(customer)/booking/details/[id]', params: { id: rawId } } as any);
       }
-      if (paymentStatus === 'PAID') {
+      if (paymentStatus === 'PAID' && !isOutstandingPayment) {
         setIsSuccess(true);
         setTimeout(() => {
           router.replace({ pathname: '/(customer)/booking/details/[id]', params: { id: rawId } } as any);
@@ -80,7 +81,7 @@ export default function BookingPaymentScreen() {
     } finally {
       if (!options.silent) setLoading(false);
     }
-  }, [rawId, router]);
+  }, [rawId, router, isOutstandingPayment]);
 
   useEffect(() => {
     fetchBooking();
@@ -159,6 +160,10 @@ export default function BookingPaymentScreen() {
 
   const handleChooseOnlinePayment = async () => {
     if (paymentChoiceInFlightRef.current || isProcessingRef.current) return;
+    if (isOutstandingPayment) {
+      await handleLaunchRazorpay();
+      return;
+    }
     if (paymentMethodLockedRef.current) {
       if (selectedPaymentMethod === 'ONLINE') await handleLaunchRazorpay();
       return;
@@ -209,7 +214,7 @@ export default function BookingPaymentScreen() {
       const attemptIndex = paymentOrderAttemptRef.current;
       const randKey = `payment-order-${bId}-${Date.now()}-${attemptIndex}`;
       const orderRes = await api.post(
-        '/payments/orders',
+        isOutstandingPayment ? '/payments/outstanding-order' : '/payments/orders',
         { bookingId: bId },
         { headers: { 'Idempotency-Key': randKey } }
       );
@@ -500,9 +505,11 @@ export default function BookingPaymentScreen() {
                 <>
                   <View style={styles.paymentMethodCard}>
                     <Text style={styles.paymentMethodHeading}>
-                      {paymentMethodLocked ? 'Payment method selected' : 'Choose a payment method'}
+                      {isOutstandingPayment
+                        ? 'Pay outstanding overtime balance'
+                        : paymentMethodLocked ? 'Payment method selected' : 'Choose a payment method'}
                     </Text>
-                    {!paymentMethodLocked || selectedPaymentMethod === 'CASH' ? (
+                    {!isOutstandingPayment && (!paymentMethodLocked || selectedPaymentMethod === 'CASH') ? (
                       <TouchableOpacity
                         accessibilityRole="button"
                         accessibilityState={{ selected: selectedPaymentMethod === 'CASH' }}

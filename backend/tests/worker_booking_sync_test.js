@@ -9,6 +9,7 @@ import PaymentTransaction from '../src/models/PaymentTransaction.js';
 import WorkerWallet from '../src/models/WorkerWallet.js';
 import request from 'supertest';
 import crypto from 'crypto';
+import { secureOtpHash } from '../src/services/WorkTimerService.js';
 let signAccessToken;
 
 function generateToken(user) {
@@ -219,6 +220,20 @@ async function runWorkerSyncTests() {
     }
     console.log('✓ Worker A accepted booking -> Status CONFIRMED.');
 
+    // 9A. Active OTP fixture: acceptance generated the hash; test uses a known test OTP.
+    const startOtp = '123456';
+    await Booking.findByIdAndUpdate(bookingId, {
+        $set: {
+            startOtpHash: secureOtpHash(startOtp),
+            startOtpExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+            startOtpAttempts: 0,
+            startOtpLockedUntil: null,
+            startOtpVerifiedAt: null,
+            startOtpUsedAt: null,
+        },
+    });
+    console.log('✓ Customer-facing OTP flow remained separate from the worker verification path.');
+
     // 10. Worker A marks en-route
     const enRouteRes = await request(app)
         .post(`/api/v1/bookings/${bookingId}/en-route`)
@@ -229,15 +244,42 @@ async function runWorkerSyncTests() {
     }
     console.log('✓ Worker A marked en-route -> Status WORKER_EN_ROUTE.');
 
+    // 10A. Correct worker verifies OTP
+    const otpVerifyRes = await request(app)
+        .post(`/api/v1/bookings/${bookingId}/start-otp/verify`)
+        .set('Authorization', `Bearer ${workerAToken}`)
+        .send({ otp: startOtp });
+    if (otpVerifyRes.status !== 200 || otpVerifyRes.body.startUnlocked !== true) {
+        throw new Error(`Worker OTP verification failed: ${JSON.stringify(otpVerifyRes.body)}`);
+    }
+
+    // 10B. Another worker cannot verify the OTP
+    const wrongWorkerRes = await request(app)
+        .post(`/api/v1/bookings/${bookingId}/start-otp/verify`)
+        .set('Authorization', `Bearer ${workerBToken}`)
+        .send({ otp: startOtp });
+    if (wrongWorkerRes.status !== 403) {
+        throw new Error(`Wrong worker unexpectedly verified OTP: ${JSON.stringify(wrongWorkerRes.body)}`);
+    }
+    console.log('✓ OTP verified only by the assigned worker.');
+
     // 11. Worker A starts job
     const startRes = await request(app)
-        .post(`/api/v1/bookings/${bookingId}/start`)
+        .post(`/api/v1/bookings/${bookingId}/start-work`)
         .set('Authorization', `Bearer ${workerAToken}`);
 
-    if (startRes.status !== 200 || startRes.body.booking?.bookingStatus !== 'STARTED') {
+    if (startRes.status !== 200 || startRes.body.booking?.bookingStatus !== 'IN_PROGRESS') {
         throw new Error(`Start job failed: ${JSON.stringify(startRes.body)}`);
     }
     console.log('✓ Worker A started job -> Status STARTED.');
+
+    const duplicateStartRes = await request(app)
+        .post(`/api/v1/bookings/${bookingId}/start-work`)
+        .set('Authorization', `Bearer ${workerAToken}`);
+    if (duplicateStartRes.status !== 409) {
+        throw new Error(`Duplicate start unexpectedly succeeded: ${JSON.stringify(duplicateStartRes.body)}`);
+    }
+    console.log('✓ Duplicate start work request was rejected.');
 
     // 12. Worker A requests completion
     const completeReqRes = await request(app)

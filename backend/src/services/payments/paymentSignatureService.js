@@ -167,7 +167,11 @@ export async function verifyCheckoutCallback({
         alreadyProcessed: false,
         bookingId: paymentOrder.bookingId.toString(),
         transactionNumber: result.transactionNumber,
-        message: 'Payment verified successfully. Booking is now PAID.',
+        paymentPurpose: paymentOrder.metadata?.paymentPurpose || 'ORIGINAL_BOOKING',
+        amountPaise: paymentOrder.amountPaise,
+        message: paymentOrder.metadata?.paymentPurpose === 'OUTSTANDING_BALANCE'
+            ? 'Outstanding payment verified successfully.'
+            : 'Payment verified successfully. Booking is now PAID.',
     };
 }
 

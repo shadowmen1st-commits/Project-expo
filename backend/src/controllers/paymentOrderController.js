@@ -13,7 +13,7 @@
  * - Idempotency-Key header validated and scoped to customer
  * - No secrets, signatures, or raw provider data returned to client
  */
-import { createPaymentOrder, getPaymentStatusForBooking } from '../services/payments/paymentService.js';
+import { createPaymentOrder, createOutstandingBalancePaymentOrder, getPaymentStatusForBooking } from '../services/payments/paymentService.js';
 import { verifyCheckoutCallback } from '../services/payments/paymentSignatureService.js';
 import PaymentOrder from '../models/PaymentOrder.js';
 import { config } from '../config/env.js';
@@ -103,6 +103,63 @@ export const createOrder = async (req, res, next) => {
             return res.status(err.statusCode).json({
                 statusCode: err.statusCode,
                 errorCode: err.errorCode || 'PAYMENT_ERROR',
+                message: err.message,
+                requestId: req.requestId,
+            });
+        }
+        next(err);
+    }
+};
+
+/**
+ * POST /api/v1/payments/outstanding-order
+ * Creates an online payment order for the server-calculated approved overtime balance.
+ */
+export const createOutstandingOrder = async (req, res, next) => {
+    try {
+        const user = req.user;
+        if (!user || user.role !== 'CUSTOMER') {
+            return res.status(403).json({
+                statusCode: 403,
+                errorCode: 'FORBIDDEN',
+                message: 'Only customers can pay the outstanding balance.',
+                requestId: req.requestId,
+            });
+        }
+        const validated = createOrderSchema.parse(req.body);
+        const idempotencyKey = req.headers['idempotency-key'];
+        if (!idempotencyKey || idempotencyKey.length < 8 || idempotencyKey.length > 128 || !/^[a-zA-Z0-9\-_:.]+$/.test(idempotencyKey)) {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'IDEMPOTENCY_KEY_REQUIRED',
+                message: 'A valid 8–128 character Idempotency-Key header is required.',
+                requestId: req.requestId,
+            });
+        }
+        const result = await createOutstandingBalancePaymentOrder({
+            bookingId: validated.bookingId,
+            customerId: user.id || user._id,
+            idempotencyKey,
+            requestId: req.requestId,
+        });
+        return res.status(201).json({
+            success: true,
+            data: result,
+            requestId: req.requestId,
+        });
+    } catch (err) {
+        if (err.name === 'ZodError') {
+            return res.status(400).json({
+                statusCode: 400,
+                errorCode: 'VALIDATION_ERROR',
+                message: 'Invalid request body.',
+                requestId: req.requestId,
+            });
+        }
+        if (err.statusCode) {
+            return res.status(err.statusCode).json({
+                statusCode: err.statusCode,
+                errorCode: err.errorCode || 'OUTSTANDING_PAYMENT_ERROR',
                 message: err.message,
                 requestId: req.requestId,
             });

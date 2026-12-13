@@ -17,8 +17,10 @@ import { ProfileAvatar } from '../../../../components/ProfileAvatar';
 import Badge from '../../../../components/Badge';
 import { BookingStatusTimeline } from '../../../../components/BookingStatusTimeline';
 import { Ionicons } from '@expo/vector-icons';
-import api from '../../../../config/api';
 import { useAuth } from '../../../../context/AuthContext';
+import api, { SOCKET_BASE_URL } from '../../../../config/api';
+import { storage } from '../../../../utils/storage';
+import { io, Socket } from 'socket.io-client';
 import { colors, spacing, typography, radius, shadows } from '../../../../theme';
 import {
   formatBookingAmount,
@@ -42,6 +44,10 @@ export default function BookingDetailsScreen() {
   const [paying, setPaying] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [paymentError, setPaymentError] = useState('');
+  const [startOtp, setStartOtp] = useState('');
+  const [otpExpiresAt, setOtpExpiresAt] = useState<string | null>(null);
+  const [generatingOtp, setGeneratingOtp] = useState(false);
+  const [workStatus, setWorkStatus] = useState<any>(null);
 
   const isProcessingPaymentRef = useRef(false);
 
@@ -52,6 +58,50 @@ export default function BookingDetailsScreen() {
       const res = await api.get(`/bookings/${rawId}`);
       const b = res.data?.booking || res.data;
       setBooking(b);
+
+      const otpCacheKey = `WORK_START_OTP:${rawId}`;
+      const cachedOtp = await storage.getItem(otpCacheKey);
+      let validCachedOtp = false;
+      if (cachedOtp) {
+        try {
+          const parsed = JSON.parse(cachedOtp);
+          if (
+            /^\d{6}$/.test(parsed.otp || '') &&
+            parsed.expiresAt &&
+            new Date(parsed.expiresAt).getTime() > Date.now()
+          ) {
+            setStartOtp(parsed.otp);
+            setOtpExpiresAt(parsed.expiresAt);
+            validCachedOtp = true;
+          } else {
+            await storage.removeItem(otpCacheKey);
+          }
+        } catch {
+          await storage.removeItem(otpCacheKey);
+        }
+      }
+
+      if (
+        !validCachedOtp &&
+        b.startOtpEligible &&
+        !b.actualWorkStartedAt
+      ) {
+        try {
+          const otpRes = await api.post(`/bookings/${rawId}/start-otp/generate`);
+          if (/^\d{6}$/.test(otpRes.data?.otp || '') && otpRes.data?.expiresAt) {
+            setStartOtp(otpRes.data.otp);
+            setOtpExpiresAt(otpRes.data.expiresAt);
+            await storage.setItem(
+              otpCacheKey,
+              JSON.stringify({ otp: otpRes.data.otp, expiresAt: otpRes.data.expiresAt })
+            );
+          }
+        } catch (otpErr: any) {
+          if (otpErr?.response?.status !== 404) {
+            console.warn('[START_OTP_AUTO_REVEAL]', otpErr?.response?.data || otpErr?.message);
+          }
+        }
+      }
     } catch (err: any) {
       console.error('Fetch booking details error:', err?.response?.data || err.message);
     } finally {
@@ -63,6 +113,90 @@ export default function BookingDetailsScreen() {
   useEffect(() => {
     if (rawId) fetchDetails();
   }, [rawId, fetchDetails]);
+
+  useEffect(() => {
+    if (!rawId) return;
+    let socket: Socket | null = null;
+    const setupSocket = async () => {
+      const token = await storage.getItem('accessToken');
+      if (!token) return;
+      socket = io(SOCKET_BASE_URL, {
+        auth: { token },
+        transports: ['websocket', 'polling'],
+        reconnection: true,
+      });
+      socket.on('booking:otp-generated', async (payload: any) => {
+        if (String(payload?.bookingId || '') !== String(rawId)) return;
+        if (!/^\d{6}$/.test(payload?.otp || '') || !payload?.expiresAt) return;
+        setStartOtp(payload.otp);
+        setOtpExpiresAt(payload.expiresAt);
+        await storage.setItem(
+          `WORK_START_OTP:${rawId}`,
+          JSON.stringify({ otp: payload.otp, expiresAt: payload.expiresAt })
+        );
+      });
+    };
+    setupSocket();
+    return () => {
+      socket?.disconnect();
+    };
+  }, [rawId]);
+
+  useEffect(() => {
+    if (!rawId) return;
+    let active = true;
+    const refreshWork = async () => {
+      try {
+        const response = await api.get(`/bookings/${rawId}/work-status`);
+        if (active) setWorkStatus(response.data);
+      } catch (err: any) {
+        console.warn('[WORK_STATUS_FETCH_FAILED]', {
+          bookingId: rawId,
+          status: err?.response?.status,
+          errorCode: err?.response?.data?.errorCode,
+        });
+      }
+    };
+    refreshWork();
+    const interval = setInterval(refreshWork, 30000);
+    const localTimer = setInterval(() => {
+      setWorkStatus((previous: any) => {
+        if (
+          !previous?.actualWorkStartedAt ||
+          previous?.workPausedAt ||
+          previous?.actualWorkCompletedAt
+        ) return previous;
+        return {
+          ...previous,
+          activeDurationSeconds: Number(previous.activeDurationSeconds || 0) + 1,
+        };
+      });
+    }, 1000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+      clearInterval(localTimer);
+    };
+  }, [rawId]);
+
+  const generateStartOtp = async () => {
+    setGeneratingOtp(true);
+    setPaymentError('');
+    try {
+      const response = await api.post(`/bookings/${rawId}/start-otp/generate`);
+      setStartOtp(response.data.otp);
+      setOtpExpiresAt(response.data.expiresAt);
+      await storage.setItem(
+        `WORK_START_OTP:${rawId}`,
+        JSON.stringify({ otp: response.data.otp, expiresAt: response.data.expiresAt })
+      );
+      Alert.alert('Your Work Start OTP', response.data.otp);
+    } catch (err: any) {
+      setPaymentError(err.response?.data?.message || 'Unable to generate start OTP.');
+    } finally {
+      setGeneratingOtp(false);
+    }
+  };
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -102,6 +236,19 @@ export default function BookingDetailsScreen() {
       const message = err.response?.data?.message || err.message || 'Unable to confirm service completion.';
       setPaymentError(message);
       console.error('Confirm completion error:', message);
+    } finally {
+      setConfirming(false);
+    }
+  };
+
+  const handleDisputeCompletion = async () => {
+    setConfirming(true);
+    setPaymentError('');
+    try {
+      await api.post(`/bookings/${rawId}/dispute`, { reason: 'Customer disputes the final work duration or bill.' });
+      await fetchDetails(true);
+    } catch (err: any) {
+      setPaymentError(err.response?.data?.message || 'Unable to dispute the final bill.');
     } finally {
       setConfirming(false);
     }
@@ -209,6 +356,48 @@ export default function BookingDetailsScreen() {
 
         {/* Work Status Progress Timeline */}
         <BookingStatusTimeline booking={booking} />
+
+        {booking.startOtpEligible && !booking.actualWorkStartedAt && (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Customer Work Start OTP</Text>
+            {startOtp ? (
+              <>
+                <Text style={{ fontSize: 32, fontWeight: '800', letterSpacing: 8, textAlign: 'center', color: colors.primaryDark }}>{startOtp}</Text>
+                {otpExpiresAt ? <Text style={[styles.priceLabel, { textAlign: 'center' }]}>Expires {new Date(otpExpiresAt).toLocaleString()}</Text> : null}
+              </>
+            ) : (
+              <AppButton
+                title="Generate Work Start OTP"
+                variant="primary"
+                icon="key-outline"
+                loading={generatingOtp}
+                onPress={generateStartOtp}
+              />
+            )}
+          </View>
+        )}
+
+        {workStatus?.actualWorkStartedAt && (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Live Work Timer</Text>
+            {workStatus.activeDurationSeconds != null ? (
+              <Text style={styles.totalVal}>
+                {Math.floor(workStatus.activeDurationSeconds / 3600)}h {Math.floor((workStatus.activeDurationSeconds % 3600) / 60)}m
+              </Text>
+            ) : null}
+            {workStatus.estimate ? (
+              <>
+                <View style={styles.priceRow}><Text style={styles.priceLabel}>Base charge</Text><Text style={styles.priceVal}>₹{(workStatus.estimate.baseChargePaise / 100).toFixed(2)}</Text></View>
+                <View style={styles.priceRow}><Text style={styles.priceLabel}>Grace period</Text><Text style={styles.priceVal}>5 minutes free</Text></View>
+                <View style={styles.priceRow}><Text style={styles.priceLabel}>Additional charge</Text><Text style={styles.priceVal}>₹{(workStatus.estimate.overtimeChargePaise / 100).toFixed(2)}</Text></View>
+                <View style={styles.totalRow}><Text style={styles.totalLabel}>Estimated total</Text><Text style={styles.totalVal}>₹{(workStatus.estimate.finalChargePaise / 100).toFixed(2)}</Text></View>
+              </>
+            ) : null}
+            {workStatus.actualWorkCompletedAt ? (
+              <Text style={[styles.priceLabel, { marginTop: spacing.sm }]}>Final bill: ₹{((workStatus.estimate?.finalChargePaise || booking.finalBillPaise || 0) / 100).toFixed(2)}</Text>
+            ) : null}
+          </View>
+        )}
 
         {/* Payment Error Notice */}
         {paymentError ? (
@@ -322,6 +511,36 @@ export default function BookingDetailsScreen() {
           </View>
         </View>
 
+        {booking.finalBillStatus === 'CONFIRMED'
+          && Number(booking.outstandingBalancePaise || 0) > 0
+          && Number(booking.outstandingBalancePaidPaise || 0) < Number(booking.outstandingBalancePaise || 0)
+          && isPaid
+          && !isCashBooking ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Outstanding Overtime Payment</Text>
+            <View style={styles.totalRow}>
+              <Text style={styles.totalLabel}>Amount Due</Text>
+              <Text style={styles.totalVal}>
+                ₹{((Number(booking.outstandingBalancePaise || 0) - Number(booking.outstandingBalancePaidPaise || 0)) / 100).toFixed(2)}
+              </Text>
+            </View>
+            <AppButton
+              title="Pay Outstanding Balance"
+              variant="primary"
+              icon="card-outline"
+              onPress={() => router.push({
+                pathname: '/(customer)/booking/payment/[id]',
+                params: { id: String(rawId), mode: 'outstanding' },
+              } as any)}
+            />
+          </View>
+        ) : booking.outstandingPaymentStatus === 'PAID' ? (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Outstanding Overtime Payment</Text>
+            <Text style={[styles.priceVal, { color: '#16A34A', fontWeight: '700' }]}>PAID</Text>
+          </View>
+        ) : null}
+
         {/* If payment is pending: allow customer to complete payment directly */}
         {!isPaid && !isCashBooking && currentStatus !== 'CANCELLED' && currentStatus !== 'REJECTED' && (
           <AppButton
@@ -337,14 +556,22 @@ export default function BookingDetailsScreen() {
         {/* Completion Confirmation Action */}
         {currentStatus === 'COMPLETION_REQUESTED' && (
           isPaid ? (
-            <AppButton
-              title="Approve & Complete Service"
-              variant="primary"
-              icon="checkmark-circle-outline"
-              loading={confirming}
-              onPress={handleConfirmCompletion}
-              style={{ marginTop: spacing.md }}
-            />
+            <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
+              <AppButton
+                title="Approve Final Bill & Complete"
+                variant="primary"
+                icon="checkmark-circle-outline"
+                loading={confirming}
+                onPress={handleConfirmCompletion}
+              />
+              <AppButton
+                title="Dispute Final Bill"
+                variant="outline"
+                icon="alert-circle-outline"
+                loading={confirming}
+                onPress={handleDisputeCompletion}
+              />
+            </View>
           ) : isCashBooking ? (
             <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
               <AppButton
@@ -353,6 +580,13 @@ export default function BookingDetailsScreen() {
                 icon="cash-outline"
                 loading={confirming}
                 onPress={handleConfirmCashPayment}
+              />
+              <AppButton
+                title="Dispute Final Bill"
+                variant="outline"
+                icon="alert-circle-outline"
+                loading={confirming}
+                onPress={handleDisputeCompletion}
               />
               <AppButton
                 title="Pay Online / UPI"

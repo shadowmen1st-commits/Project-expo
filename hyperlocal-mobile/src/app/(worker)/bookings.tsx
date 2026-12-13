@@ -7,7 +7,8 @@ import {
   TouchableOpacity,
   RefreshControl,
   Alert,
-  Linking
+  Linking,
+  TextInput
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MobileHeader } from '../../components/MobileHeader';
@@ -42,6 +43,8 @@ export default function WorkerBookingsScreen() {
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [expandedProgressId, setExpandedProgressId] = useState<string | null>(null);
   const [errorState, setErrorState] = useState<'AUTH_ERROR' | 'SERVER_ERROR' | null>(null);
+  const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
+  const [workStatusById, setWorkStatusById] = useState<Record<string, any>>({});
 
   const socketRef = useRef<Socket | null>(null);
   const workerId = user?._id || user?.id || (user as any)?.userId;
@@ -124,6 +127,115 @@ export default function WorkerBookingsScreen() {
     fetchJobs();
   };
 
+  useEffect(() => {
+    const startedIds = jobs
+      .filter((job) => ['STARTED', 'IN_PROGRESS'].includes(job.bookingStatus || job.status))
+      .map((job) => String(job.id || job._id));
+    if (!startedIds.length) return;
+    let active = true;
+    const refreshTimers = async () => {
+      const entries = await Promise.all(startedIds.map(async (bookingId) => {
+        try {
+          const response = await api.get(`/bookings/${bookingId}/work-status`);
+          return [bookingId, response.data] as const;
+        } catch (err: any) {
+          console.warn('[WORK_STATUS_FETCH_FAILED]', {
+            bookingId,
+            status: err?.response?.status,
+            errorCode: err?.response?.data?.errorCode,
+          });
+          return [bookingId, null] as const;
+        }
+      }));
+      if (!active) return;
+      setWorkStatusById((previous) => {
+        const next = { ...previous };
+        for (const [bookingId, status] of entries) {
+          if (status) next[bookingId] = status;
+        }
+        return next;
+      });
+    };
+    refreshTimers();
+    const interval = setInterval(refreshTimers, 30000);
+    const localTimer = setInterval(() => {
+      setWorkStatusById((previous) => {
+        const next = { ...previous };
+        for (const bookingId of startedIds) {
+          const current = next[bookingId];
+          const job = jobs.find((candidate) => String(candidate.id || candidate._id) === bookingId);
+          if (current && !job?.workPausedAt && !current.actualWorkCompletedAt) {
+            next[bookingId] = {
+              ...current,
+              activeDurationSeconds: Number(current.activeDurationSeconds || 0) + 1,
+            };
+          }
+        }
+        return next;
+      });
+    }, 1000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+      clearInterval(localTimer);
+    };
+  }, [jobs]);
+
+  const verifyCustomerOtp = async (bookingId: string) => {
+    const otp = (otpInputs[bookingId] || '').trim();
+    if (!/^\d{6}$/.test(otp)) {
+      Alert.alert('Invalid OTP', 'Enter the 6-digit customer OTP.');
+      return;
+    }
+    setActionLoadingId(bookingId);
+    try {
+      await api.post(`/bookings/${bookingId}/start-otp/verify`, { otp });
+      Alert.alert('OTP Verified', 'Start Work is now unlocked.');
+      await fetchJobs();
+    } catch (err: any) {
+      Alert.alert('Verification Failed', err.response?.data?.message || 'Unable to verify OTP.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const startWork = async (bookingId: string) => {
+    setActionLoadingId(bookingId);
+    try {
+      const response = await api.post(`/bookings/${bookingId}/start-work`);
+      Alert.alert('Work Started', `Server time: ${new Date(response.data.actualWorkStartedAt).toLocaleString()}`);
+      await fetchJobs();
+    } catch (err: any) {
+      Alert.alert('Unable to Start', err.response?.data?.message || 'Work start was rejected.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const pauseWork = async (bookingId: string) => {
+    setActionLoadingId(bookingId);
+    try {
+      await api.post(`/bookings/${bookingId}/pause-work`);
+      await fetchJobs();
+    } catch (err: any) {
+      Alert.alert('Unable to Pause', err.response?.data?.message || 'Work could not be paused.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const resumeWork = async (bookingId: string) => {
+    setActionLoadingId(bookingId);
+    try {
+      await api.post(`/bookings/${bookingId}/resume-work`);
+      await fetchJobs();
+    } catch (err: any) {
+      Alert.alert('Unable to Resume', err.response?.data?.message || 'Work could not be resumed.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
   const handleBookingAction = async (
     bookingId: string,
     action: 'accept' | 'reject' | 'en-route' | 'start' | 'request-completion' | 'confirm-completion' | 'cash-payment/collect' | 'payment/online'
@@ -134,6 +246,8 @@ export default function WorkerBookingsScreen() {
         await api.post(`/bookings/${bookingId}/reject`, { reason: 'Worker unavailable' });
       } else if (action === 'cash-payment/collect') {
         await api.post(`/bookings/${bookingId}/cash-payment/collect`);
+      } else if (action === 'request-completion') {
+        await api.post(`/bookings/${bookingId}/complete-work`);
       } else {
         await api.post(`/bookings/${bookingId}/${action}`);
       }
@@ -434,6 +548,35 @@ export default function WorkerBookingsScreen() {
                             onPress={() => router.push(`/(worker)/tracking/${bookingId}` as any)}
                           />
                         )}
+                        {item.startOtpVerified ? (
+                          <AppButton
+                            title="Start Work"
+                            size="sm"
+                            fullWidth={false}
+                            variant="primary"
+                            onPress={() => startWork(bookingId)}
+                            loading={isProcessing}
+                          />
+                        ) : (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <TextInput
+                              value={otpInputs[bookingId] || ''}
+                              onChangeText={(value) => setOtpInputs((prev) => ({ ...prev, [bookingId]: value.replace(/\D/g, '').slice(0, 6) }))}
+                              placeholder="6-digit OTP"
+                              keyboardType="number-pad"
+                              maxLength={6}
+                              style={{ width: 110, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 7 }}
+                            />
+                            <AppButton
+                              title="Verify OTP"
+                              size="sm"
+                              fullWidth={false}
+                              variant="primary"
+                              onPress={() => verifyCustomerOtp(bookingId)}
+                              loading={isProcessing}
+                            />
+                          </View>
+                        )}
                         <AppButton
                           title="Start En-Route"
                           size="sm"
@@ -452,17 +595,44 @@ export default function WorkerBookingsScreen() {
                           variant="secondary"
                           onPress={() => router.push(`/(worker)/tracking/${bookingId}` as any)}
                         />
-                        <AppButton
-                          title="Start Job"
-                          size="sm"
-                          fullWidth={false}
-                          variant="primary"
-                          onPress={() => handleBookingAction(bookingId, 'start')}
-                          loading={isProcessing}
-                        />
+                        {item.startOtpVerified ? (
+                          <AppButton
+                            title="Start Work"
+                            size="sm"
+                            fullWidth={false}
+                            variant="primary"
+                            onPress={() => startWork(bookingId)}
+                            loading={isProcessing}
+                          />
+                        ) : (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                            <TextInput
+                              value={otpInputs[bookingId] || ''}
+                              onChangeText={(value) => setOtpInputs((prev) => ({ ...prev, [bookingId]: value.replace(/\D/g, '').slice(0, 6) }))}
+                              placeholder="6-digit OTP"
+                              keyboardType="number-pad"
+                              maxLength={6}
+                              style={{ width: 110, borderWidth: 1, borderColor: '#CBD5E1', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 7 }}
+                            />
+                            <AppButton
+                              title="Verify OTP"
+                              size="sm"
+                              fullWidth={false}
+                              variant="primary"
+                              onPress={() => verifyCustomerOtp(bookingId)}
+                              loading={isProcessing}
+                            />
+                          </View>
+                        )}
                       </View>
                     ) : isStarted ? (
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                      <View style={{ alignItems: 'flex-end', gap: 6 }}>
+                        {workStatusById[bookingId]?.activeDurationSeconds != null ? (
+                          <Text style={styles.detailText}>
+                            Timer: {Math.floor(workStatusById[bookingId].activeDurationSeconds / 3600)}h {Math.floor((workStatusById[bookingId].activeDurationSeconds % 3600) / 60)}m
+                          </Text>
+                        ) : null}
+                        <View style={{ flexDirection: 'row', gap: 6 }}>
                         <AppButton
                           title="Live GPS"
                           size="sm"
@@ -470,6 +640,25 @@ export default function WorkerBookingsScreen() {
                           variant="secondary"
                           onPress={() => router.push(`/(worker)/tracking/${bookingId}` as any)}
                         />
+                        {item.workPausedAt ? (
+                          <AppButton
+                            title="Resume"
+                            size="sm"
+                            fullWidth={false}
+                            variant="secondary"
+                            onPress={() => resumeWork(bookingId)}
+                            loading={isProcessing}
+                          />
+                        ) : (
+                          <AppButton
+                            title="Pause"
+                            size="sm"
+                            fullWidth={false}
+                            variant="secondary"
+                            onPress={() => pauseWork(bookingId)}
+                            loading={isProcessing}
+                          />
+                        )}
                         <AppButton
                           title="Complete Job"
                           size="sm"
@@ -478,6 +667,7 @@ export default function WorkerBookingsScreen() {
                           onPress={() => handleBookingAction(bookingId, 'request-completion')}
                           loading={isProcessing}
                         />
+                        </View>
                       </View>
                     ) : isCompletionRequested ? (
                       item.paymentStatus !== 'PAID' ? (

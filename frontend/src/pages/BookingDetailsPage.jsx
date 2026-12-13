@@ -21,6 +21,7 @@ import {
     AlertCircle
 } from 'lucide-react';
 import { WorkerAvatar } from '../components/WorkerAvatar';
+import { io } from 'socket.io-client';
 
 export const BookingDetailsPage = () => {
     const { id } = useParams();
@@ -30,6 +31,56 @@ export const BookingDetailsPage = () => {
     const [booking, setBooking] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [startOtp, setStartOtp] = useState('');
+    const [otpExpiresAt, setOtpExpiresAt] = useState(null);
+    const [generatingOtp, setGeneratingOtp] = useState(false);
+
+    const revealOrRestoreOtp = async (bookingData) => {
+        const cacheKey = `WORK_START_OTP:${id}`;
+        const cached = sessionStorage.getItem(cacheKey);
+        if (cached) {
+            try {
+                const parsed = JSON.parse(cached);
+                if (
+                    /^\d{6}$/.test(parsed.otp || '') &&
+                    parsed.expiresAt &&
+                    new Date(parsed.expiresAt).getTime() > Date.now()
+                ) {
+                    setStartOtp(parsed.otp);
+                    setOtpExpiresAt(parsed.expiresAt);
+                    return;
+                }
+            } catch {
+                // Remove malformed local state and fetch from the secure endpoint.
+            }
+            sessionStorage.removeItem(cacheKey);
+        }
+
+        if (
+            bookingData.startOtpEligible &&
+            !bookingData.actualWorkStartedAt &&
+            user?.role === 'CUSTOMER'
+        ) {
+            setGeneratingOtp(true);
+            try {
+                const otpRes = await api.post(`/bookings/${id}/start-otp/generate`);
+                if (/^\d{6}$/.test(otpRes.data?.otp || '') && otpRes.data?.expiresAt) {
+                    setStartOtp(otpRes.data.otp);
+                    setOtpExpiresAt(otpRes.data.expiresAt);
+                    sessionStorage.setItem(cacheKey, JSON.stringify({
+                        otp: otpRes.data.otp,
+                        expiresAt: otpRes.data.expiresAt,
+                    }));
+                }
+            } catch (otpErr) {
+                if (otpErr?.response?.status !== 404) {
+                    console.warn('[START_OTP_AUTO_REVEAL]', otpErr?.response?.data || otpErr?.message);
+                }
+            } finally {
+                setGeneratingOtp(false);
+            }
+        }
+    };
 
     useEffect(() => {
         const fetchBooking = async () => {
@@ -40,8 +91,10 @@ export const BookingDetailsPage = () => {
                 const res = await api.get(`/bookings/${id}`);
                 if (res.data?.success && res.data?.booking) {
                     setBooking(res.data.booking);
+                    await revealOrRestoreOtp(res.data.booking);
                 } else if (res.data?.booking) {
                     setBooking(res.data.booking);
+                    await revealOrRestoreOtp(res.data.booking);
                 } else {
                     setError('Unable to load booking details.');
                 }
@@ -56,6 +109,27 @@ export const BookingDetailsPage = () => {
 
         fetchBooking();
     }, [id]);
+
+    useEffect(() => {
+        const token = localStorage.getItem('accessToken');
+        if (!token || user?.role !== 'CUSTOMER') return;
+        const socketUrl = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5001';
+        const socket = io(socketUrl, {
+            auth: { token },
+            transports: ['websocket', 'polling'],
+        });
+        socket.on('booking:otp-generated', (payload) => {
+            if (String(payload?.bookingId || '') !== String(id)) return;
+            if (!/^\d{6}$/.test(payload?.otp || '') || !payload?.expiresAt) return;
+            setStartOtp(payload.otp);
+            setOtpExpiresAt(payload.expiresAt);
+            sessionStorage.setItem(`WORK_START_OTP:${id}`, JSON.stringify({
+                otp: payload.otp,
+                expiresAt: payload.expiresAt,
+            }));
+        });
+        return () => socket.disconnect();
+    }, [id, user?.role]);
 
     const formatISTDate = (dateStr, timeStr) => {
         if (!dateStr) return 'Scheduled Date';
@@ -216,6 +290,52 @@ export const BookingDetailsPage = () => {
                             </div>
                         </div>
                     </div>
+
+                    {user?.role === 'CUSTOMER' && booking.startOtpEligible && !booking.actualWorkStartedAt && (
+                        <div className="mt-6 rounded-2xl border border-orange-200 bg-orange-50 p-5">
+                            <div className="text-xs font-extrabold uppercase tracking-wider text-orange-700">
+                                Work Start OTP
+                            </div>
+                            {startOtp ? (
+                                <>
+                                    <div className="mt-2 text-center font-mono text-4xl font-black tracking-[0.35em] text-[#1C1917]">
+                                        {startOtp}
+                                    </div>
+                                    {otpExpiresAt && (
+                                        <div className="mt-2 text-center text-xs font-bold text-[#78716C]">
+                                            Expires {new Date(otpExpiresAt).toLocaleString('en-IN')}
+                                        </div>
+                                    )}
+                                </>
+                            ) : (
+                                <button
+                                    type="button"
+                                    disabled={generatingOtp}
+                                    onClick={async () => {
+                                        setGeneratingOtp(true);
+                                        try {
+                                            const otpRes = await api.post(`/bookings/${id}/start-otp/generate`);
+                                            if (/^\d{6}$/.test(otpRes.data?.otp || '') && otpRes.data?.expiresAt) {
+                                                setStartOtp(otpRes.data.otp);
+                                                setOtpExpiresAt(otpRes.data.expiresAt);
+                                                sessionStorage.setItem(`WORK_START_OTP:${id}`, JSON.stringify({
+                                                    otp: otpRes.data.otp,
+                                                    expiresAt: otpRes.data.expiresAt,
+                                                }));
+                                            }
+                                        } catch (otpErr) {
+                                            setError(otpErr?.response?.data?.message || 'Unable to generate work start OTP.');
+                                        } finally {
+                                            setGeneratingOtp(false);
+                                        }
+                                    }}
+                                    className="mt-3 w-full rounded-xl bg-[#F97316] px-4 py-3 text-sm font-extrabold text-white disabled:opacity-60"
+                                >
+                                    {generatingOtp ? 'Generating secure OTP...' : 'Generate Work Start OTP'}
+                                </button>
+                            )}
+                        </div>
+                    )}
 
                     {/* Professional & Location Section */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-6">
