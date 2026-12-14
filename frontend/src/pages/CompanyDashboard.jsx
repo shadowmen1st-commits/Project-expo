@@ -35,7 +35,7 @@ import { CATEGORY_LIST, getJobTitlesForCategory, isValidCategoryAndTitle } from 
 import UserProfileModal from '../components/UserProfileModal';
 
 export default function CompanyDashboard() {
-    const { logout } = useAuth();
+    const { user, logout } = useAuth();
     const navigate = useNavigate();
     const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
     const [activeTab, setActiveTab] = useState('dashboard');

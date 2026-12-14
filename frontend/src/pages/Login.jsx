@@ -244,12 +244,6 @@ export const Login = ({ requiredRole, allowedRoles }) => {
                                 ) : (
                                     <>
                                         <span className="block mt-3">
-                                            Customer?{' '}
-                                            <Link to="/login" className="text-[#F97316] font-semibold hover:underline">
-                                                Sign in here
-                                            </Link>
-                                        </span>
-                                        <span className="block mt-3">
                                             Worker?{' '}
                                             <Link to="/worker/login" className="text-[#F97316] font-semibold hover:underline">
                                                 Sign in here
