@@ -206,7 +206,8 @@ export default function BookingDetailsScreen() {
   const handleInitiatePayment = () => {
     if (!booking) return;
     const bId = booking.id || booking._id || rawId;
-    router.push(`/(customer)/booking/payment/${bId}` as any);
+    const hasOutstanding = Number(booking.outstandingBalancePaise || 0) > 0 && booking.outstandingPaymentStatus === 'PENDING';
+    router.push((hasOutstanding ? `/(customer)/booking/payment/${bId}?mode=outstanding` : `/(customer)/booking/payment/${bId}`) as any);
   };
 
   const handleConfirmCashPayment = async () => {
@@ -545,7 +546,7 @@ export default function BookingDetailsScreen() {
 
         {/* Completion Confirmation Action */}
         {currentStatus === 'COMPLETION_REQUESTED' && (
-          isPaid ? (
+          isPaid && !(Number(booking.outstandingBalancePaise || 0) > 0 && booking.outstandingPaymentStatus === 'PENDING') ? (
             <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
               <AppButton
                 title="Approve Final Bill & Complete"
@@ -555,8 +556,20 @@ export default function BookingDetailsScreen() {
                 onPress={handleConfirmCompletion}
               />
             </View>
-          ) : isCashBooking ? (
+          ) : (isCashBooking || (Number(booking.outstandingBalancePaise || 0) > 0 && booking.outstandingPaymentStatus === 'PENDING')) ? (
             <View style={{ marginTop: spacing.md, gap: spacing.sm }}>
+              {isPaid && Number(booking.outstandingBalancePaise || 0) > 0 && (
+                <View style={{ padding: spacing.sm, borderRadius: 10, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FED7AA', gap: 4 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                    <Text style={{ fontSize: 12, color: '#78716C' }}>Initial Payment (PAID)</Text>
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: '#1C1917' }}>{`₹${(Number(booking.totalAmount || 0) / 100).toFixed(2)}`}</Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                    <Text style={{ fontSize: 12, color: '#C2410C', fontWeight: '600' }}>Additional Amount Payable</Text>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#C2410C' }}>{`₹${(Number(booking.outstandingBalancePaise || 0) / 100).toFixed(2)}`}</Text>
+                  </View>
+                </View>
+              )}
               <AppButton
                 title="Confirm Cash Handed to Worker"
                 variant="primary"
@@ -565,7 +578,7 @@ export default function BookingDetailsScreen() {
                 onPress={handleConfirmCashPayment}
               />
               <AppButton
-                title="Pay Online / UPI"
+                title={isPaid ? `Pay Additional Amount (₹${(Number(booking.outstandingBalancePaise || 0) / 100).toFixed(2)})` : 'Pay Online / UPI'}
                 variant="outline"
                 icon="card-outline"
                 loading={paying}

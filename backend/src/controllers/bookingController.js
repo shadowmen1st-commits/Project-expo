@@ -2293,7 +2293,13 @@ export const confirmCashPayment = async (req, res, next) => {
                 booking: toSafeBookingDTO(booking),
             });
         }
-        if (booking.bookingStatus !== 'COMPLETION_REQUESTED') {
+        const isOutstandingCash = Boolean(
+            booking.paymentStatus === 'PAID' &&
+            Number(booking.outstandingBalancePaise || 0) > 0 &&
+            booking.outstandingPaymentStatus === 'PENDING' &&
+            booking.finalBillStatus === 'CONFIRMED'
+        );
+        if (!isOutstandingCash && booking.bookingStatus !== 'COMPLETION_REQUESTED') {
             return res.status(409).json({
                 success: false,
                 statusCode: 409,
@@ -2301,7 +2307,7 @@ export const confirmCashPayment = async (req, res, next) => {
                 message: 'Cash can be confirmed only after the worker requests service completion.',
             });
         }
-        if (booking.paymentMethod === 'ONLINE') {
+        if (!isOutstandingCash && booking.paymentMethod === 'ONLINE') {
             return res.status(409).json({
                 success: false,
                 statusCode: 409,
@@ -2386,6 +2392,22 @@ export const confirmCompletion = async (req, res, next) => {
         if (String(existing.customerId) !== String(req.user.userId)) {
             return res.status(403).json({ success: false, errorCode: 'CUSTOMER_ACTION_ONLY', message: 'Only the booking customer can confirm the final bill.' });
         }
+        const hasPendingOutstanding = Number(existing.outstandingBalancePaise || 0) > 0
+            && existing.outstandingPaymentStatus === 'PENDING';
+
+        if (hasPendingOutstanding) {
+            const approvedBooking = await Booking.findOneAndUpdate(
+                { _id: id, customerId: req.user.userId },
+                { $set: { finalBillStatus: 'CONFIRMED' } },
+                { new: true }
+            );
+            return res.status(200).json({
+                success: true,
+                message: 'Final bill approved. Complete the remaining payment to close the booking.',
+                booking: toSafeBookingDTO(approvedBooking),
+            });
+        }
+
         const updated = await BookingStatusTransitionService.transition({
             bookingId: id,
             targetStatus: 'COMPLETED',

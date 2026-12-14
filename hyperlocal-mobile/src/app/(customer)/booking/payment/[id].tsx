@@ -396,7 +396,10 @@ export default function BookingPaymentScreen() {
   }
 
   const bId = resolveBookingId(booking) || rawId;
-  const amountStr = formatBookingAmount(booking);
+  const isFinalBillApproved = ['CONFIRMED', 'APPROVED'].includes(String(booking?.finalBillStatus || '').toUpperCase());
+  const amountStr = isOutstandingPayment
+    ? (Number(booking?.outstandingBalancePaise || 0) / 100).toFixed(2)
+    : formatBookingAmount(booking);
   const dateTimeStr = formatBookingDateTimeIST(
     booking.scheduledStart || booking.bookingDate || booking.createdAt,
     booking.bookingTime
@@ -506,41 +509,90 @@ export default function BookingPaymentScreen() {
                   <View style={styles.paymentMethodCard}>
                     <Text style={styles.paymentMethodHeading}>
                       {isOutstandingPayment
-                        ? 'Pay outstanding overtime balance'
+                        ? (!isFinalBillApproved
+                            ? 'Approve final bill before payment'
+                            : 'Pay outstanding overtime balance')
                         : paymentMethodLocked ? 'Payment method selected' : 'Choose a payment method'}
                     </Text>
-                    {!isOutstandingPayment && (!paymentMethodLocked || selectedPaymentMethod === 'CASH') ? (
+                    {isOutstandingPayment && !isFinalBillApproved ? (
                       <TouchableOpacity
                         accessibilityRole="button"
-                        accessibilityState={{ selected: selectedPaymentMethod === 'CASH' }}
-                        style={[styles.paymentMethodOption, selectedPaymentMethod === 'CASH' && styles.paymentMethodOptionSelected]}
-                        onPress={handleChooseCashPayment}
+                        style={[styles.paymentMethodOption, styles.paymentMethodOptionSelected]}
+                        onPress={async () => {
+                          setIsProcessingPayment(true);
+                          setPaymentStatusText('Approving final bill...');
+                          setErrorMessage('');
+                          try {
+                            await api.post(`/bookings/${rawId}/confirm-completion`);
+                            await fetchBooking();
+                          } catch (err: any) {
+                            setErrorMessage(err?.response?.data?.message || 'Unable to approve final bill.');
+                          } finally {
+                            setIsProcessingPayment(false);
+                          }
+                        }}
                       >
-                        <Ionicons name="cash-outline" size={20} color="#EA580C" />
+                        <Ionicons name="checkmark-circle-outline" size={20} color="#EA580C" />
                         <View style={styles.paymentMethodTextWrap}>
-                          <Text style={styles.paymentMethodTitle}>Cash</Text>
-                          <Text style={styles.paymentMethodCaption}>Pay After Service by Cash or Online / UPI</Text>
-                        </View>
-                        {!paymentMethodLocked ? <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} /> : null}
-                      </TouchableOpacity>
-                    ) : null}
-                    {!paymentMethodLocked || selectedPaymentMethod === 'ONLINE' ? (
-                      <TouchableOpacity
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: selectedPaymentMethod === 'ONLINE' }}
-                        style={[styles.paymentMethodOption, selectedPaymentMethod === 'ONLINE' && styles.paymentMethodOptionSelected]}
-                        onPress={handleChooseOnlinePayment}
-                      >
-                        <Ionicons name="card-outline" size={20} color="#EA580C" />
-                        <View style={styles.paymentMethodTextWrap}>
-                          <Text style={styles.paymentMethodTitle}>
-                            {paymentMethodLocked ? 'Continue with Online Payment' : 'Online Payment'}
-                          </Text>
-                          <Text style={styles.paymentMethodCaption}>Pay securely with Razorpay</Text>
+                          <Text style={styles.paymentMethodTitle}>Approve Final Bill (₹{amountStr})</Text>
+                          <Text style={styles.paymentMethodCaption}>Confirm final overtime bill to unlock Cash or Online payment</Text>
                         </View>
                         <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
                       </TouchableOpacity>
-                    ) : null}
+                    ) : (
+                      <>
+                        {(isOutstandingPayment || (!paymentMethodLocked || selectedPaymentMethod === 'CASH')) ? (
+                          <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: selectedPaymentMethod === 'CASH' }}
+                            style={[styles.paymentMethodOption, selectedPaymentMethod === 'CASH' && styles.paymentMethodOptionSelected]}
+                            onPress={isOutstandingPayment ? async () => {
+                              setIsProcessingPayment(true);
+                              setPaymentStatusText('Confirming cash handover...');
+                              setErrorMessage('');
+                              try {
+                                await api.post(`/bookings/${rawId}/cash-payment/confirm`);
+                                await fetchBooking();
+                              } catch (err: any) {
+                                setErrorMessage(err?.response?.data?.message || 'Unable to confirm cash payment.');
+                              } finally {
+                                setIsProcessingPayment(false);
+                              }
+                            } : handleChooseCashPayment}
+                          >
+                            <Ionicons name="cash-outline" size={20} color="#EA580C" />
+                            <View style={styles.paymentMethodTextWrap}>
+                              <Text style={styles.paymentMethodTitle}>
+                                {isOutstandingPayment ? `Confirm Cash Handed to Worker (₹${amountStr})` : 'Cash'}
+                              </Text>
+                              <Text style={styles.paymentMethodCaption}>
+                                {isOutstandingPayment ? 'Hand additional cash directly to the worker' : 'Pay After Service by Cash or Online / UPI'}
+                              </Text>
+                            </View>
+                            {!paymentMethodLocked || isOutstandingPayment ? <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} /> : null}
+                          </TouchableOpacity>
+                        ) : null}
+                        {(isOutstandingPayment || !paymentMethodLocked || selectedPaymentMethod === 'ONLINE') ? (
+                          <TouchableOpacity
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: selectedPaymentMethod === 'ONLINE' }}
+                            style={[styles.paymentMethodOption, selectedPaymentMethod === 'ONLINE' && styles.paymentMethodOptionSelected]}
+                            onPress={handleChooseOnlinePayment}
+                          >
+                            <Ionicons name="card-outline" size={20} color="#EA580C" />
+                            <View style={styles.paymentMethodTextWrap}>
+                              <Text style={styles.paymentMethodTitle}>
+                                {isOutstandingPayment
+                                  ? `Continue with Online Payment (₹${amountStr})`
+                                  : paymentMethodLocked ? 'Continue with Online Payment' : 'Online Payment'}
+                              </Text>
+                              <Text style={styles.paymentMethodCaption}>Pay securely with Razorpay</Text>
+                            </View>
+                            <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
+                          </TouchableOpacity>
+                        ) : null}
+                      </>
+                    )}
                   </View>
 
                   <TouchableOpacity

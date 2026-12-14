@@ -157,6 +157,7 @@ async function main() {
             [90, 14167],
             [120, 19167],
             [121, 19334],
+            [185, 30000],
         ]) {
             const bill = calculateWorkBill(lotBooking, new Date(start.getTime() + minutes * 60000));
             assert.equal(bill.finalChargePaise, expectedChargePaise, `LOT=${lotMinutes} ${minutes}m finalChargePaise`);
