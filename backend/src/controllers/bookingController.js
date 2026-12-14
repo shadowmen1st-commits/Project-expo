@@ -2254,6 +2254,57 @@ export const collectCashPayment = async (req, res, next) => {
                 message: 'Only the assigned worker can collect cash for this booking.',
             });
         }
+        if (
+            booking.paymentStatus === 'PAID' &&
+            Number(booking.outstandingBalancePaise || 0) > 0 &&
+            booking.outstandingPaymentStatus === 'PENDING' &&
+            booking.finalBillStatus === 'CONFIRMED'
+        ) {
+            if (!booking.cashConfirmedBy) {
+                return res.status(409).json({
+                    success: false,
+                    statusCode: 409,
+                    errorCode: 'CUSTOMER_CASH_CONFIRMATION_REQUIRED',
+                    message: 'Customer must confirm handing over the additional cash before worker collection.',
+                });
+            }
+            const now = new Date();
+            const settled = await Booking.findOneAndUpdate(
+                {
+                    _id: booking._id,
+                    workerId: req.user.userId,
+                    paymentStatus: 'PAID',
+                    outstandingBalancePaise: { $gt: 0 },
+                    outstandingPaymentStatus: 'PENDING',
+                    finalBillStatus: 'CONFIRMED',
+                    cashConfirmedBy: { $ne: null },
+                },
+                {
+                    $set: {
+                        outstandingBalancePaise: 0,
+                        outstandingPaymentStatus: 'PAID',
+                        cashCollectedAt: now,
+                        cashCollectedBy: req.user.userId,
+                        bookingStatus: 'COMPLETED',
+                        completedAt: booking.completedAt || now,
+                    },
+                },
+                { new: true, runValidators: true }
+            );
+            if (!settled) {
+                const current = await Booking.findById(booking._id);
+                if (current?.outstandingPaymentStatus === 'PAID' && current.cashCollectedBy?.toString() === req.user.userId) {
+                    return res.status(200).json({ success: true, alreadyCollected: true, booking: toSafeBookingDTO(current) });
+                }
+                return res.status(409).json({
+                    success: false,
+                    statusCode: 409,
+                    errorCode: 'CASH_COLLECTION_ALREADY_PROCESSED',
+                    message: 'Cash collection could not be recorded for this booking state.',
+                });
+            }
+            return res.status(200).json({ success: true, booking: toSafeBookingDTO(settled) });
+        }
         return res.status(409).json({
             success: false,
             statusCode: 409,
@@ -2317,29 +2368,51 @@ export const confirmCashPayment = async (req, res, next) => {
         }
 
         const now = new Date();
-        const updatedBooking = await Booking.findOneAndUpdate(
-            {
-                _id: booking._id,
-                customerId,
-                paymentStatus: 'PENDING',
-                bookingStatus: 'COMPLETION_REQUESTED',
-            },
-            {
-                $set: {
+        const updatedBooking = isOutstandingCash
+            ? await Booking.findOneAndUpdate(
+                {
+                    _id: booking._id,
+                    customerId,
                     paymentStatus: 'PAID',
-                    paymentMethod: 'CASH',
-                    paymentMethodSelected: true,
-                    cashCollectedAt: now,
-                    cashCollectedBy: booking.workerId,
-                    cashConfirmedAt: now,
-                    cashConfirmedBy: customerId,
+                    outstandingBalancePaise: { $gt: 0 },
+                    outstandingPaymentStatus: 'PENDING',
+                    finalBillStatus: 'CONFIRMED',
                 },
-            },
-            { new: true, runValidators: true }
-        );
+                {
+                    $set: {
+                        cashConfirmedAt: now,
+                        cashConfirmedBy: customerId,
+                    },
+                },
+                { new: true, runValidators: true }
+            )
+            : await Booking.findOneAndUpdate(
+                {
+                    _id: booking._id,
+                    customerId,
+                    paymentStatus: 'PENDING',
+                    bookingStatus: 'COMPLETION_REQUESTED',
+                },
+                {
+                    $set: {
+                        paymentStatus: 'PAID',
+                        paymentMethod: 'CASH',
+                        paymentMethodSelected: true,
+                        cashCollectedAt: now,
+                        cashCollectedBy: booking.workerId,
+                        cashConfirmedAt: now,
+                        cashConfirmedBy: customerId,
+                    },
+                },
+                { new: true, runValidators: true }
+            );
         if (!updatedBooking) {
             const currentBooking = await Booking.findById(booking._id);
-            if (currentBooking?.paymentStatus === 'PAID' && currentBooking.cashConfirmedBy?.toString() === customerId) {
+            if (
+                currentBooking?.paymentStatus === 'PAID' &&
+                currentBooking.cashConfirmedBy?.toString() === customerId &&
+                (!isOutstandingCash || currentBooking.outstandingPaymentStatus === 'PAID')
+            ) {
                 return res.status(200).json({
                     success: true,
                     alreadyCollected: true,
