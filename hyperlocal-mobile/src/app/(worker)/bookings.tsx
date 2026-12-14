@@ -738,6 +738,18 @@ export default function WorkerBookingsScreen() {
                         />
                         </View>
                       </View>
+                    ) : (item.paymentStatus === 'PAID' && Number(item.outstandingBalancePaise || 0) > 0 && item.outstandingPaymentStatus === 'PENDING' && Boolean(item.cashConfirmedBy || item.cashConfirmedAt) && ['CONFIRMED', 'APPROVED'].includes(String(item.finalBillStatus || '').toUpperCase())) ? (
+                      <View style={styles.actionRowWrap}>
+                        <AppButton
+                          title={`Collect Remaining Cash ₹${(Number(item.outstandingBalancePaise || 0) / 100).toFixed(2)}`}
+                          size="sm"
+                          fullWidth={false}
+                          variant="primary"
+                          style={styles.actionButtonFlex}
+                          onPress={() => handleBookingAction(bookingId, 'cash-payment/collect')}
+                          loading={isProcessing}
+                        />
+                      </View>
                     ) : isCompletionRequested ? (
                       item.paymentStatus !== 'PAID' ? (
                         item.paymentMethod !== 'ONLINE' ? (

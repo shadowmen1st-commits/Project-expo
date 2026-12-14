@@ -514,7 +514,16 @@ export default function BookingPaymentScreen() {
                             : 'Pay outstanding overtime balance')
                         : paymentMethodLocked ? 'Payment method selected' : 'Choose a payment method'}
                     </Text>
-                    {isOutstandingPayment && !isFinalBillApproved ? (
+                    {isOutstandingPayment && isFinalBillApproved && Boolean(booking?.cashConfirmedAt || booking?.cashConfirmedBy) && booking?.outstandingPaymentStatus === 'PENDING' ? (
+                      <View style={{ padding: spacing.md, borderRadius: 12, backgroundColor: '#FFF7ED', borderWidth: 1, borderColor: '#FED7AA', gap: 6 }}>
+                        <Text style={{ fontSize: 15, fontWeight: '700', color: '#C2410C' }}>
+                          Awaiting Worker Cash Collection
+                        </Text>
+                        <Text style={{ fontSize: 13, color: '#78716C', lineHeight: 18 }}>
+                          {`You confirmed handing ₹${amountStr} to the worker. The worker must confirm collection.`}
+                        </Text>
+                      </View>
+                    ) : isOutstandingPayment && !isFinalBillApproved ? (
                       <TouchableOpacity
                         accessibilityRole="button"
                         style={[styles.paymentMethodOption, styles.paymentMethodOptionSelected]}
