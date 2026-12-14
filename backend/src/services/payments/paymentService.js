@@ -13,6 +13,7 @@ import PaymentOrder from '../../models/PaymentOrder.js';
 import Booking from '../../models/Booking.js';
 import { razorpayProvider } from './RazorpayProvider.js';
 import { assertSafeMoneyInteger } from '../../utils/moneyUtils.js';
+import { getSettledIncrementalChargePaise } from '../../utils/bookingSettlement.js';
 import config from '../../config/env.js';
 
 const EXPIRY_MINUTES = config.PAYMENT_ORDER_EXPIRY_MINUTES;
@@ -286,12 +287,28 @@ export async function createOutstandingBalancePaymentOrder({ bookingId, customer
         throw err;
     }
 
-    const serverOutstandingPaise = Math.max(
-        0,
-        Number(booking.finalBillPaise || 0) - Number(booking.totalAmount || 0)
-    );
+    const serverOutstandingPaise = getSettledIncrementalChargePaise(booking);
     const recordedOutstandingPaise = Number(booking.outstandingBalancePaise || 0);
-    if (!Number.isInteger(serverOutstandingPaise) || serverOutstandingPaise < 1) {
+    if (!Number.isSafeInteger(serverOutstandingPaise) || serverOutstandingPaise < 1) {
+        if (
+            serverOutstandingPaise === 0
+            && (recordedOutstandingPaise !== 0 || booking.outstandingPaymentStatus !== 'NOT_REQUIRED')
+        ) {
+            await Booking.updateOne(
+                {
+                    _id: booking._id,
+                    paymentStatus: { $in: ['PAID', 'CAPTURED'] },
+                    finalBillPaise: booking.finalBillPaise,
+                    totalAmount: booking.totalAmount,
+                },
+                {
+                    $set: {
+                        outstandingBalancePaise: 0,
+                        outstandingPaymentStatus: 'NOT_REQUIRED',
+                    },
+                }
+            );
+        }
         const err = new Error('There is no outstanding balance for this booking.');
         err.statusCode = 409;
         err.errorCode = 'OUTSTANDING_BALANCE_ALREADY_PAID';

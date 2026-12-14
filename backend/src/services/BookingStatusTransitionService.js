@@ -8,6 +8,7 @@ import LedgerPostingService from './payments/LedgerPostingService.js';
 import { emitToUser, emitToRoom } from '../socketServer.js';
 import { toSafeBookingDTO } from '../utils/dto.js';
 import { syncLegacyBookingStatuses } from '../utils/bookingLifecycle.js';
+import { isInitialPaymentSettled } from '../utils/bookingSettlement.js';
 import { generateOtpForBooking } from './WorkTimerService.js';
 
 export const ACTIVE_BOOKING_STATUSES = [
@@ -78,7 +79,7 @@ export class BookingStatusTransitionService {
         if (
             targetStatus === 'COMPLETED' &&
             booking.completionRequestedAt &&
-            booking.paymentStatus !== 'PAID'
+            !isInitialPaymentSettled(booking.paymentStatus)
         ) {
             const error = new Error('Payment must be received before completion is confirmed.');
             error.statusCode = 409;

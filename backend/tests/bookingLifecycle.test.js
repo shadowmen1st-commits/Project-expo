@@ -230,6 +230,134 @@ async function main() {
             assert.equal(busyIds.has(String(worker._id)), false);
         });
 
+        for (const paymentStatus of ['PAID', 'CAPTURED']) {
+            const noOvertimeBooking = await buildBooking({
+                customer,
+                worker,
+                category,
+                status: 'COMPLETION_REQUESTED',
+                start: completionStart,
+                paymentStatus,
+            });
+            await Booking.updateOne(
+                { _id: noOvertimeBooking._id },
+                {
+                    $set: {
+                        baseAmount: 10000,
+                        platformFee: 5000,
+                        taxAmount: 2700,
+                        totalAmount: 17700,
+                        commissionAmount: 1000,
+                        workerEarning: 9000,
+                        pricingSnapshot: {
+                            hourlyRatePaise: 10000,
+                            baseAmountPaise: 10000,
+                            customerTotalPaise: 17700,
+                        },
+                        finalBillPaise: 17700,
+                        outstandingBalancePaise: 17700,
+                        outstandingPaymentStatus: 'PENDING',
+                        finalBillStatus: 'CONFIRMED',
+                        completionRequestedAt: new Date(),
+                    },
+                }
+            );
+            const staleBeforeRefresh = await Booking.findById(noOvertimeBooking._id);
+            assert.equal(staleBeforeRefresh.paymentStatus, paymentStatus);
+            assert.equal(staleBeforeRefresh.totalAmount, 17700);
+            assert.equal(staleBeforeRefresh.finalBillPaise, 17700);
+            assert.equal(staleBeforeRefresh.outstandingBalancePaise, 17700);
+            assert.equal(staleBeforeRefresh.outstandingBalancePaidPaise, 0);
+            assert.equal(staleBeforeRefresh.outstandingPaymentStatus, 'PENDING');
+            const refreshedDetails = await request(app)
+                .get(`/api/v1/bookings/${noOvertimeBooking._id}`)
+                .set(authHeaderFor(customer));
+            assert.equal(refreshedDetails.status, 200);
+            assert.equal(refreshedDetails.body.booking.outstandingBalancePaise, 0);
+            assert.equal(refreshedDetails.body.booking.outstandingPaymentStatus, 'NOT_REQUIRED');
+            assert.equal(refreshedDetails.body.booking.totalAmount, 17700);
+            assert.equal(refreshedDetails.body.booking.finalBillPaise, 17700);
+            const persistedAfterRefresh = await Booking.findById(noOvertimeBooking._id);
+            assert.equal(persistedAfterRefresh.outstandingBalancePaise, 0);
+            assert.equal(persistedAfterRefresh.outstandingPaymentStatus, 'NOT_REQUIRED');
+            const refreshedWorkStatus = await request(app)
+                .get(`/api/v1/bookings/${noOvertimeBooking._id}/work-status`)
+                .set(authHeaderFor(customer));
+            assert.equal(refreshedWorkStatus.body.estimate.finalChargePaise, 10000);
+            assert.equal(refreshedWorkStatus.body.estimate.overtimeChargePaise, 0);
+
+            const noOvertimeCompletion = await request(app)
+                .post(`/api/v1/bookings/${noOvertimeBooking._id}/confirm-completion`)
+                .set(authHeaderFor(customer));
+            assert.equal(noOvertimeCompletion.status, 200, JSON.stringify(noOvertimeCompletion.body));
+            await runTest(`final approval clears a stale initial-payment-sized balance for ${paymentStatus} without marking it paid`, async () => {
+                const saved = await Booking.findById(noOvertimeBooking._id);
+                assert.equal(saved.bookingStatus, 'COMPLETED');
+                assert.equal(saved.paymentStatus, paymentStatus);
+                assert.equal(saved.finalBillStatus, 'CONFIRMED');
+                assert.equal(saved.outstandingBalancePaise, 0);
+                assert.equal(saved.outstandingPaymentStatus, 'NOT_REQUIRED');
+                assert.equal(saved.outstandingBalancePaidPaise, 0);
+            });
+        }
+
+        const overtimeCapturedBooking = await buildBooking({
+            customer,
+            worker,
+            category,
+            status: 'COMPLETION_REQUESTED',
+            start: completionStart,
+            paymentStatus: 'CAPTURED',
+        });
+        await Booking.updateOne(
+            { _id: overtimeCapturedBooking._id },
+            {
+                $set: {
+                    finalBillPaise: overtimeCapturedBooking.totalAmount + 4917,
+                    outstandingBalancePaise: 4917,
+                    outstandingPaymentStatus: 'PENDING',
+                    finalBillStatus: 'PENDING',
+                    completionRequestedAt: new Date(),
+                },
+            }
+        );
+        const overtimeApproval = await request(app)
+            .post(`/api/v1/bookings/${overtimeCapturedBooking._id}/confirm-completion`)
+            .set(authHeaderFor(customer));
+        assert.equal(overtimeApproval.status, 200, JSON.stringify(overtimeApproval.body));
+        await runTest('final bill approval leaves genuine incremental payment pending', async () => {
+            const saved = await Booking.findById(overtimeCapturedBooking._id);
+            assert.equal(saved.bookingStatus, 'COMPLETION_REQUESTED');
+            assert.equal(saved.paymentStatus, 'CAPTURED');
+            assert.equal(saved.finalBillStatus, 'CONFIRMED');
+            assert.equal(saved.outstandingBalancePaise, 4917);
+            assert.equal(saved.outstandingPaymentStatus, 'PENDING');
+            assert.equal(saved.outstandingBalancePaidPaise, 0);
+        });
+
+        const additionalCashConfirmation = await request(app)
+            .post(`/api/v1/bookings/${overtimeCapturedBooking._id}/cash-payment/confirm`)
+            .set(authHeaderFor(customer));
+        assert.equal(additionalCashConfirmation.status, 200, JSON.stringify(additionalCashConfirmation.body));
+        const additionalCashCollection = await request(app)
+            .post(`/api/v1/bookings/${overtimeCapturedBooking._id}/cash-payment/collect`)
+            .set(authHeaderFor(worker));
+        assert.equal(additionalCashCollection.status, 200, JSON.stringify(additionalCashCollection.body));
+        const duplicateAdditionalCashCollection = await request(app)
+            .post(`/api/v1/bookings/${overtimeCapturedBooking._id}/cash-payment/collect`)
+            .set(authHeaderFor(worker));
+        assert.equal(duplicateAdditionalCashCollection.status, 200);
+        assert.equal(duplicateAdditionalCashCollection.body.alreadyCollected, true);
+        await runTest('additional cash settlement preserves the captured initial payment and clears only the extra balance', async () => {
+            const saved = await Booking.findById(overtimeCapturedBooking._id);
+            assert.equal(saved.bookingStatus, 'COMPLETED');
+            assert.equal(saved.paymentStatus, 'CAPTURED');
+            assert.equal(saved.outstandingBalancePaise, 0);
+            assert.equal(saved.outstandingPaymentStatus, 'PAID');
+            assert.equal(saved.cashConfirmedBy.toString(), customer._id.toString());
+            assert.equal(saved.cashCollectedBy.toString(), worker._id.toString());
+        });
+
         const activeCustomerList = await request(app)
             .get('/api/v1/bookings/customer?status=ACTIVE')
             .set(authHeaderFor(customer));

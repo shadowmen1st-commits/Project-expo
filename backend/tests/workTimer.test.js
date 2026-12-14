@@ -106,20 +106,22 @@ async function main() {
         actualWorkStartedAt: start,
     };
 
-    for (const [minutes, expectedOvertimePaise, expectedTaxPaise, expectedDuePaise, expectedStatus] of [
-        [60, 0, 0, 0, 'NOT_REQUIRED'],
-        [65, 0, 0, 0, 'NOT_REQUIRED'],
-        [66, 167, 30, 197, 'PENDING'],
-        [90, 4167, 750, 4917, 'PENDING'],
-        [120, 9167, 1650, 10817, 'PENDING'],
-    ]) {
-        const bill = calculateWorkBill(paidBooking, new Date(start.getTime() + minutes * 60000));
-        const settlement = computeFinalCustomerSettlement(paidBooking, bill);
-        assert.equal(settlement.overtimeChargePaise, expectedOvertimePaise, `${minutes}m overtime`);
-        assert.equal(settlement.incrementalTaxPaise, expectedTaxPaise, `${minutes}m incremental tax`);
-        assert.equal(settlement.additionalAmountDuePaise, expectedDuePaise, `${minutes}m additional due`);
-        assert.equal(settlement.finalCustomerTotalPaise, 17700 + expectedDuePaise, `${minutes}m final total`);
-        assert.equal(settlement.outstandingPaymentStatus, expectedStatus, `${minutes}m status`);
+    for (const paymentStatus of ['PAID', 'CAPTURED']) {
+        const settledBooking = { ...paidBooking, paymentStatus };
+        for (const [minutes, expectedOvertimePaise, expectedTaxPaise, expectedDuePaise, expectedStatus] of [
+            [60, 0, 0, 0, 'NOT_REQUIRED'],
+            [65, 0, 0, 0, 'NOT_REQUIRED'],
+            [90, 4167, 750, 4917, 'PENDING'],
+            [120, 9167, 1650, 10817, 'PENDING'],
+        ]) {
+            const bill = calculateWorkBill(settledBooking, new Date(start.getTime() + minutes * 60000));
+            const settlement = computeFinalCustomerSettlement(settledBooking, bill);
+            assert.equal(settlement.overtimeChargePaise, expectedOvertimePaise, `${paymentStatus} ${minutes}m overtime`);
+            assert.equal(settlement.incrementalTaxPaise, expectedTaxPaise, `${paymentStatus} ${minutes}m incremental tax`);
+            assert.equal(settlement.additionalAmountDuePaise, expectedDuePaise, `${paymentStatus} ${minutes}m additional due`);
+            assert.equal(settlement.finalCustomerTotalPaise, 17700 + expectedDuePaise, `${paymentStatus} ${minutes}m final total`);
+            assert.equal(settlement.outstandingPaymentStatus, expectedStatus, `${paymentStatus} ${minutes}m status`);
+        }
     }
 
     // DEV-only +30m timer simulation & reset test

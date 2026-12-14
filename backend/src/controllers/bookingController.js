@@ -28,6 +28,10 @@ import { getWorkerServiceCategoryIds } from '../utils/workerServiceCategories.js
 import { checkPlatformServiceArea, PLATFORM_SERVICE_AREA } from '../config/serviceArea.js';
 import { toSafeBookingDTO } from '../utils/dto.js';
 import {
+    getSettledIncrementalChargePaise,
+    isInitialPaymentSettled,
+} from '../utils/bookingSettlement.js';
+import {
     getBookingStatusFilter,
     getCanonicalBookingStatus,
     getTrackingBookingQuery,
@@ -1590,7 +1594,7 @@ export const getBookingDetails = async (req, res, next) => {
     const { id } = req.params;
     const user = req.user;
     try {
-        const booking = await Booking.findById(id)
+        let booking = await Booking.findById(id)
             .populate('customerId', 'name profileImage')
             .populate('workerId', 'name profileImage')
             .populate('serviceCategoryId', 'name icon description');
@@ -1616,6 +1620,43 @@ export const getBookingDetails = async (req, res, next) => {
         if (!isCustomer && !isWorker && !isAdmin && !isMatchingOpenWorker) {
             res.status(403).json({ success: false, message: 'Unauthorized access to booking.' });
             return;
+        }
+
+        if (
+            getSettledIncrementalChargePaise(booking) === 0
+            && (
+                Number(booking.outstandingBalancePaise || 0) !== 0
+                || booking.outstandingPaymentStatus !== 'NOT_REQUIRED'
+            )
+        ) {
+            const reconciliation = await Booking.updateOne(
+                {
+                    _id: booking._id,
+                    paymentStatus: { $in: ['PAID', 'CAPTURED'] },
+                    finalBillPaise: { $type: 'number' },
+                    totalAmount: { $type: 'number' },
+                    $expr: { $lte: ['$finalBillPaise', '$totalAmount'] },
+                },
+                {
+                    $set: {
+                        outstandingBalancePaise: 0,
+                        outstandingPaymentStatus: 'NOT_REQUIRED',
+                    },
+                }
+            );
+            if (reconciliation.matchedCount > 0) {
+                booking.outstandingBalancePaise = 0;
+                booking.outstandingPaymentStatus = 'NOT_REQUIRED';
+            } else {
+                booking = await Booking.findById(id)
+                    .populate('customerId', 'name profileImage')
+                    .populate('workerId', 'name profileImage')
+                    .populate('serviceCategoryId', 'name icon description');
+                if (!booking) {
+                    res.status(404).json({ success: false, message: 'Booking not found.' });
+                    return;
+                }
+            }
         }
 
         res.status(200).json({ success: true, booking: toSafeBookingDTO(booking) });
@@ -1723,7 +1764,7 @@ export const startWork = async (req, res, next) => {
             {
                 _id: req.params.id,
                 workerId: req.user.userId,
-                bookingStatus: { $in: ['CONFIRMED', 'WORKER_EN_ROUTE', 'STARTED', 'ACCEPTED'] },
+                bookingStatus: 'WORKER_EN_ROUTE',
                 actualWorkStartedAt: null,
                 startOtpVerifiedAt: { $ne: null },
                 startOtpUsedAt: null,
@@ -1746,6 +1787,7 @@ export const startWork = async (req, res, next) => {
             if (!current) throw Object.assign(new Error('Booking not found.'), { statusCode: 404, errorCode: 'BOOKING_NOT_FOUND' });
             if (current.bookingStatus === 'CANCELLED' || current.bookingStatus === 'REJECTED') throw Object.assign(new Error('Cancelled bookings cannot be started.'), { statusCode: 409, errorCode: 'BOOKING_CANCELLED' });
             if (String(current.workerId) !== String(req.user.userId)) throw Object.assign(new Error('Only the assigned worker can start this booking.'), { statusCode: 403, errorCode: 'BOOKING_WORKER_MISMATCH' });
+            if (current.bookingStatus !== 'WORKER_EN_ROUTE') throw Object.assign(new Error('Worker must start en-route before starting work.'), { statusCode: 409, errorCode: 'EN_ROUTE_REQUIRED' });
             if (!current.startOtpVerifiedAt) throw Object.assign(new Error('Customer OTP verification is required before start.'), { statusCode: 409, errorCode: 'OTP_NOT_VERIFIED' });
             if (current.actualWorkStartedAt) throw Object.assign(new Error('Work has already started.'), { statusCode: 409, errorCode: 'WORK_ALREADY_STARTED' });
             throw Object.assign(new Error('Booking is not eligible for work start.'), { statusCode: 409, errorCode: 'INVALID_WORK_START_STATE' });
@@ -2235,6 +2277,12 @@ export const choosePostServiceOnlinePayment = async (req, res, next) => {
     }
 };
 
+const hasUnsettledAdditionalCharge = (booking) => {
+    const additionalChargePaise = getSettledIncrementalChargePaise(booking);
+    const additionalPaidPaise = Number(booking.outstandingBalancePaidPaise || 0);
+    return additionalChargePaise != null && additionalChargePaise > additionalPaidPaise;
+};
+
 export const collectCashPayment = async (req, res, next) => {
     try {
         const booking = await Booking.findById(req.params.id);
@@ -2255,8 +2303,19 @@ export const collectCashPayment = async (req, res, next) => {
             });
         }
         if (
-            booking.paymentStatus === 'PAID' &&
+            booking.outstandingPaymentStatus === 'PAID'
+            && booking.cashCollectedBy?.toString() === req.user.userId
+        ) {
+            return res.status(200).json({
+                success: true,
+                alreadyCollected: true,
+                booking: toSafeBookingDTO(booking),
+            });
+        }
+        if (
+            isInitialPaymentSettled(booking.paymentStatus) &&
             Number(booking.outstandingBalancePaise || 0) > 0 &&
+            hasUnsettledAdditionalCharge(booking) &&
             booking.outstandingPaymentStatus === 'PENDING' &&
             booking.finalBillStatus === 'CONFIRMED'
         ) {
@@ -2273,8 +2332,9 @@ export const collectCashPayment = async (req, res, next) => {
                 {
                     _id: booking._id,
                     workerId: req.user.userId,
-                    paymentStatus: 'PAID',
+                    paymentStatus: { $in: ['PAID', 'CAPTURED'] },
                     outstandingBalancePaise: { $gt: 0 },
+                    finalBillPaise: { $gt: booking.totalAmount },
                     outstandingPaymentStatus: 'PENDING',
                     finalBillStatus: 'CONFIRMED',
                     cashConfirmedBy: { $ne: null },
@@ -2337,7 +2397,7 @@ export const confirmCashPayment = async (req, res, next) => {
                 message: 'Only the booking customer can confirm cash payment.',
             });
         }
-        if (booking.paymentStatus === 'PAID' && booking.cashConfirmedBy?.toString() === customerId) {
+        if (isInitialPaymentSettled(booking.paymentStatus) && booking.cashConfirmedBy?.toString() === customerId) {
             return res.status(200).json({
                 success: true,
                 alreadyCollected: true,
@@ -2345,8 +2405,9 @@ export const confirmCashPayment = async (req, res, next) => {
             });
         }
         const isOutstandingCash = Boolean(
-            booking.paymentStatus === 'PAID' &&
+            isInitialPaymentSettled(booking.paymentStatus) &&
             Number(booking.outstandingBalancePaise || 0) > 0 &&
+            hasUnsettledAdditionalCharge(booking) &&
             booking.outstandingPaymentStatus === 'PENDING' &&
             booking.finalBillStatus === 'CONFIRMED'
         );
@@ -2373,8 +2434,9 @@ export const confirmCashPayment = async (req, res, next) => {
                 {
                     _id: booking._id,
                     customerId,
-                    paymentStatus: 'PAID',
+                    paymentStatus: { $in: ['PAID', 'CAPTURED'] },
                     outstandingBalancePaise: { $gt: 0 },
+                    finalBillPaise: { $gt: booking.totalAmount },
                     outstandingPaymentStatus: 'PENDING',
                     finalBillStatus: 'CONFIRMED',
                 },
@@ -2409,7 +2471,7 @@ export const confirmCashPayment = async (req, res, next) => {
         if (!updatedBooking) {
             const currentBooking = await Booking.findById(booking._id);
             if (
-                currentBooking?.paymentStatus === 'PAID' &&
+                isInitialPaymentSettled(currentBooking?.paymentStatus) &&
                 currentBooking.cashConfirmedBy?.toString() === customerId &&
                 (!isOutstandingCash || currentBooking.outstandingPaymentStatus === 'PAID')
             ) {
@@ -2465,7 +2527,23 @@ export const confirmCompletion = async (req, res, next) => {
         if (String(existing.customerId) !== String(req.user.userId)) {
             return res.status(403).json({ success: false, errorCode: 'CUSTOMER_ACTION_ONLY', message: 'Only the booking customer can confirm the final bill.' });
         }
-        const hasPendingOutstanding = Number(existing.outstandingBalancePaise || 0) > 0
+        const hasNoAdditionalCharge = getSettledIncrementalChargePaise(existing) === 0;
+
+        if (hasNoAdditionalCharge) {
+            await Booking.updateOne(
+                { _id: id, customerId: req.user.userId },
+                {
+                    $set: {
+                        finalBillStatus: 'CONFIRMED',
+                        outstandingBalancePaise: 0,
+                        outstandingPaymentStatus: 'NOT_REQUIRED',
+                    },
+                }
+            );
+        }
+
+        const hasPendingOutstanding = !hasNoAdditionalCharge
+            && Number(existing.outstandingBalancePaise || 0) > 0
             && existing.outstandingPaymentStatus === 'PENDING';
 
         if (hasPendingOutstanding) {

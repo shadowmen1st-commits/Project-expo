@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import Booking from '../models/Booking.js';
 import WorkerProfile from '../models/WorkerProfile.js';
+import { isInitialPaymentSettled } from '../utils/bookingSettlement.js';
 
 const OTP_TTL_SECONDS = Number(process.env.WORK_START_OTP_TTL_SECONDS || 600);
 const OTP_MAX_ATTEMPTS = Number(process.env.WORK_START_OTP_MAX_ATTEMPTS || 5);
@@ -109,7 +110,7 @@ export function computeFinalCustomerSettlement(booking, bill) {
         ? Math.round(overtimeChargePaise * taxRate)
         : 0;
     const finalCustomerTotalPaise = initialCustomerTotalPaise + overtimeChargePaise + incrementalTaxPaise;
-    const isPaid = booking?.paymentStatus === 'PAID';
+    const isPaid = isInitialPaymentSettled(booking?.paymentStatus);
     const additionalAmountDuePaise = isPaid
         ? Math.max(0, finalCustomerTotalPaise - initialCustomerTotalPaise)
         : finalCustomerTotalPaise;
@@ -226,12 +227,6 @@ export async function verifyOtpForBooking(bookingId, workerId, customerId, otp) 
         error.errorCode = 'BOOKING_CANCELLED';
         throw error;
     }
-    if (!['CONFIRMED', 'ACCEPTED', 'WORKER_EN_ROUTE'].includes(booking.bookingStatus)) {
-        const error = new Error('Booking is not eligible for OTP verification.');
-        error.statusCode = 409;
-        error.errorCode = 'OTP_NOT_ELIGIBLE';
-        throw error;
-    }
     if (!booking.workerId || String(booking.workerId) !== String(workerId)) {
         const error = new Error('Only the assigned worker can verify this OTP.');
         error.statusCode = 403;
@@ -242,6 +237,12 @@ export async function verifyOtpForBooking(bookingId, workerId, customerId, otp) 
         const error = new Error('OTP is linked to the wrong customer.');
         error.statusCode = 409;
         error.errorCode = 'OTP_CUSTOMER_MISMATCH';
+        throw error;
+    }
+    if (booking.bookingStatus !== 'WORKER_EN_ROUTE') {
+        const error = new Error('Worker must start en-route before OTP verification.');
+        error.statusCode = 409;
+        error.errorCode = 'OTP_NOT_ELIGIBLE';
         throw error;
     }
     if (!booking.startOtpHash || !booking.startOtpExpiresAt) {
@@ -299,7 +300,7 @@ export async function verifyOtpForBooking(bookingId, workerId, customerId, otp) 
             startOtpVerifiedAt: null,
             startOtpUsedAt: null,
             startOtpExpiresAt: { $gt: now },
-            bookingStatus: { $in: ['CONFIRMED', 'ACCEPTED', 'WORKER_EN_ROUTE'] },
+            bookingStatus: 'WORKER_EN_ROUTE',
         },
         { $set: { startOtpVerifiedAt: now, startOtpVerifiedBy: workerId, startOtpAttempts: 0, startOtpLockedUntil: null } },
         { new: true }

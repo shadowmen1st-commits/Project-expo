@@ -54,6 +54,84 @@ async function main() {
         const category = await createServiceCategory();
         const worker = await createApprovedWorker({ category, profile: { hourlyRate: 25000 } });
 
+        const alreadyPaidBooking = await Booking.create({
+            bookingNumber: `OT-NONE-${new mongoose.Types.ObjectId()}`,
+            customerId: customer._id,
+            workerId: worker._id,
+            serviceCategoryId: category._id,
+            serviceAddress: 'No overtime test address',
+            scheduledStart: new Date(),
+            scheduledEnd: new Date(Date.now() + 3600000),
+            durationMinutes: 60,
+            pricingType: 'HOURLY',
+            paymentMethod: 'ONLINE',
+            paymentMethodSelected: true,
+            baseAmount: 25000,
+            platformFee: 0,
+            taxAmount: 0,
+            totalAmount: 25000,
+            commissionPercentage: 10,
+            commissionAmount: 2500,
+            workerEarning: 22500,
+            pricingSnapshot: { hourlyRatePaise: 25000, customerTotalPaise: 25000 },
+            bookingStatus: 'COMPLETION_REQUESTED',
+            paymentStatus: 'CAPTURED',
+            finalBillStatus: 'CONFIRMED',
+            finalBillPaise: 25000,
+            outstandingBalancePaise: 25000,
+            outstandingPaymentStatus: 'PENDING',
+        });
+        const noOvertimeOrder = await request(app)
+            .post('/api/v1/payments/outstanding-order')
+            .set(authHeaderFor(customer))
+            .set('Idempotency-Key', 'overtime-none-order-1')
+            .send({ bookingId: alreadyPaidBooking._id.toString() });
+        await run('no additional charge cannot create an outstanding Razorpay order', async () => {
+            assert.equal(noOvertimeOrder.status, 409);
+            assert.equal(noOvertimeOrder.body.errorCode, 'OUTSTANDING_BALANCE_ALREADY_PAID');
+            assert.equal(await PaymentOrder.countDocuments({ bookingId: alreadyPaidBooking._id }), 0);
+            const reconciled = await Booking.findById(alreadyPaidBooking._id);
+            assert.equal(reconciled.outstandingBalancePaise, 0);
+            assert.equal(reconciled.outstandingPaymentStatus, 'NOT_REQUIRED');
+        });
+
+        const incrementalBooking = await Booking.create({
+            bookingNumber: `OT-INCREMENT-${new mongoose.Types.ObjectId()}`,
+            customerId: customer._id,
+            workerId: worker._id,
+            serviceCategoryId: category._id,
+            serviceAddress: 'Incremental charge test address',
+            scheduledStart: new Date(),
+            scheduledEnd: new Date(Date.now() + 3600000),
+            durationMinutes: 60,
+            pricingType: 'HOURLY',
+            paymentMethod: 'ONLINE',
+            paymentMethodSelected: true,
+            baseAmount: 10000,
+            platformFee: 5000,
+            taxAmount: 2700,
+            totalAmount: 17700,
+            commissionPercentage: 10,
+            commissionAmount: 1000,
+            workerEarning: 9000,
+            pricingSnapshot: { hourlyRatePaise: 10000, customerTotalPaise: 17700 },
+            bookingStatus: 'COMPLETION_REQUESTED',
+            paymentStatus: 'PAID',
+            finalBillStatus: 'CONFIRMED',
+            finalBillPaise: 22700,
+            outstandingBalancePaise: 5000,
+            outstandingPaymentStatus: 'PENDING',
+        });
+        const incrementalOrder = await request(app)
+            .post('/api/v1/payments/outstanding-order')
+            .set(authHeaderFor(customer))
+            .set('Idempotency-Key', 'overtime-increment-order-1')
+            .send({ bookingId: incrementalBooking._id.toString() });
+        await run('₹227 final bill creates an outstanding order only for the ₹50 increment over ₹177 paid', async () => {
+            assert.equal(incrementalOrder.status, 201);
+            assert.equal(incrementalOrder.body.data.amount, 5000);
+        });
+
         const booking = await Booking.create({
             bookingNumber: `OT-${new mongoose.Types.ObjectId()}`,
             customerId: customer._id,

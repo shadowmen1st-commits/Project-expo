@@ -141,12 +141,50 @@ async function main() {
             .set(authHeaderFor(assignedWorker));
         assert.equal(startBeforeVerify.status, 409);
 
+        const verifyBeforeEnRoute = await request(app)
+            .post(`/api/v1/bookings/${ORIGINAL_BOOKING_ID}/start-otp/verify`)
+            .set(authHeaderFor(assignedWorker))
+            .send({ otp: otpGeneration.body.otp });
+        assert.equal(verifyBeforeEnRoute.status, 409);
+        assert.equal(verifyBeforeEnRoute.body.errorCode, 'OTP_NOT_ELIGIBLE');
+
+        const enRouteResponse = await request(app)
+            .post(`/api/v1/bookings/${ORIGINAL_BOOKING_ID}/en-route`)
+            .set(authHeaderFor(assignedWorker));
+        assert.equal(enRouteResponse.status, 200);
+        assert.equal(enRouteResponse.body.booking.bookingStatus, 'WORKER_EN_ROUTE');
+
+        const enRouteDetails = await request(app)
+            .get(`/api/v1/bookings/${ORIGINAL_BOOKING_ID}`)
+            .set(authHeaderFor(assignedWorker));
+        assert.equal(enRouteDetails.body.booking.bookingStatus, 'WORKER_EN_ROUTE');
+        assert.equal(enRouteDetails.body.booking.startOtpVerified, false);
+
+        const invalidOtp = otpGeneration.body.otp === '000000' ? '000001' : '000000';
+        const incorrectVerify = await request(app)
+            .post(`/api/v1/bookings/${ORIGINAL_BOOKING_ID}/start-otp/verify`)
+            .set(authHeaderFor(assignedWorker))
+            .send({ otp: invalidOtp });
+        assert.equal(incorrectVerify.status, 401);
+        assert.equal(incorrectVerify.body.errorCode, 'OTP_INCORRECT');
+        const afterIncorrectVerify = await request(app)
+            .get(`/api/v1/bookings/${ORIGINAL_BOOKING_ID}`)
+            .set(authHeaderFor(assignedWorker));
+        assert.equal(afterIncorrectVerify.body.booking.bookingStatus, 'WORKER_EN_ROUTE');
+        assert.equal(afterIncorrectVerify.body.booking.startOtpVerified, false);
+
         const correctVerify = await request(app)
             .post(`/api/v1/bookings/${ORIGINAL_BOOKING_ID}/start-otp/verify`)
             .set(authHeaderFor(assignedWorker))
             .send({ otp: otpGeneration.body.otp });
         assert.equal(correctVerify.status, 200);
         assert.equal(correctVerify.body.startUnlocked, true);
+
+        const verifiedDetails = await request(app)
+            .get(`/api/v1/bookings/${ORIGINAL_BOOKING_ID}`)
+            .set(authHeaderFor(assignedWorker));
+        assert.equal(verifiedDetails.body.booking.bookingStatus, 'WORKER_EN_ROUTE');
+        assert.equal(verifiedDetails.body.booking.startOtpVerified, true);
 
         const startResponse = await request(app)
             .post(`/api/v1/bookings/${ORIGINAL_BOOKING_ID}/start-work`)

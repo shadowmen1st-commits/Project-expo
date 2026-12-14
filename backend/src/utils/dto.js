@@ -86,6 +86,7 @@ export const toSafeBookingDTO = (booking) => {
         workerPayoutPaise: b.pricingSnapshot?.workerEarningPaise ?? b.workerEarning,
         pricingSnapshot: b.pricingSnapshot
             ? {
+                durationMinutes: b.pricingSnapshot.durationMinutes,
                 customerTotalPaise: b.pricingSnapshot.customerTotalPaise,
                 rawServiceAmountPaise: b.pricingSnapshot.rawServiceAmountPaise,
                 minimumChargeAdjustmentPaise: b.pricingSnapshot.minimumChargeAdjustmentPaise,

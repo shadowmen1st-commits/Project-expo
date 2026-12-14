@@ -30,6 +30,7 @@ import Notification from '../../models/Notification.js';
 import LedgerPostingService from './LedgerPostingService.js';
 import { emitToUser, emitToRoom } from '../../socketServer.js';
 import { toSafeBookingDTO } from '../../utils/dto.js';
+import { getSettledIncrementalChargePaise } from '../../utils/bookingSettlement.js';
 
 class VerifiedPaymentServiceClass {
     /**
@@ -154,10 +155,7 @@ class VerifiedPaymentServiceClass {
             if (booking.finalBillStatus !== 'CONFIRMED') {
                 throw new Error('Outstanding payment requires an approved final bill.');
             }
-            const serverOutstandingPaise = Math.max(
-                0,
-                Number(booking.finalBillPaise || 0) - Number(booking.totalAmount || 0)
-            );
+            const serverOutstandingPaise = getSettledIncrementalChargePaise(booking) ?? 0;
             const remainingPaise = Math.max(
                 0,
                 serverOutstandingPaise - Number(booking.outstandingBalancePaidPaise || 0)

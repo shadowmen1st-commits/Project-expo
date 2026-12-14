@@ -320,7 +320,7 @@ async function main(){
 
   const instantWorker = await createApprovedWorker({
     category,
-    profile: { timezone: 'Pacific/Honolulu' },
+    profile: { timezone: 'Pacific/Honolulu', hourlyRate: 10000 },
   });
   const dispatchTimezone = ['UTC', 'Asia/Kolkata', 'Pacific/Honolulu'].find((timezone) =>
     Number(new Intl.DateTimeFormat('en-US', {
@@ -589,7 +589,7 @@ async function main(){
 
   const pricingWorker = await createApprovedWorker({
     category,
-    profile: { hourlyRate: 25000 },
+    profile: { hourlyRate: 10000 },
   });
   for (const hours of [1, 2, 3, 4, 6]) {
     const quoteStart = new Date(Date.now() + 4 * 86400000);
@@ -606,9 +606,11 @@ async function main(){
     await test(`server price for ${hours} hour(s) uses the profile's hourly rate in paise`, async () => {
       assert.equal(priceQuoteRes.status, 201, JSON.stringify(priceQuoteRes.body));
       const quote = await PriceQuote.findById(priceQuoteRes.body.quoteId);
-      const expectedBasePaise = 25000 * hours;
+      const expectedBasePaise = 10000 * hours;
       const expectedTaxPaise = Math.round((expectedBasePaise + 5000) * 0.18);
-      assert.equal(quote.pricingSnapshot.hourlyRatePaise, 25000);
+      assert.equal(quote.durationMinutes, hours * 60);
+      assert.equal(quote.pricingSnapshot.durationMinutes, hours * 60);
+      assert.equal(quote.pricingSnapshot.hourlyRatePaise, 10000);
       assert.equal(quote.pricingSnapshot.rawServiceAmountPaise, expectedBasePaise);
       assert.equal(priceQuoteRes.body.breakdown.baseAmountPaise, expectedBasePaise);
       assert.equal(priceQuoteRes.body.breakdown.totalAmountPaise, expectedBasePaise + 5000 + expectedTaxPaise);
@@ -625,9 +627,14 @@ async function main(){
     bookingType: 'INSTANT',
     serviceLocation: dispatchLocation,
   });
-  await test('instant booking receives a server-resolved quote', () => {
+  const instantPriceQuote = await PriceQuote.findById(instantQuoteRes.body.quoteId);
+  await test('one-hour instant quote ignores the category two-hour estimate', () => {
     assert.equal(instantQuoteRes.status, 201, JSON.stringify(instantQuoteRes.body));
     assert.ok(Math.abs(new Date(instantQuoteRes.body.scheduledStart).getTime() - instantRequestStart.getTime()) < 5000);
+    assert.equal(instantQuoteRes.body.durationMinutes, 60);
+    assert.equal(instantPriceQuote.durationMinutes, 60);
+    assert.equal(instantPriceQuote.pricingSnapshot.durationMinutes, 60);
+    assert.equal(instantPriceQuote.pricingSnapshot.rawServiceAmountPaise, 10000);
     assert.ok(Number.isSafeInteger(instantQuoteRes.body.breakdown.totalAmountPaise));
   });
 
@@ -667,6 +674,11 @@ async function main(){
     assert.equal(instantBookingRes.body.booking.paymentMethodSelected, true);
     assert.equal(instantBookingRes.body.booking.bookingStatus, 'REQUESTED');
     assert.equal(instantBookingRes.body.booking.paymentStatus, 'PENDING');
+    assert.equal(instantBookingRes.body.booking.durationMinutes, 60);
+    assert.equal(instantBookingRes.body.booking.pricingSnapshot.durationMinutes, 60);
+    assert.equal(instantBookingRecord.durationMinutes, 60);
+    assert.equal(instantBookingRecord.pricingSnapshot.durationMinutes, 60);
+    assert.equal(instantBookingRecord.pricingSnapshot.rawServiceAmountPaise, 10000);
     assert.equal(instantBookingRes.body.booking.totalAmount, instantQuoteRes.body.breakdown.totalAmountPaise);
   });
   const onlineWorker = await createApprovedWorker({ category });

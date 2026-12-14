@@ -503,6 +503,7 @@ export default function BookingDetailsScreen() {
         </View>
 
         {booking.finalBillStatus === 'CONFIRMED'
+          && booking.outstandingPaymentStatus === 'PENDING'
           && Number(booking.outstandingBalancePaise || 0) > 0
           && Number(booking.outstandingBalancePaidPaise || 0) < Number(booking.outstandingBalancePaise || 0)
           && isPaid

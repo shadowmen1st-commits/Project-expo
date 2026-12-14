@@ -48,6 +48,7 @@ export default function WorkerBookingsScreen() {
   const [errorState, setErrorState] = useState<'AUTH_ERROR' | 'SERVER_ERROR' | null>(null);
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [workStatusById, setWorkStatusById] = useState<Record<string, any>>({});
+  const bookingActionInFlightRef = useRef(new Set<string>());
 
   const socketRef = useRef<Socket | null>(null);
   const workerId = user?._id || user?.id || (user as any)?.userId;
@@ -186,11 +187,24 @@ export default function WorkerBookingsScreen() {
   }, [jobs]);
 
   const verifyCustomerOtp = async (bookingId: string) => {
+    const booking = jobs.find((job) => String(job.id || job._id) === bookingId);
+    if (normalizeBookingStatus(booking?.bookingStatus || booking?.status) !== 'WORKER_EN_ROUTE') {
+      Alert.alert('Not En-Route', 'The customer OTP can only be verified after you start en-route.');
+      await fetchJobs();
+      return;
+    }
+    if (booking?.startOtpVerified === true) {
+      await fetchJobs();
+      return;
+    }
     const otp = (otpInputs[bookingId] || '').trim();
     if (!/^\d{6}$/.test(otp)) {
       Alert.alert('Invalid OTP', 'Enter the 6-digit customer OTP.');
       return;
     }
+    const actionKey = `verify-otp:${bookingId}`;
+    if (bookingActionInFlightRef.current.has(actionKey)) return;
+    bookingActionInFlightRef.current.add(actionKey);
     setActionLoadingId(bookingId);
     try {
       await api.post(`/bookings/${bookingId}/start-otp/verify`, { otp });
@@ -199,11 +213,24 @@ export default function WorkerBookingsScreen() {
     } catch (err: any) {
       Alert.alert('Verification Failed', err.response?.data?.message || 'Unable to verify OTP.');
     } finally {
-      setActionLoadingId(null);
+      bookingActionInFlightRef.current.delete(actionKey);
+      setActionLoadingId((current) => current === bookingId ? null : current);
     }
   };
 
   const startWork = async (bookingId: string) => {
+    const booking = jobs.find((job) => String(job.id || job._id) === bookingId);
+    if (
+      normalizeBookingStatus(booking?.bookingStatus || booking?.status) !== 'WORKER_EN_ROUTE' ||
+      booking?.startOtpVerified !== true
+    ) {
+      Alert.alert('Unable to Start', 'Start En-Route and verify the customer OTP before starting work.');
+      await fetchJobs();
+      return;
+    }
+    const actionKey = `start-work:${bookingId}`;
+    if (bookingActionInFlightRef.current.has(actionKey)) return;
+    bookingActionInFlightRef.current.add(actionKey);
     setActionLoadingId(bookingId);
     try {
       const response = await api.post(`/bookings/${bookingId}/start-work`);
@@ -212,7 +239,8 @@ export default function WorkerBookingsScreen() {
     } catch (err: any) {
       Alert.alert('Unable to Start', err.response?.data?.message || 'Work start was rejected.');
     } finally {
-      setActionLoadingId(null);
+      bookingActionInFlightRef.current.delete(actionKey);
+      setActionLoadingId((current) => current === bookingId ? null : current);
     }
   };
 
@@ -274,6 +302,9 @@ export default function WorkerBookingsScreen() {
     bookingId: string,
     action: 'accept' | 'reject' | 'en-route' | 'start' | 'request-completion' | 'confirm-completion' | 'cash-payment/collect' | 'payment/online'
   ) => {
+    const actionKey = `${action}:${bookingId}`;
+    if (bookingActionInFlightRef.current.has(actionKey)) return;
+    bookingActionInFlightRef.current.add(actionKey);
     setActionLoadingId(bookingId);
     try {
       if (action === 'reject') {
@@ -284,15 +315,22 @@ export default function WorkerBookingsScreen() {
         await completeWork(bookingId);
         return;
       } else {
-        await api.post(`/bookings/${bookingId}/${action}`);
+        const response = await api.post(`/bookings/${bookingId}/${action}`);
+        const updatedBooking = response.data?.booking;
+        if (action === 'en-route' && updatedBooking?.bookingStatus === 'WORKER_EN_ROUTE') {
+          setJobs((current) => current.map((job) =>
+            String(job.id || job._id) === bookingId ? { ...job, ...updatedBooking } : job
+          ));
+        }
       }
       Alert.alert('Success', `Booking status updated successfully.`);
-      fetchJobs();
+      await fetchJobs();
     } catch (err: any) {
       const msg = err.response?.data?.message || `Failed to perform action.`;
       Alert.alert('Action Failed', msg);
     } finally {
-      setActionLoadingId(null);
+      bookingActionInFlightRef.current.delete(actionKey);
+      setActionLoadingId((current) => current === bookingId ? null : current);
     }
   };
 
@@ -371,7 +409,7 @@ export default function WorkerBookingsScreen() {
           renderItem={({ item }) => {
             if (!item) return null;
             const bookingId = String(item.id || item._id);
-            const status = item.bookingStatus || item.status || 'PENDING';
+            const status = normalizeBookingStatus(item.bookingStatus || item.status || 'PENDING');
             const isProcessing = actionLoadingId === bookingId;
 
             const categoryTitle = item.category?.name || item.serviceCategoryId?.name || item.serviceCategoryName || item.categoryName || 'Service Request';
@@ -411,7 +449,6 @@ export default function WorkerBookingsScreen() {
             const isEnRoute = status === 'WORKER_EN_ROUTE';
             const isStarted = status === 'STARTED' || status === 'IN_PROGRESS';
             const isCompletionRequested = status === 'COMPLETION_REQUESTED';
-            const isTrackingActive = ['CONFIRMED', 'PAID', 'WORKER_EN_ROUTE', 'STARTED', 'IN_PROGRESS'].includes(status);
 
             return (
               <View style={[
@@ -532,12 +569,6 @@ export default function WorkerBookingsScreen() {
                             <Text style={styles.detailText}>+ ₹{formatInrFromPaise(amountBreakdown.platformFeePaise)}</Text>
                           </>
                         ) : null}
-                        {amountBreakdown.taxAmountPaise > 0 ? (
-                          <>
-                            <Text style={styles.earningLabel}>GST / Tax</Text>
-                            <Text style={styles.detailText}>+ ₹{formatInrFromPaise(amountBreakdown.taxAmountPaise)}</Text>
-                          </>
-                        ) : null}
                         {amountBreakdown.discountAmountPaise > 0 ? (
                           <>
                             <Text style={styles.earningLabel}>Discount</Text>
@@ -588,47 +619,6 @@ export default function WorkerBookingsScreen() {
                       </View>
                     ) : isConfirmedOrAccepted ? (
                       <View style={styles.actionRowWrap}>
-                        {isTrackingActive && (
-                          <AppButton
-                            title="Live GPS"
-                            size="sm"
-                            fullWidth={false}
-                            variant="secondary"
-                            style={styles.actionButtonFlex}
-                            onPress={() => router.push(`/(worker)/tracking/${bookingId}` as any)}
-                          />
-                        )}
-                        {item.startOtpVerified ? (
-                          <AppButton
-                            title="Start Work"
-                            size="sm"
-                            fullWidth={false}
-                            variant="primary"
-                            style={styles.actionButtonFlex}
-                            onPress={() => startWork(bookingId)}
-                            loading={isProcessing}
-                          />
-                        ) : (
-                          <View style={styles.otpActionRow}>
-                            <TextInput
-                              value={otpInputs[bookingId] || ''}
-                              onChangeText={(value) => setOtpInputs((prev) => ({ ...prev, [bookingId]: value.replace(/\D/g, '').slice(0, 6) }))}
-                              placeholder="6-digit OTP"
-                              keyboardType="number-pad"
-                              maxLength={6}
-                              style={styles.otpInput}
-                            />
-                            <AppButton
-                              title="Verify OTP"
-                              size="sm"
-                              fullWidth={false}
-                              variant="primary"
-                              style={styles.otpVerifyButton}
-                              onPress={() => verifyCustomerOtp(bookingId)}
-                              loading={isProcessing}
-                            />
-                          </View>
-                        )}
                         <AppButton
                           title="Start En-Route"
                           size="sm"
@@ -649,7 +639,7 @@ export default function WorkerBookingsScreen() {
                           style={styles.actionButtonFlex}
                           onPress={() => router.push(`/(worker)/tracking/${bookingId}` as any)}
                         />
-                        {item.startOtpVerified ? (
+                        {item.startOtpVerified === true ? (
                           <AppButton
                             title="Start Work"
                             size="sm"

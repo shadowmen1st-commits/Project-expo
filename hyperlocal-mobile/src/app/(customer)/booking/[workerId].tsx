@@ -269,6 +269,7 @@ export default function CreateBookingScreen() {
   const [date, setDate] = useState(defaultDate);
   const [startTime, setStartTime] = useState('');
   const [duration, setDuration] = useState<number>(1);
+  const [instantDuration, setInstantDuration] = useState<number>(1);
   const [showTimeModal, setShowTimeModal] = useState(false);
 
   // Booking Mode: INSTANT ('Book Now') vs SCHEDULED ('Schedule for Later')
@@ -423,6 +424,7 @@ export default function CreateBookingScreen() {
     setDate(nextDay.toISOString().split('T')[0]);
     setStartTime('');
     setDuration(1);
+    setInstantDuration(1);
     setInstantAvailable(null);
     setInstantAvailabilityMsg('');
     setCheckingInstantAvailability(false);
@@ -492,17 +494,6 @@ export default function CreateBookingScreen() {
     };
   }, [canonicalParamId, rawCategoryId, rawSubcategoryId, rawWorkDescription]);
 
-  useEffect(() => {
-    if (bookingMode !== 'INSTANT') return;
-    const category = categories.find((item) => String(item._id || item.id) === selectedCategoryId);
-    if (!category) return;
-    const estimatedHours = Math.max(
-      Number(category.minimumBookingDuration) || 1,
-      Math.ceil(Number(category.durationHours) || 1)
-    );
-    setDuration(Math.max(1, estimatedHours));
-  }, [bookingMode, selectedCategoryId, categories, canonicalParamId]);
-
   const selectedServiceCategory = categories.find(
     (item) => String(item._id || item.id) === selectedCategoryId
   );
@@ -511,6 +502,12 @@ export default function CreateBookingScreen() {
     Number(worker?.minimumBookingDuration) || 1,
     Number(selectedServiceCategory?.minimumBookingDuration) || 1
   );
+
+  useEffect(() => {
+    if (bookingMode !== 'INSTANT' || !selectedServiceCategory) return;
+    setInstantDuration((current) => Math.max(current, minimumBookingHours));
+  }, [bookingMode, selectedCategoryId, minimumBookingHours, selectedServiceCategory]);
+
   const selectedCategoryName = selectedServiceCategory?.name || '';
   const selectedCategoryIsOffered = Boolean(selectedServiceCategory);
 
@@ -558,13 +555,7 @@ export default function CreateBookingScreen() {
     };
   }, [categoryLoading, selectedCategoryId, selectedCategoryIsOffered, offeredSubcategoryIds]);
 
-  const instantEstimatedDuration = selectedServiceCategory
-    ? Math.max(
-        Number(worker?.minimumBookingDuration) || 1,
-        Number(selectedServiceCategory.minimumBookingDuration) || 1,
-        Math.ceil(Number(selectedServiceCategory.durationHours) || 2)
-      )
-    : duration;
+  const instantBookingDuration = Math.max(instantDuration, minimumBookingHours);
   const instantTimezone = String(worker?.timezone || 'Asia/Kolkata');
   const instantDate = getTodayDateInTimezone(instantTimezone);
 
@@ -584,7 +575,10 @@ export default function CreateBookingScreen() {
             }
             if (pending.date) setDate(pending.date);
             if (pending.startTime) setStartTime(pending.startTime);
-            if (pending.duration && pending.bookingMode !== 'INSTANT') setDuration(pending.duration);
+            if (Number.isFinite(Number(pending.duration)) && Number(pending.duration) >= 1) {
+              if (pending.bookingMode === 'INSTANT') setInstantDuration(Number(pending.duration));
+              else setDuration(Number(pending.duration));
+            }
             if (pending.houseNo) setHouseNo(pending.houseNo);
             if (pending.street) setStreet(pending.street);
             if (pending.landmark) setLandmark(pending.landmark);
@@ -931,7 +925,7 @@ export default function CreateBookingScreen() {
 
   const loadedWorkerKey = String(worker?._id || worker?.userId || '');
 
-  const activeInstantDuration = bookingMode === 'INSTANT' ? instantEstimatedDuration : 0;
+  const activeInstantDuration = bookingMode === 'INSTANT' ? instantBookingDuration : 0;
   const activeInstantDate = bookingMode === 'INSTANT' ? instantDate : '';
   const activeScheduledDate = bookingMode === 'SCHEDULED' ? date : '';
   const activeScheduledDuration = bookingMode === 'SCHEDULED' ? duration : 0;
@@ -997,9 +991,18 @@ export default function CreateBookingScreen() {
   };
 
   const handleDurationChange = (newDuration: number) => {
-    setDuration(newDuration);
+    if (bookingMode === 'INSTANT') {
+      setInstantDuration(Math.max(minimumBookingHours, newDuration));
+    } else {
+      setDuration(newDuration);
+    }
     setServerPricePreview(null);
     setErrorMsg('');
+    if (bookingMode === 'INSTANT') {
+      setStartTime('');
+      setInstantAvailable(null);
+      setInstantAvailabilityMsg('');
+    }
   };
 
   const normalized = normalizeWorkerData(worker);
@@ -1085,7 +1088,7 @@ export default function CreateBookingScreen() {
     let startIso = '';
     let endIso = '';
     let effectiveBookingType: 'INSTANT' | 'SCHEDULED' = bookingMode;
-    let bookingDuration = bookingMode === 'INSTANT' ? instantEstimatedDuration : duration;
+    let bookingDuration = bookingMode === 'INSTANT' ? instantBookingDuration : duration;
     if (!Number.isFinite(bookingDuration) || bookingDuration < 1) {
       setErrorMsg('Minimum booking duration is 1 hour.');
       return;
@@ -1099,7 +1102,7 @@ export default function CreateBookingScreen() {
       }
       if (new Date(selectedInstantSlot.startIso).getTime() <= Date.now()) {
         setErrorMsg('The selected time slot has already passed. Choose another available slot.');
-        void checkInstantAvailability(instantEstimatedDuration);
+        void checkInstantAvailability(instantBookingDuration);
         return;
       }
       finalDate = instantDate;
@@ -1384,7 +1387,7 @@ export default function CreateBookingScreen() {
       if (status === 409 && bookingMode === 'INSTANT') {
         setStartTime('');
         setInstantAvailable(null);
-        void checkInstantAvailability(instantEstimatedDuration);
+        void checkInstantAvailability(instantBookingDuration);
       }
     } finally {
       setSubmitting(false);
@@ -1635,10 +1638,42 @@ export default function CreateBookingScreen() {
                 </View>
               </View>
 
-              <Text style={styles.fieldLabel}>Estimated Duration</Text>
+              <Text style={styles.fieldLabel}>Booking Duration</Text>
               <Text style={styles.instantInfoSub}>
-                {instantEstimatedDuration} {instantEstimatedDuration === 1 ? 'hour' : 'hours'} based on the selected service.
+                {instantBookingDuration} {instantBookingDuration === 1 ? 'hour' : 'hours'} selected.
               </Text>
+
+              <View style={styles.lotDurationRow}>
+                <View>
+                  <Text style={styles.instantInfoSub}>
+                    Minimum booking: {minimumBookingHours} {minimumBookingHours === 1 ? 'hour' : 'hours'}
+                  </Text>
+                </View>
+                <View style={styles.lotDurationControls}>
+                  {Array.from(
+                    { length: Math.max(0, 12 - minimumBookingHours + 1) },
+                    (_, index) => minimumBookingHours + index
+                  ).map((hours) => (
+                    <TouchableOpacity
+                      key={hours}
+                      style={[
+                        styles.lotDurationChip,
+                        instantBookingDuration === hours && styles.lotDurationChipActive,
+                      ]}
+                      onPress={() => handleDurationChange(hours)}
+                    >
+                      <Text
+                        style={[
+                          styles.lotDurationChipText,
+                          instantBookingDuration === hours && styles.lotDurationChipTextActive,
+                        ]}
+                      >
+                        {hours}h
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
 
               {checkingInstantAvailability ? (
                 <View style={styles.instantSlotsLoading}>
@@ -2058,7 +2093,7 @@ export default function CreateBookingScreen() {
 
             <View style={styles.priceRow}>
               <Text style={styles.priceLabel}>
-                Base Service ({bookingMode === 'INSTANT' ? instantEstimatedDuration : duration} hrs)
+                Base Service ({bookingMode === 'INSTANT' ? instantBookingDuration : duration} hrs)
               </Text>
               <Text style={styles.priceValue}>{hasServerPrice ? `₹${basePrice?.toFixed(2)}` : 'Calculating...'}</Text>
             </View>
