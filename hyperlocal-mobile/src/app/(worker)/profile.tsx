@@ -30,6 +30,18 @@ import {
   mergeUploadedDocument,
   validateKycDocumentDates,
 } from '../../utils/kycDocumentSideActions.mjs';
+import {
+  haveSameServiceIds,
+  isValidServiceSelection,
+  normalizeServiceId,
+  parseServiceCategories,
+  parseServiceSubcategories,
+  toggleServiceCategorySelection,
+} from '../../utils/workerServiceSelections';
+import type {
+  ServiceCategoryOption as ServiceCategory,
+  ServiceSubcategoryOption as ServiceSubcategory,
+} from '../../utils/workerServiceSelections';
 
 type AvailabilitySlot = { day: number; start: string; end: string; isWorking: boolean };
 type WorkerDocument = {
@@ -63,7 +75,7 @@ type WorkerProfile = {
   profilePhotoId?: string;
   bio?: string;
   yearsOfExperience?: number;
-  primaryServiceCategoryId?: string;
+  primaryServiceCategoryId?: string | { _id?: string; id?: string };
   serviceCategoryIds?: Array<string | { _id?: string; id?: string }>;
   serviceSubcategoryIds?: Array<string | { _id?: string; id?: string }>;
   skills?: string[];
@@ -102,8 +114,6 @@ type ProfileDraft = {
   serviceRadiusKm: string;
   availability: AvailabilitySlot[];
 };
-type ServiceCategory = { id: string; name: string };
-type ServiceSubcategory = { id: string; categoryId: string; name: string; description?: string };
 type PayoutAccount = {
   id: string;
   accountType: string;
@@ -185,14 +195,10 @@ const makeDraft = (profile: WorkerProfile | null, user: { name?: string; phone?:
   state: profile?.state || '',
   postalCode: profile?.postalCode || '',
   categoryIds: [...new Set([
-    ...(profile?.serviceCategoryIds || []).map(category =>
-      typeof category === 'string' ? category : String(category._id || category.id || '')
-    ).filter(Boolean),
-    ...(profile?.primaryServiceCategoryId ? [profile.primaryServiceCategoryId] : []),
-  ])],
-  subcategoryIds: [...new Set((profile?.serviceSubcategoryIds || []).map(subcategory =>
-    typeof subcategory === 'string' ? subcategory : String(subcategory._id || subcategory.id || '')
-  ).filter(Boolean))],
+    ...(profile?.serviceCategoryIds || []).map(normalizeServiceId).filter(Boolean),
+    ...(profile?.primaryServiceCategoryId ? [normalizeServiceId(profile.primaryServiceCategoryId)] : []),
+  ].filter(Boolean))],
+  subcategoryIds: [...new Set((profile?.serviceSubcategoryIds || []).map(normalizeServiceId).filter(Boolean))],
   skills: (profile?.skills || []).join(', '),
   yearsOfExperience: String(profile?.yearsOfExperience ?? ''),
   hourlyRate: profile?.hourlyRate ? String(Math.round(profile.hourlyRate / 100)) : '',
@@ -215,6 +221,69 @@ const hasUnsavedDocumentMetadata = (
   input: { number: string; issueDate: string; expiryDate: string }
 ) => hasUnsavedDocumentDates(document, input) || Boolean(input.number.trim());
 
+type ServiceCategoryPickerProps = {
+  categories: ServiceCategory[];
+  selectedCategoryIds: string[];
+  editable: boolean;
+  loading: boolean;
+  error: string;
+  onRetry: () => void;
+  onToggle: (categoryId: string) => void;
+};
+
+const ServiceCategoryPicker = ({
+  categories,
+  selectedCategoryIds,
+  editable,
+  loading,
+  error,
+  onRetry,
+  onToggle,
+}: ServiceCategoryPickerProps) => (
+  <View style={styles.categoryGrid}>
+    {loading ? (
+      <View style={{ width: '100%', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <ActivityIndicator size="small" color="#EA5800" />
+        <Text style={styles.helperText}>Loading service categories...</Text>
+      </View>
+    ) : null}
+    {error ? (
+      <View style={{ width: '100%' }}>
+        <Text style={styles.errorText}>{error}</Text>
+        <TouchableOpacity onPress={onRetry}>
+          <Text style={styles.retryText}>Retry loading categories</Text>
+        </TouchableOpacity>
+      </View>
+    ) : null}
+    {categories.map(category => {
+      const selected = selectedCategoryIds.includes(category.id);
+      return (
+        <TouchableOpacity
+          key={category.id}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: selected, disabled: !editable || loading || Boolean(error) }}
+          disabled={!editable || loading || Boolean(error)}
+          style={[styles.categoryChip, selected && styles.categoryChipSelected]}
+          onPress={() => onToggle(category.id)}
+        >
+          <Ionicons
+            name={selected ? 'checkbox' : 'square-outline'}
+            size={14}
+            color={selected ? '#FFFFFF' : '#64748B'}
+            style={{ marginRight: 4 }}
+          />
+          <Text style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
+            {category.name}
+          </Text>
+        </TouchableOpacity>
+      );
+    })}
+    {!loading && !error && categories.length === 0 ? (
+      <Text style={styles.helperText}>No active service categories are available right now.</Text>
+    ) : null}
+  </View>
+);
+
 const getApiErrorMessage = (error: unknown, fallback: string) => {
   const apiError = error as { response?: { data?: { message?: string; errorCode?: string } }; userMessage?: string; message?: string };
   const message = apiError.response?.data?.message || apiError.userMessage || apiError.message || fallback;
@@ -233,8 +302,10 @@ export default function WorkerProfileScreen() {
   const [availableSubcategories, setAvailableSubcategories] = useState<ServiceSubcategory[]>([]);
   const [subcategoryLoadError, setSubcategoryLoadError] = useState('');
   const [subcategoriesLoading, setSubcategoriesLoading] = useState(false);
+  const [subcategoryReloadKey, setSubcategoryReloadKey] = useState(0);
   const [payoutAccounts, setPayoutAccounts] = useState<PayoutAccount[]>([]);
   const [categoryLoadError, setCategoryLoadError] = useState('');
+  const [categoriesLoading, setCategoriesLoading] = useState(false);
   const [payoutLoadError, setPayoutLoadError] = useState('');
   const [requiredDocumentTypes, setRequiredDocumentTypes] = useState<string[]>(['AADHAAR', 'PAN']);
   const [documentInputs, setDocumentInputs] = useState<Record<string, { number: string; issueDate: string; expiryDate: string; vehicleCategories: string }>>({});
@@ -264,6 +335,7 @@ export default function WorkerProfileScreen() {
     if (!options.silent) {
       setLoading(true);
     }
+    setCategoriesLoading(true);
     setErrorMessage('');
     try {
       const [verificationResult, categoryResult, payoutResult] = await Promise.allSettled([
@@ -273,6 +345,17 @@ export default function WorkerProfileScreen() {
         api.get('/categories'),
         api.get('/worker/payout-accounts'),
       ]);
+
+      if (categoryResult.status === 'fulfilled') {
+        try {
+          setCategories(parseServiceCategories(categoryResult.value.data));
+          setCategoryLoadError('');
+        } catch (error) {
+          setCategoryLoadError(getApiErrorMessage(error, 'Worker categories could not be loaded.'));
+        }
+      } else {
+        setCategoryLoadError(getApiErrorMessage(categoryResult.reason, 'Worker categories could not be loaded.'));
+      }
 
       if (verificationResult.status === 'rejected') throw verificationResult.reason;
       const verification = verificationResult.value.data as {
@@ -302,18 +385,6 @@ export default function WorkerProfileScreen() {
         return next;
       });
 
-      if (categoryResult.status === 'fulfilled') {
-        const payload = categoryResult.value.data as { data?: Array<Record<string, unknown>>; categories?: Array<Record<string, unknown>> };
-        const list = Array.isArray(payload.data) ? payload.data : Array.isArray(payload.categories) ? payload.categories : [];
-        setCategories(list.map((item) => ({
-          id: String(item._id || item.id || ''),
-          name: String(item.name || ''),
-        })).filter(item => item.id && item.name));
-        setCategoryLoadError('');
-      } else {
-        setCategories([]);
-        setCategoryLoadError(getApiErrorMessage(categoryResult.reason, 'Worker categories could not be loaded.'));
-      }
       if (payoutResult.status === 'fulfilled') {
         const payoutData = payoutResult.value.data as { data?: PayoutAccount[] };
         setPayoutAccounts(payoutData.data || []);
@@ -327,6 +398,7 @@ export default function WorkerProfileScreen() {
       setErrorMessage(getApiErrorMessage(error, 'Could not load your saved worker profile.'));
       return null;
     } finally {
+      setCategoriesLoading(false);
       if (!options.silent) {
         setLoading(false);
       }
@@ -337,11 +409,23 @@ export default function WorkerProfileScreen() {
     void loadProfile();
   }, [loadProfile]));
 
+  const retryCategories = async () => {
+    setCategoriesLoading(true);
+    try {
+      const response = await api.get('/categories');
+      setCategories(parseServiceCategories(response.data));
+      setCategoryLoadError('');
+    } catch (error) {
+      setCategoryLoadError(getApiErrorMessage(error, 'Worker categories could not be loaded.'));
+    } finally {
+      setCategoriesLoading(false);
+    }
+  };
+
   useEffect(() => {
     let active = true;
     if (draft.categoryIds.length === 0) {
       setAvailableSubcategories([]);
-      setDraft(current => ({ ...current, subcategoryIds: [] }));
       setSubcategoryLoadError('');
       setSubcategoriesLoading(false);
       return () => { active = false; };
@@ -349,42 +433,73 @@ export default function WorkerProfileScreen() {
 
     setSubcategoriesLoading(true);
     setSubcategoryLoadError('');
-    Promise.all(draft.categoryIds.map(async categoryId => {
-      const response = await api.get(`/categories/${categoryId}/subcategories`);
-      const items: Array<Record<string, unknown>> = Array.isArray(response.data?.subcategories) ? response.data.subcategories : [];
-      const options: ServiceSubcategory[] = items.map(item => ({
-        id: String(item._id || item.id || ''),
-        categoryId: String(item.categoryId || categoryId),
-        name: String(item.name || ''),
-        description: typeof item.description === 'string' ? item.description : undefined,
+    const loadSubcategories = async () => {
+      const results = await Promise.allSettled(draft.categoryIds.map(async categoryId => {
+        const response = await api.get(`/categories/${categoryId}/subcategories`);
+        return parseServiceSubcategories(response.data, categoryId);
       }));
-      return options.filter(item => item.id && item.name);
-    })).then(results => {
       if (!active) return;
-      const available = results.flat();
-      const validIds = new Set(available.map(item => item.id));
-      setAvailableSubcategories(available);
-      setDraft(current => ({
-        ...current,
-        subcategoryIds: current.subcategoryIds.filter(id => validIds.has(id)),
-      }));
-    }).catch(error => {
-      if (!active) return;
-      setAvailableSubcategories([]);
-      setSubcategoryLoadError(getApiErrorMessage(error, 'Active service options could not be loaded.'));
-    }).finally(() => {
-      if (active) setSubcategoriesLoading(false);
-    });
+
+      const available = new Map<string, ServiceSubcategory>();
+      const errors: string[] = [];
+      results.forEach((result, index) => {
+        if (result.status === 'fulfilled') {
+          errors.push(...result.value.errors);
+          result.value.subcategories.forEach(subcategory => {
+            const existing = available.get(subcategory.id);
+            if (existing && (existing.categoryId !== subcategory.categoryId || existing.name !== subcategory.name)) {
+              errors.push(`Subcategory ${subcategory.name} was returned with conflicting details.`);
+            } else if (!existing) {
+              available.set(subcategory.id, subcategory);
+            }
+          });
+        } else {
+          errors.push(getApiErrorMessage(result.reason, `Services for ${draft.categoryIds[index]} could not be loaded.`));
+        }
+      });
+      setAvailableSubcategories([...available.values()]);
+      setSubcategoryLoadError(errors.join(' '));
+      setSubcategoriesLoading(false);
+    };
+    void loadSubcategories();
 
     return () => { active = false; };
-  }, [draft.categoryIds]);
+  }, [draft.categoryIds, subcategoryReloadKey]);
 
   const lockedForReview = ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile?.verificationStatus || '');
   const documentMap = useMemo(() => new Map(documents.map(doc => [doc.documentType, doc])), [documents]);
+  const selectedCategories = categories.filter(category => draft.categoryIds.includes(category.id));
   const categoryNames = categories
     .filter(category => draft.categoryIds.includes(category.id))
     .map(category => category.name)
     .join(', ') || 'Choose one or more service categories';
+  const availableCategoryIds = useMemo(
+    () => new Set(categories.map(category => category.id)),
+    [categories]
+  );
+  const hasUnavailableSelectedCategories = !categoriesLoading && draft.categoryIds.some(
+    categoryId => !availableCategoryIds.has(categoryId)
+  );
+  const subcategorySelectionsValid = isValidServiceSelection(
+    draft.categoryIds,
+    draft.subcategoryIds,
+    availableSubcategories
+  );
+  const hasUnavailableSelectedSubcategories = draft.subcategoryIds.some(
+    subcategoryId => !availableSubcategories.some(option => option.id === subcategoryId)
+  );
+  const canEditServiceSelections = (editing || editingServices)
+    && !lockedForReview
+    && !saving
+    && !savingServices;
+  const canPersistServiceSelections = !categoriesLoading
+    && !categoryLoadError
+    && !subcategoriesLoading
+    && !subcategoryLoadError
+    && !(categories.length === 0 && draft.categoryIds.length > 0)
+    && !hasUnavailableSelectedCategories
+    && !hasUnavailableSelectedSubcategories
+    && subcategorySelectionsValid;
   const completion = Math.min(100, Math.max(0, profile?.onboardingProgressPercent || 0));
   const profileStatus = profile?.verificationStatus || user?.verificationStatus || 'NOT_SUBMITTED';
 
@@ -395,22 +510,27 @@ export default function WorkerProfileScreen() {
   const toggleDraftCategory = (categoryId: string) => {
     setDraft(current => ({
       ...current,
-      categoryIds: current.categoryIds.includes(categoryId)
-        ? current.categoryIds.filter(id => id !== categoryId)
-        : [...current.categoryIds, categoryId],
-      subcategoryIds: current.categoryIds.includes(categoryId)
-        ? current.subcategoryIds.filter(id => !availableSubcategories.some(option => option.id === id && option.categoryId === categoryId))
-        : current.subcategoryIds,
+      ...toggleServiceCategorySelection(
+        current.categoryIds,
+        current.subcategoryIds,
+        categoryId,
+        availableSubcategories
+      ),
     }));
   };
 
   const toggleDraftSubcategory = (subcategoryId: string) => {
-    setDraft(current => ({
-      ...current,
-      subcategoryIds: current.subcategoryIds.includes(subcategoryId)
-        ? current.subcategoryIds.filter(id => id !== subcategoryId)
-        : [...current.subcategoryIds, subcategoryId],
-    }));
+    const subcategory = availableSubcategories.find(option => option.id === subcategoryId);
+    if (!subcategory || !draft.categoryIds.includes(subcategory.categoryId)) return;
+    setDraft(current => {
+      if (!current.categoryIds.includes(subcategory.categoryId)) return current;
+      return {
+        ...current,
+        subcategoryIds: current.subcategoryIds.includes(subcategoryId)
+          ? current.subcategoryIds.filter(id => id !== subcategoryId)
+          : [...new Set([...current.subcategoryIds, subcategoryId])],
+      };
+    });
   };
 
   const updateDocumentInput = (type: string, key: 'number' | 'issueDate' | 'expiryDate' | 'vehicleCategories', value: string) => {
@@ -555,10 +675,7 @@ export default function WorkerProfileScreen() {
       const authProfile: { name: string; phone?: string } = { name: draft.fullName.trim() };
       if (draft.phone.trim()) authProfile.phone = draft.phone.trim();
       await api.put('/auth/profile', authProfile);
-      await api.put('/worker/verification/professional-details', {
-        primaryServiceCategoryId: draft.categoryIds[0] || undefined,
-        serviceCategoryIds: draft.categoryIds,
-        serviceSubcategoryIds: draft.subcategoryIds,
+      const professionalDetails: Record<string, unknown> = {
         skills: splitList(draft.skills),
         languages: splitList(draft.languages),
         hourlyRate: draft.hourlyRate.trim() ? Math.round(Number(draft.hourlyRate) * 100) : undefined,
@@ -567,14 +684,39 @@ export default function WorkerProfileScreen() {
         bio: draft.bio.trim(),
         serviceRadiusKm: Number(draft.serviceRadiusKm),
         availability: draft.availability,
-      });
+      };
+      if (canPersistServiceSelections) {
+        professionalDetails.primaryServiceCategoryId = draft.categoryIds[0] || undefined;
+        professionalDetails.serviceCategoryIds = draft.categoryIds;
+        professionalDetails.serviceSubcategoryIds = draft.subcategoryIds;
+      }
+      await api.put('/worker/verification/professional-details', professionalDetails);
       updateUser({
         ...(draft.fullName.trim() ? { name: draft.fullName.trim() } : {}),
         ...(draft.phone.trim() ? { phone: draft.phone.trim() } : {}),
       });
-      await loadProfile({ silent: options.silentRefresh });
+      const reloaded = await loadProfile({ silent: options.silentRefresh });
+      if (canPersistServiceSelections) {
+        if (!reloaded) {
+          throw new Error('Your profile was saved, but its service selections could not be reloaded for verification.');
+        }
+        const persistedDraft = makeDraft(reloaded.profile, user);
+        if (
+          !haveSameServiceIds(draft.categoryIds, persistedDraft.categoryIds)
+          || !haveSameServiceIds(draft.subcategoryIds, persistedDraft.subcategoryIds)
+        ) {
+          throw new Error('The saved service selections do not match the selections returned by your profile.');
+        }
+      }
       setEditing(false);
-      if (showSuccess) Alert.alert('Saved', 'Your worker profile has been updated.');
+      if (showSuccess) {
+        Alert.alert(
+          'Saved',
+          canPersistServiceSelections
+            ? 'Your worker profile has been updated.'
+            : 'Your profile has been updated. Service selections were left unchanged because the active service lists could not be confirmed.'
+        );
+      }
       return true;
     } catch (error) {
       const msg = getApiErrorMessage(error, 'Your profile could not be saved.');
@@ -589,6 +731,11 @@ export default function WorkerProfileScreen() {
   };
 
   const commitSubcategorySelections = async () => {
+    if (!canPersistServiceSelections) {
+      const message = 'Service selections were not saved because some active categories or subcategories could not be confirmed. Retry loading them before saving.';
+      setSubmitFeedback({ type: 'error', message });
+      return;
+    }
     setSavingServices(true);
     try {
       await api.put('/worker/verification/professional-details', {
@@ -596,7 +743,17 @@ export default function WorkerProfileScreen() {
         serviceCategoryIds: draft.categoryIds,
         serviceSubcategoryIds: draft.subcategoryIds,
       });
-      await loadProfile({ silent: true });
+      const reloaded = await loadProfile({ silent: true });
+      if (!reloaded) {
+        throw new Error('Your services were submitted, but the saved selections could not be reloaded for verification.');
+      }
+      const persistedDraft = makeDraft(reloaded.profile, user);
+      if (
+        !haveSameServiceIds(draft.categoryIds, persistedDraft.categoryIds)
+        || !haveSameServiceIds(draft.subcategoryIds, persistedDraft.subcategoryIds)
+      ) {
+        throw new Error('The saved service selections do not match the selections returned by your profile.');
+      }
       setEditingServices(false);
       Alert.alert('Services updated', 'Your service subcategories have been saved.');
     } catch (error) {
@@ -609,10 +766,10 @@ export default function WorkerProfileScreen() {
   };
 
   const saveSubcategorySelections = async () => {
-    if (savingServices || lockedForReview) return;
+    if (savingServices || lockedForReview || !canPersistServiceSelections) return;
     const savedIds = new Set(
       (profile?.serviceSubcategoryIds || [])
-        .map(s => (typeof s === 'string' ? s : s?._id || s?.id || ''))
+        .map(normalizeServiceId)
         .filter(Boolean)
     );
     const removedIds = [...savedIds].filter(id => !draft.subcategoryIds.includes(id));
@@ -1241,37 +1398,84 @@ export default function WorkerProfileScreen() {
 
         <Section title="Professional details" subtitle="Help customers understand the services and experience you offer." icon="briefcase-outline">
           <Text style={styles.fieldLabel}>Services offered</Text>
-          {editing ? (
-            <View style={styles.categoryGrid}>
-              {categories.map(category => (
-                <TouchableOpacity key={category.id} style={[styles.categoryChip, draft.categoryIds.includes(category.id) && styles.categoryChipSelected]} onPress={() => toggleDraftCategory(category.id)}>
-                  <Text style={[styles.categoryChipText, draft.categoryIds.includes(category.id) && styles.categoryChipTextSelected]}>{category.name}</Text>
-                </TouchableOpacity>
-              ))}
-              {!categories.length && <Text style={styles.helperText}>{categoryLoadError || 'No worker categories are available right now.'}</Text>}
-              <Text style={[styles.fieldLabel, { width: '100%', marginTop: 8 }]}>Specific services you provide</Text>
-              {subcategoriesLoading ? <ActivityIndicator size="small" color="#EA5800" /> : null}
-              {subcategoryLoadError ? <Text style={styles.helperText}>{subcategoryLoadError}</Text> : null}
-              {!subcategoriesLoading && !subcategoryLoadError && availableSubcategories.length === 0 ? (
-                <Text style={styles.helperText}>No active specific services are available under the selected categories.</Text>
-              ) : null}
-              {availableSubcategories.map(subcategory => {
-                const selected = draft.subcategoryIds.includes(subcategory.id);
-                return (
-                  <TouchableOpacity key={subcategory.id} style={[styles.categoryChip, selected && styles.categoryChipSelected]} onPress={() => toggleDraftSubcategory(subcategory.id)}>
-                    <Text style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>{subcategory.name}</Text>
-                  </TouchableOpacity>
-                );
-              })}
+          <ServiceCategoryPicker
+            categories={categories}
+            selectedCategoryIds={draft.categoryIds}
+            editable={canEditServiceSelections}
+            loading={categoriesLoading}
+            error={categoryLoadError}
+            onRetry={() => void retryCategories()}
+            onToggle={toggleDraftCategory}
+          />
+          {hasUnavailableSelectedCategories ? (
+            <Text style={[styles.helperText, { marginBottom: 8 }]}>
+              Some saved categories are not in the active list and have been preserved.
+            </Text>
+          ) : null}
+          <Text style={[styles.fieldLabel, { marginTop: 8 }]}>Specific services you provide</Text>
+          {subcategoriesLoading ? <ActivityIndicator size="small" color="#EA5800" /> : null}
+          {subcategoryLoadError ? (
+            <View style={{ marginBottom: 8 }}>
+              <Text style={styles.errorText}>{subcategoryLoadError}</Text>
+              <TouchableOpacity onPress={() => setSubcategoryReloadKey(value => value + 1)}>
+                <Text style={styles.retryText}>Retry loading services</Text>
+              </TouchableOpacity>
             </View>
+          ) : null}
+          {selectedCategories.length === 0 ? (
+            <Text style={styles.helperText}>Select a main category to choose its specific services.</Text>
           ) : (
-            <>
-              <Text style={styles.readOnlyValue}>{categoryNames}</Text>
-              <Text style={styles.helperText}>
-                Specific services: {availableSubcategories.filter(item => draft.subcategoryIds.includes(item.id)).map(item => item.name).join(', ') || 'None selected'}
-              </Text>
-            </>
+            selectedCategories.map(category => {
+              const childOptions = availableSubcategories.filter(option => option.categoryId === category.id);
+              return (
+                <View key={category.id} style={{ width: '100%', marginBottom: 8 }}>
+                  <Text style={styles.helperText}>{category.name}</Text>
+                  {childOptions.length > 0 ? (
+                    <View style={styles.categoryGrid}>
+                      {childOptions.map(subcategory => {
+                        const selected = draft.subcategoryIds.includes(subcategory.id);
+                        return (
+                          <TouchableOpacity
+                            key={subcategory.id}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: selected, disabled: !canEditServiceSelections || subcategoriesLoading || Boolean(subcategoryLoadError) }}
+                            disabled={!canEditServiceSelections || subcategoriesLoading || Boolean(subcategoryLoadError)}
+                            style={[styles.categoryChip, selected && styles.categoryChipSelected]}
+                            onPress={() => toggleDraftSubcategory(subcategory.id)}
+                          >
+                            <Ionicons
+                              name={selected ? 'checkbox' : 'square-outline'}
+                              size={14}
+                              color={selected ? '#FFFFFF' : '#64748B'}
+                              style={{ marginRight: 4 }}
+                            />
+                            <Text style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
+                              {subcategory.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  ) : !subcategoriesLoading && !subcategoryLoadError ? (
+                    <Text style={styles.helperText}>No active subcategories under {category.name}.</Text>
+                  ) : null}
+                </View>
+              );
+            })
           )}
+          {hasUnavailableSelectedSubcategories ? (
+            <Text style={[styles.helperText, { marginBottom: 8 }]}>
+              Some saved specific services are unavailable in the active list and have been preserved.
+            </Text>
+          ) : null}
+          {!subcategorySelectionsValid && !hasUnavailableSelectedSubcategories ? (
+            <Text style={[styles.errorText, { marginBottom: 8 }]}>
+              Each selected specific service must belong to a selected main category.
+            </Text>
+          ) : null}
+          <Text style={styles.helperText}>
+            Specific services: {availableSubcategories.filter(item => draft.subcategoryIds.includes(item.id)).map(item => item.name).join(', ') || 'None selected'}
+          </Text>
           {field('Skills (comma separated)', 'skills', { placeholder: 'Repairs, installation, maintenance' })}
           {field('Years of experience', 'yearsOfExperience', { keyboardType: 'numeric', placeholder: 'e.g. 5' })}
           {field('Hourly rate (₹)', 'hourlyRate', { keyboardType: 'numeric', placeholder: 'e.g. 350' })}
@@ -1282,7 +1486,7 @@ export default function WorkerProfileScreen() {
 
         <Section
           title="My Services & Subcategories"
-          subtitle="Choose which active subcategories you offer under your assigned categories."
+          subtitle="Choose your main service categories and the active subcategories you offer."
           icon="list-outline"
         >
           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginBottom: 10 }}>
@@ -1293,7 +1497,7 @@ export default function WorkerProfileScreen() {
                 onPress={() => setEditingServices(true)}
               >
                 <Ionicons name="create-outline" size={16} color="#1E293B" />
-                <Text style={styles.secondaryButtonText}>Edit Services</Text>
+                <Text style={styles.secondaryButtonText}>{draft.categoryIds.length ? 'Edit Services' : 'Choose Services'}</Text>
               </TouchableOpacity>
             ) : (
               <>
@@ -1301,20 +1505,20 @@ export default function WorkerProfileScreen() {
                   style={styles.secondaryButton}
                   disabled={savingServices}
                   onPress={() => {
-                    const restored = [...new Set(
-                      (profile?.serviceSubcategoryIds || [])
-                        .map(s => (typeof s === 'string' ? s : s?._id || s?.id || ''))
-                        .filter(Boolean)
-                    )];
-                    setDraft(current => ({ ...current, subcategoryIds: restored }));
+                    const restored = makeDraft(profile, user);
+                    setDraft(current => ({
+                      ...current,
+                      categoryIds: restored.categoryIds,
+                      subcategoryIds: restored.subcategoryIds,
+                    }));
                     setEditingServices(false);
                   }}
                 >
                   <Text style={styles.secondaryButtonText}>Cancel</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[styles.uploadButton, savingServices && styles.disabledButton]}
-                  disabled={savingServices}
+                  style={[styles.uploadButton, (savingServices || !canPersistServiceSelections) && styles.disabledButton]}
+                  disabled={savingServices || !canPersistServiceSelections}
                   onPress={() => void saveSubcategorySelections()}
                 >
                   {savingServices ? <ActivityIndicator size="small" color="#fff" /> : <Ionicons name="checkmark-outline" size={16} color="#fff" />}
@@ -1324,12 +1528,40 @@ export default function WorkerProfileScreen() {
             )}
           </View>
 
-          {categories.filter(c => draft.categoryIds.includes(c.id)).length === 0 ? (
-            <Text style={styles.helperText}>No main categories assigned yet.</Text>
+          <Text style={styles.fieldLabel}>Main service categories</Text>
+          <ServiceCategoryPicker
+            categories={categories}
+            selectedCategoryIds={draft.categoryIds}
+            editable={canEditServiceSelections}
+            loading={categoriesLoading}
+            error={categoryLoadError}
+            onRetry={() => void retryCategories()}
+            onToggle={toggleDraftCategory}
+          />
+          {hasUnavailableSelectedCategories ? (
+            <Text style={[styles.helperText, { marginBottom: 10 }]}>
+              Some saved categories are not in the active list and are being preserved. Service selections cannot be saved until they are resolved.
+            </Text>
+          ) : null}
+          {subcategoriesLoading ? <ActivityIndicator size="small" color="#EA5800" /> : null}
+          {subcategoryLoadError ? (
+            <View style={{ marginBottom: 10 }}>
+              <Text style={styles.errorText}>{subcategoryLoadError}</Text>
+              <TouchableOpacity onPress={() => setSubcategoryReloadKey(value => value + 1)}>
+                <Text style={styles.retryText}>Retry loading services</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {hasUnavailableSelectedSubcategories ? (
+            <Text style={[styles.helperText, { marginBottom: 10 }]}>
+              Some previously saved services are not in the active list and are being preserved. Service selections cannot be saved until the list is available or the old assignments are resolved.
+            </Text>
+          ) : null}
+
+          {selectedCategories.length === 0 ? (
+            <Text style={styles.helperText}>No main categories assigned yet. Choose one or more above to see available services.</Text>
           ) : (
-            categories
-              .filter(c => draft.categoryIds.includes(c.id))
-              .map(category => {
+            selectedCategories.map(category => {
                 const isExpanded = expandedCategoryIds[category.id] !== false;
                 const catSubs = availableSubcategories.filter(s => s.categoryId === category.id);
                 const selectedCount = catSubs.filter(s => draft.subcategoryIds.includes(s.id)).length;
@@ -1352,19 +1584,21 @@ export default function WorkerProfileScreen() {
                     </TouchableOpacity>
                     {isExpanded ? (
                       <View style={[styles.categoryGrid, { marginTop: 8 }]}>
-                        {catSubs.length === 0 ? (
+                        {subcategoriesLoading ? (
+                          <ActivityIndicator size="small" color="#EA5800" />
+                        ) : catSubs.length === 0 && !subcategoryLoadError ? (
                           <Text style={styles.helperText}>No active subcategories under {category.name}.</Text>
-                        ) : (
+                        ) : catSubs.length > 0 ? (
                           catSubs.map(sub => {
                             const selected = draft.subcategoryIds.includes(sub.id);
                             return (
                               <TouchableOpacity
                                 key={sub.id}
-                                disabled={!editingServices || lockedForReview}
+                                disabled={!canEditServiceSelections || subcategoriesLoading || Boolean(subcategoryLoadError)}
                                 style={[
                                   styles.categoryChip,
                                   selected && styles.categoryChipSelected,
-                                  !editingServices && !selected && { opacity: 0.65 },
+                                  !canEditServiceSelections && !selected && { opacity: 0.65 },
                                 ]}
                                 onPress={() => toggleDraftSubcategory(sub.id)}
                               >
@@ -1380,6 +1614,8 @@ export default function WorkerProfileScreen() {
                               </TouchableOpacity>
                             );
                           })
+                        ) : (
+                          <Text style={styles.helperText}>Could not load active services. Retry loading them above.</Text>
                         )}
                       </View>
                     ) : null}

@@ -11,7 +11,7 @@ const normalizeName = (name) => name.trim().replace(/\s+/g, ' ');
 const isActiveCategory = (category) =>
     category &&
     category.status === 'ACTIVE' &&
-    category.isActive !== false &&
+    category.isActive === true &&
     !category.deletedAt;
 
 const slugify = (value) =>

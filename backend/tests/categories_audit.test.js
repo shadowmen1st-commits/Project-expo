@@ -9,7 +9,6 @@ import { startReplicaSetTestEnvironment, stopTestEnvironment, createTestApp } fr
 import { createCustomer, createApprovedWorker, createAdmin, createPricingConfiguration, createCommissionRule, authHeaderFor } from './helpers/testFixtures.js';
 import { seedClientCategories, CLIENT_SERVICE_CATEGORIES } from '../src/seed/seedClientCategories.js';
 import { seedEmergencyContacts, OFFICIAL_EMERGENCY_CONTACTS } from '../src/seed/seedEmergencyContacts.js';
-import { migrateServiceSubcategories } from '../src/scripts/migrateServiceSubcategories.js';
 import WorkerProfile from '../src/models/WorkerProfile.js';
 import ServiceCategory from '../src/models/ServiceCategory.js';
 import ServiceSubcategory from '../src/models/ServiceSubcategory.js';
@@ -42,7 +41,6 @@ async function main() {
         await createCommissionRule({ adminId: admin._id });
 
         await seedClientCategories();
-        await migrateServiceSubcategories();
         await seedEmergencyContacts();
 
         const seededCats = await ServiceCategory.find({ slug: { $in: CLIENT_SERVICE_CATEGORIES.map((c) => c.slug) } });
@@ -74,6 +72,29 @@ async function main() {
                 assert.equal(found.isActive, true);
                 assert.ok(Array.isArray(found.subcategories) && found.subcategories.length === reqCat.subcategories.length);
             }
+        });
+
+        await test('GET /api/v1/categories excludes inactive categories', async () => {
+            const inactive = await ServiceCategory.create({
+                name: 'Inactive Audit Category',
+                slug: 'inactive-audit-category',
+                description: 'Must not appear in public results.',
+                status: 'INACTIVE',
+                isActive: false,
+            });
+            const response = await request(app).get('/api/v1/categories');
+            assert.equal(response.status, 200);
+            assert.ok(!response.body.categories.some(category => String(category._id) === String(inactive._id)));
+        });
+
+        await test('GET /api/v1/categories/:categoryId/subcategories returns seeded active subcategories', async () => {
+            const category = publicCats.find(item => item.slug === CLIENT_SERVICE_CATEGORIES[0].slug);
+            const response = await request(app).get(`/api/v1/categories/${category._id}/subcategories`);
+            assert.equal(response.status, 200);
+            assert.deepEqual(
+                response.body.subcategories.map(subcategory => subcategory.name).sort(),
+                CLIENT_SERVICE_CATEGORIES[0].subcategories.map(subcategory => subcategory.name).sort()
+            );
         });
 
         await test('GET /api/v1/emergency-contacts returns all 4 required emergency categories', async () => {
@@ -168,6 +189,14 @@ async function main() {
                 assert.equal(String(bookingDoc.serviceCategoryId), String(catDoc._id));
             });
         }
+
+        await test('GET /api/v1/categories does not seed an empty database', async () => {
+            await ServiceCategory.deleteMany({});
+            const response = await request(app).get('/api/v1/categories');
+            assert.equal(response.status, 200);
+            assert.deepEqual(response.body.categories, []);
+            assert.equal(await ServiceCategory.countDocuments(), 0);
+        });
     } finally {
         await stopTestEnvironment();
     }

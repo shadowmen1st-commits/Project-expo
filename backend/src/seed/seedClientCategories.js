@@ -1,6 +1,7 @@
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import ServiceCategory from '../models/ServiceCategory.js';
+import ServiceSubcategory from '../models/ServiceSubcategory.js';
 
 dotenv.config();
 
@@ -144,6 +145,25 @@ export async function seedClientCategories() {
             },
             { upsert: true, new: true, setDefaultsOnInsert: true }
         );
+        for (const subcategory of cat.subcategories) {
+            const name = subcategory.name.trim().replace(/\s+/g, ' ');
+            await ServiceSubcategory.updateOne(
+                { categoryId: doc._id, normalizedName: name.toLowerCase() },
+                {
+                    $setOnInsert: {
+                        categoryId: doc._id,
+                        name,
+                        normalizedName: name.toLowerCase(),
+                        slug: subcategory.slug,
+                        description: subcategory.description,
+                        status: 'ACTIVE',
+                        isActive: true,
+                        deletedAt: null,
+                    },
+                },
+                { upsert: true }
+            );
+        }
         results.push({ slug: doc.slug, id: String(doc._id), subcategoriesCount: doc.subcategories?.length || 0 });
     }
     return results;
