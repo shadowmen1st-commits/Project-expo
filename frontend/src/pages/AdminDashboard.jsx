@@ -148,8 +148,8 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             setZoomScale(1);
             setRotateDeg(0);
             if (!activePreviewDoc?._id) return;
-            if (user?.role !== 'SUPER_ADMIN') {
-                setDocumentPreviewError('Private document previews are restricted to Super Admins.');
+            if (user?.role !== 'ADMIN') {
+                setDocumentPreviewError('Private document previews are restricted to Admins.');
                 return;
             }
             setDocumentPreviewLoading(true);

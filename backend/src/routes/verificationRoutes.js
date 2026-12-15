@@ -62,17 +62,17 @@ router.get('/worker/verification/documents/:documentId/access', authMiddleware, 
 router.get('/worker/verification/documents/file/:documentId', authMiddleware, getDocumentAccess);
 
 // Admin verification routes
-router.get('/admin/worker-verifications/documents/:documentId/access', authMiddleware, requirePermission('workerVerification.viewDocuments'), requireRole('SUPER_ADMIN'), getAdminDocumentAccess);
+router.get('/admin/worker-verifications/documents/:documentId/access', authMiddleware, requirePermission('workerVerification.viewDocuments'), requireRole('ADMIN'), getAdminDocumentAccess);
 router.get('/admin/worker-verifications', authMiddleware, requirePermission('workerVerification.read'), getAdminWorkerVerifications);
 router.get('/admin/worker-verifications/:submissionId', authMiddleware, requirePermission('workerVerification.read'), getAdminWorkerVerificationDetail);
 router.post('/admin/worker-verifications/:submissionId/start-review', authMiddleware, requirePermission('workerVerification.review'), startReview);
 router.post('/admin/worker-verifications/:submissionId/documents/:documentId/approve', authMiddleware, requirePermission('workerVerification.review'), approveDocument);
 router.post('/admin/worker-verifications/:submissionId/documents/:documentId/request-changes', authMiddleware, requirePermission('workerVerification.requestChanges'), requestDocumentChanges);
 router.post('/admin/worker-verifications/:submissionId/documents/:documentId/reject', authMiddleware, requirePermission('workerVerification.reject'), rejectDocument);
-router.post('/admin/worker-verifications/:submissionId/request-changes', authMiddleware, requirePermission('workerVerification.requestChanges'), requireRole('SUPER_ADMIN'), requestChangesSubmission);
-router.post('/admin/worker-verifications/:submissionId/approve', authMiddleware, requirePermission('workerVerification.approve'), requireRole('SUPER_ADMIN'), approveSubmission);
-router.post('/admin/worker-verifications/:submissionId/reject', authMiddleware, requirePermission('workerVerification.reject'), requireRole('SUPER_ADMIN'), rejectSubmission);
+router.post('/admin/worker-verifications/:submissionId/request-changes', authMiddleware, requirePermission('workerVerification.requestChanges'), requireRole('ADMIN'), requestChangesSubmission);
+router.post('/admin/worker-verifications/:submissionId/approve', authMiddleware, requirePermission('workerVerification.approve'), requireRole('ADMIN'), approveSubmission);
+router.post('/admin/worker-verifications/:submissionId/reject', authMiddleware, requirePermission('workerVerification.reject'), requireRole('ADMIN'), rejectSubmission);
 router.post('/admin/workers/:workerId/suspend', authMiddleware, requirePermission('workerVerification.suspend'), suspendWorker);
-router.post('/admin/workers/:workerId/restore', authMiddleware, requirePermission('workerVerification.approve'), requireRole('SUPER_ADMIN'), restoreWorker);
+router.post('/admin/workers/:workerId/restore', authMiddleware, requirePermission('workerVerification.approve'), requireRole('ADMIN'), restoreWorker);
 
 export default router;
