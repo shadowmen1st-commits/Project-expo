@@ -4,6 +4,8 @@ import fs from 'fs';
 import path from 'path';
 import User from '../models/User.js';
 import WorkerProfile from '../models/WorkerProfile.js';
+import VerificationDocument from '../models/VerificationDocument.js';
+import VerificationSubmission from '../models/VerificationSubmission.js';
 import CompanyProfile from '../models/CompanyProfile.js';
 import Job from '../models/Job.js';
 import JobApplication from '../models/JobApplication.js';
@@ -19,6 +21,7 @@ import { validateFileBuffer } from '../utils/fileValidator.js';
 import { isValidCategory, isValidCategoryAndTitle } from '../config/jobCategories.js';
 import { hashPassword, comparePassword } from '../utils/authUtils.js';
 import { issueSession, setSessionCookies, safeUser } from './authController.js';
+import { getWorkerVerificationStages, isWorkerFullyVerified } from '../utils/workerVerificationStages.js';
 
 // Helper for data validation
 const validatePassword = (p) => {
@@ -724,6 +727,172 @@ export const getCompanyWorkers = async (req, res, next) => {
     }
 };
 
+export const getCompanyWorkerVerifications = async (req, res, next) => {
+    try {
+        const profiles = await WorkerProfile.find({
+            companyId: req.user.userId,
+            driverType: 'AGENCY',
+        }).populate('userId', 'name email phone status profileImage').sort({ createdAt: -1 });
+
+        const verifications = await Promise.all(profiles.filter(profile => profile.userId).map(async (profile) => {
+            const documents = await VerificationDocument.find({ workerId: profile.userId._id, isCurrent: true })
+                .select('documentType documentNumberLast4 verificationStatus reviewReasonCode reviewComment expiryDate issueDate frontFileId backFileId fileMimeType backFileMimeType uploadedAt');
+            return {
+                worker: {
+                    id: profile.userId._id,
+                    name: profile.fullName || profile.userId.name,
+                    email: profile.userId.email,
+                    phone: profile.phone || profile.userId.phone,
+                    profileImage: profile.userId.profileImage,
+                    driverType: profile.driverType,
+                    verificationStatus: profile.verificationStatus,
+                    ...getWorkerVerificationStages(profile),
+                    rejectionReason: profile.rejectionReason,
+                    submittedAt: profile.submittedAt,
+                },
+                documents: documents.map(document => ({
+                    id: document._id,
+                    documentType: document.documentType,
+                    documentNumberLast4: document.documentNumberLast4,
+                    verificationStatus: document.verificationStatus,
+                    reviewReasonCode: document.reviewReasonCode,
+                    reviewComment: document.reviewComment,
+                    expiryDate: document.expiryDate,
+                    issueDate: document.issueDate,
+                    hasFront: Boolean(document.frontFileId),
+                    hasBack: Boolean(document.backFileId),
+                    fileMimeType: document.fileMimeType,
+                    backFileMimeType: document.backFileMimeType,
+                    uploadedAt: document.uploadedAt,
+                })),
+            };
+        }));
+
+        return res.status(200).json({ success: true, data: verifications });
+    } catch (error) {
+        return next(error);
+    }
+};
+
+export const decideCompanyWorkerVerification = async (req, res, next) => {
+    try {
+        const { workerId, decision } = req.params;
+        const normalizedDecision = decision?.toUpperCase();
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+
+        if (!['APPROVE', 'REJECT'].includes(normalizedDecision)) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_DECISION', message: 'Choose approve or reject.' });
+        }
+        if (!mongoose.Types.ObjectId.isValid(workerId)) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_WORKER_ID', message: 'Invalid worker ID.' });
+        }
+        if (normalizedDecision === 'REJECT' && (!reason || reason.length > 1000)) {
+            return res.status(400).json({ success: false, errorCode: 'REJECTION_REASON_REQUIRED', message: 'A rejection reason of at most 1000 characters is required.' });
+        }
+
+        const profile = await WorkerProfile.findOne({
+            userId: workerId,
+            companyId: req.user.userId,
+            driverType: 'AGENCY',
+        });
+        if (!profile) {
+            return res.status(404).json({ success: false, errorCode: 'WORKER_NOT_FOUND', message: 'This worker is not linked to your agency.' });
+        }
+        if (!profile.latestSubmissionId || !['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'].includes(profile.verificationStatus)) {
+            return res.status(409).json({ success: false, errorCode: 'WORKER_NOT_READY_FOR_AGENCY_REVIEW', message: 'The worker must submit their verification documents before agency review.' });
+        }
+        if (profile.agencyVerificationStatus && profile.agencyVerificationStatus !== 'PENDING') {
+            return res.status(409).json({ success: false, errorCode: 'AGENCY_REVIEW_ALREADY_DECIDED', message: 'This agency review is already complete. The worker must resubmit verification to request another review.' });
+        }
+
+        const pendingSubmission = await VerificationSubmission.exists({
+            _id: profile.latestSubmissionId,
+            workerId,
+            status: { $in: ['PENDING_APPROVAL', 'UNDER_REVIEW', 'PENDING', 'SUBMITTED'] },
+        });
+        if (!pendingSubmission) {
+            return res.status(409).json({ success: false, errorCode: 'SUBMISSION_NOT_PENDING', message: 'The worker does not have a pending verification submission.' });
+        }
+
+        const now = new Date();
+        const update = normalizedDecision === 'APPROVE'
+            ? {
+                agencyVerificationStatus: 'APPROVED',
+                agencyVerifiedAt: now,
+                agencyVerifiedBy: req.user.userId,
+                agencyRejectionReason: undefined,
+            }
+            : {
+                agencyVerificationStatus: 'REJECTED',
+                agencyVerifiedAt: now,
+                agencyVerifiedBy: req.user.userId,
+                agencyRejectionReason: reason,
+                verificationStatus: 'REJECTED',
+                rejectionReason: reason,
+                rejectedAt: now,
+                verificationBadge: false,
+                isPubliclyVisible: false,
+                isOnline: false,
+            };
+        const updatedProfile = await WorkerProfile.findOneAndUpdate(
+            {
+                _id: profile._id,
+                companyId: req.user.userId,
+                driverType: 'AGENCY',
+                agencyVerificationStatus: { $in: [null, 'PENDING'] },
+                superAdminVerificationStatus: { $in: [null, 'PENDING'] },
+                latestSubmissionId: profile.latestSubmissionId,
+                verificationStatus: { $in: ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'] },
+            },
+            { $set: update },
+            { new: true, runValidators: true },
+        );
+        if (!updatedProfile) {
+            return res.status(409).json({ success: false, errorCode: 'VERIFICATION_STATE_CHANGED', message: 'The worker verification state changed. Refresh and try again.' });
+        }
+
+        if (normalizedDecision === 'REJECT') {
+            await VerificationSubmission.updateOne(
+                { _id: profile.latestSubmissionId, workerId, status: { $in: ['PENDING_APPROVAL', 'UNDER_REVIEW', 'PENDING', 'SUBMITTED'] } },
+                { $set: { status: 'REJECTED', finalComment: reason, finalReasonCode: 'AGENCY_REJECTION', finalDecisionAt: now, reviewedBy: req.user.userId } },
+            );
+        }
+
+        await AuditLog.create({
+            actor: req.user.userId,
+            action: `AGENCY_WORKER_VERIFY_${normalizedDecision === 'APPROVE' ? 'APPROVED' : 'REJECTED'}`,
+            resourceType: 'WorkerProfile',
+            resourceId: profile._id.toString(),
+            beforeSnapshot: { agencyVerificationStatus: profile.agencyVerificationStatus || 'PENDING' },
+            afterSnapshot: { agencyVerificationStatus: updatedProfile.agencyVerificationStatus, agencyRejectionReason: updatedProfile.agencyRejectionReason },
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+            requestId: req.requestId,
+        });
+        await Notification.create({
+            recipientId: workerId,
+            title: normalizedDecision === 'APPROVE' ? 'Agency verification approved' : 'Agency verification rejected',
+            message: normalizedDecision === 'APPROVE'
+                ? 'Your agency approved your worker profile. Super Admin review is still required before you can work.'
+                : `Your agency rejected your worker profile: ${reason}`,
+            type: normalizedDecision === 'APPROVE' ? 'SUCCESS' : 'WARNING',
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: normalizedDecision === 'APPROVE' ? 'Agency verification approved.' : 'Agency verification rejected.',
+            data: {
+                workerId,
+                agencyVerificationStatus: updatedProfile.agencyVerificationStatus,
+                superAdminVerificationStatus: updatedProfile.superAdminVerificationStatus || 'PENDING',
+                verificationStatus: updatedProfile.verificationStatus,
+            },
+        });
+    } catch (error) {
+        return next(error);
+    }
+};
+
 export const createCompanyWorker = async (req, res, next) => {
     try {
         const { name, email, phone, category, skills, hourlyRate, experienceYears } = req.body;
@@ -1104,6 +1273,15 @@ export const assignWorkers = async (req, res, next) => {
                     success: false,
                     errorCode: 'WORKER_NOT_AUTHORIZED',
                     message: `Worker ${worker?.name || workerIdStr} is inactive or not available.`
+                });
+            }
+            const workerProfile = await WorkerProfile.findOne({ userId: workerIdStr })
+                .select('verificationStatus driverType agencyVerificationStatus superAdminVerificationStatus');
+            if (!isWorkerFullyVerified(workerProfile)) {
+                return res.status(403).json({
+                    success: false,
+                    errorCode: 'WORKER_VERIFICATION_REQUIRED',
+                    message: `Worker ${worker.name} must complete all verification stages before assignment.`,
                 });
             }
 

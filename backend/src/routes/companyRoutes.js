@@ -16,6 +16,8 @@ import {
     getCompanyApplications,
     updateApplicationStatus,
     getCompanyWorkers,
+    getCompanyWorkerVerifications,
+    decideCompanyWorkerVerification,
     createCompanyWorker,
     getCompanyTeams,
     createCompanyTeam,
@@ -41,6 +43,7 @@ import {
     submitCompanyVerification
 } from '../controllers/companyController.js';
 import { viewCompanyVerificationDocument } from '../controllers/adminController.js';
+import { getCompanyWorkerDocumentAccess } from '../controllers/verificationController.js';
 import { requireVerifiedCompany } from '../middleware/requireVerifiedCompany.js';
 import multer from 'multer';
 
@@ -85,6 +88,9 @@ router.patch('/applications/:id/:status', authMiddleware, requireCompanyRole, re
 
 // Workers
 router.get('/workers', authMiddleware, requireCompanyRole, getCompanyWorkers);
+router.get('/worker-verifications', authMiddleware, requireCompanyRole, requireVerifiedCompany, getCompanyWorkerVerifications);
+router.get('/worker-verifications/documents/:documentId/access', authMiddleware, requireCompanyRole, requireVerifiedCompany, getCompanyWorkerDocumentAccess);
+router.post('/worker-verifications/:workerId/:decision', authMiddleware, requireCompanyRole, requireVerifiedCompany, decideCompanyWorkerVerification);
 router.post('/workers', authMiddleware, requireCompanyRole, requireVerifiedCompany, createCompanyWorker);
 router.post('/workers/create', authMiddleware, requireCompanyRole, requireVerifiedCompany, createCompanyWorker);
 router.post('/workers/invite', authMiddleware, requireCompanyRole, requireVerifiedCompany, createCompanyWorker);

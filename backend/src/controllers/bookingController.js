@@ -27,6 +27,7 @@ import ServiceSubcategory from '../models/ServiceSubcategory.js';
 import { getWorkerServiceCategoryIds } from '../utils/workerServiceCategories.js';
 import { checkPlatformServiceArea, PLATFORM_SERVICE_AREA } from '../config/serviceArea.js';
 import { toSafeBookingDTO } from '../utils/dto.js';
+import { fullyVerifiedWorkerMongoFilter, isWorkerFullyVerified } from '../utils/workerVerificationStages.js';
 import {
     getSettledIncrementalChargePaise,
     isInitialPaymentSettled,
@@ -510,7 +511,7 @@ export const createBooking = async (req, res, next) => {
 
         // Validate Worker Verification status & visibility
         const workerProfile = await WorkerProfile.findOne({ userId: workerId });
-        if (!workerProfile || workerProfile.verificationStatus !== 'APPROVED' || workerProfile.isPubliclyVisible === false) {
+        if (!isWorkerFullyVerified(workerProfile) || workerProfile.isPubliclyVisible === false) {
             res.status(400).json({
                 statusCode: 400,
                 errorCode: 'WORKER_NOT_AVAILABLE',
@@ -1132,6 +1133,7 @@ export const createCustomWork = async (req, res, next) => {
             const matchingWorkers = await WorkerProfile.find({
                 verificationStatus: 'APPROVED',
                 isPubliclyVisible: true,
+                $and: [fullyVerifiedWorkerMongoFilter()],
                 $or: [
                     { serviceCategoryIds: serviceCat._id },
                     { serviceCategoryIds: { $size: 0 } },
@@ -1226,8 +1228,10 @@ export const getWorkerBookings = async (req, res, next) => {
         if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
             query = {};
         } else {
-            const wp = await WorkerProfile.findOne({ userId: user.userId }).select('verificationStatus serviceCategoryIds').lean();
-            const isApproved = wp?.verificationStatus === 'APPROVED';
+            const wp = await WorkerProfile.findOne({ userId: user.userId })
+                .select('verificationStatus serviceCategoryIds driverType agencyVerificationStatus superAdminVerificationStatus')
+                .lean();
+            const isApproved = isWorkerFullyVerified(wp);
             const catIds = Array.isArray(wp?.serviceCategoryIds) ? wp.serviceCategoryIds : [];
 
             if (isApproved) {
@@ -1609,8 +1613,10 @@ export const getBookingDetails = async (req, res, next) => {
         const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
         let isMatchingOpenWorker = false;
         if (!isCustomer && !isWorker && !isAdmin && booking.isCustomWork && !booking.workerId && booking.bookingStatus === 'REQUESTED' && user?.role === 'WORKER') {
-            const wp = await WorkerProfile.findOne({ userId: user.userId }).select('verificationStatus serviceCategoryIds').lean();
-            if (wp?.verificationStatus === 'APPROVED') {
+            const wp = await WorkerProfile.findOne({ userId: user.userId })
+                .select('verificationStatus serviceCategoryIds driverType agencyVerificationStatus superAdminVerificationStatus')
+                .lean();
+            if (isWorkerFullyVerified(wp)) {
                 const catIds = (wp.serviceCategoryIds || []).map(String);
                 const targetCatId = String(booking.serviceCategoryId?._id || booking.serviceCategoryId);
                 isMatchingOpenWorker = catIds.length === 0 || catIds.includes(targetCatId);
@@ -1993,7 +1999,7 @@ export const acceptBooking = async (req, res, next) => {
     try {
         const { id } = req.params;
         const workerProfile = await WorkerProfile.findOne({ userId: req.user.userId });
-        if (!workerProfile || workerProfile.verificationStatus !== 'APPROVED') {
+        if (!isWorkerFullyVerified(workerProfile)) {
             return res.status(403).json({
                 statusCode: 403,
                 errorCode: 'KYC_NOT_APPROVED',
@@ -2105,7 +2111,7 @@ export const markEnRoute = async (req, res, next) => {
     try {
         const { id } = req.params;
         const workerProfile = await WorkerProfile.findOne({ userId: req.user.userId });
-        if (!workerProfile || workerProfile.verificationStatus !== 'APPROVED') {
+        if (!isWorkerFullyVerified(workerProfile)) {
             return res.status(403).json({
                 statusCode: 403,
                 errorCode: 'KYC_NOT_APPROVED',
@@ -2133,7 +2139,7 @@ export const startBooking = async (req, res, next) => {
     try {
         const { id } = req.params;
         const workerProfile = await WorkerProfile.findOne({ userId: req.user.userId });
-        if (!workerProfile || workerProfile.verificationStatus !== 'APPROVED') {
+        if (!isWorkerFullyVerified(workerProfile)) {
             return res.status(403).json({
                 statusCode: 403,
                 errorCode: 'KYC_NOT_APPROVED',
@@ -2161,7 +2167,7 @@ export const requestCompletion = async (req, res, next) => {
     try {
         const { id } = req.params;
         const workerProfile = await WorkerProfile.findOne({ userId: req.user.userId });
-        if (!workerProfile || workerProfile.verificationStatus !== 'APPROVED') {
+        if (!isWorkerFullyVerified(workerProfile)) {
             return res.status(403).json({
                 statusCode: 403,
                 errorCode: 'KYC_NOT_APPROVED',

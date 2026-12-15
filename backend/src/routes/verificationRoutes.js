@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { authMiddleware } from '../middleware/auth.js';
-import { requirePermission } from '../middleware/rbac.js';
+import { requirePermission, requireRole } from '../middleware/rbac.js';
 import {
     getVerificationStatus,
     saveProfileDraft,
@@ -69,10 +69,10 @@ router.post('/admin/worker-verifications/:submissionId/start-review', authMiddle
 router.post('/admin/worker-verifications/:submissionId/documents/:documentId/approve', authMiddleware, requirePermission('workerVerification.review'), approveDocument);
 router.post('/admin/worker-verifications/:submissionId/documents/:documentId/request-changes', authMiddleware, requirePermission('workerVerification.requestChanges'), requestDocumentChanges);
 router.post('/admin/worker-verifications/:submissionId/documents/:documentId/reject', authMiddleware, requirePermission('workerVerification.reject'), rejectDocument);
-router.post('/admin/worker-verifications/:submissionId/request-changes', authMiddleware, requirePermission('workerVerification.requestChanges'), requestChangesSubmission);
-router.post('/admin/worker-verifications/:submissionId/approve', authMiddleware, requirePermission('workerVerification.approve'), approveSubmission);
-router.post('/admin/worker-verifications/:submissionId/reject', authMiddleware, requirePermission('workerVerification.reject'), rejectSubmission);
+router.post('/admin/worker-verifications/:submissionId/request-changes', authMiddleware, requirePermission('workerVerification.requestChanges'), requireRole('SUPER_ADMIN'), requestChangesSubmission);
+router.post('/admin/worker-verifications/:submissionId/approve', authMiddleware, requirePermission('workerVerification.approve'), requireRole('SUPER_ADMIN'), approveSubmission);
+router.post('/admin/worker-verifications/:submissionId/reject', authMiddleware, requirePermission('workerVerification.reject'), requireRole('SUPER_ADMIN'), rejectSubmission);
 router.post('/admin/workers/:workerId/suspend', authMiddleware, requirePermission('workerVerification.suspend'), suspendWorker);
-router.post('/admin/workers/:workerId/restore', authMiddleware, requirePermission('workerVerification.approve'), restoreWorker);
+router.post('/admin/workers/:workerId/restore', authMiddleware, requirePermission('workerVerification.approve'), requireRole('SUPER_ADMIN'), restoreWorker);
 
 export default router;

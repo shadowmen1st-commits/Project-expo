@@ -33,6 +33,7 @@ import {
 import SearchableSelect from '../components/SearchableSelect';
 import { CATEGORY_LIST, getJobTitlesForCategory, isValidCategoryAndTitle } from '../config/jobCategories';
 import UserProfileModal from '../components/UserProfileModal';
+import AgencyWorkerVerificationPanel from '../components/AgencyWorkerVerificationPanel';
 
 export default function CompanyDashboard() {
     const { user, logout } = useAuth();
@@ -1153,6 +1154,8 @@ export default function CompanyDashboard() {
                                                     {workerEmail && (
                                                         <p className="text-xs text-[#6B7280] truncate">{workerEmail}</p>
                                                     )}
+
+                                                    {activeTab === 'worker-verification' && <AgencyWorkerVerificationPanel />}
                                                     {workerPhone && (
                                                         <p className="text-xs text-[#6B7280]">{workerPhone}</p>
                                                     )}

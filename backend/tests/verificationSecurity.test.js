@@ -75,6 +75,15 @@ async function main() {
             status: 'ACTIVE'
         });
 
+        const superAdminUser = await User.create({
+            name: 'Super Admin',
+            email: 'superadmin@test.local',
+            phone: '9998883335',
+            passwordHash: await hashPassword('SuperAdminPass123'),
+            role: 'SUPER_ADMIN',
+            status: 'ACTIVE'
+        });
+
         // Another Worker
         const otherWorkerUser = await User.create({
             name: 'Charlie Worker',
@@ -94,6 +103,9 @@ async function main() {
 
         const adminAgent = request.agent(app);
         await adminAgent.post('/api/auth/login').send({ email: adminUser.email, password: 'AdminPass123' });
+
+        const superAdminAgent = request.agent(app);
+        await superAdminAgent.post('/api/auth/login').send({ email: superAdminUser.email, password: 'SuperAdminPass123' });
 
         const otherWorkerAgent = request.agent(app);
         await otherWorkerAgent.post('/api/auth/login').send({ email: otherWorkerUser.email, password: 'CharliePass123' });
@@ -232,7 +244,7 @@ async function main() {
 
             const res = await workerAgent.post(`/api/v1/bookings/${mockBooking._id}/accept`);
             assert.equal(res.status, 403);
-            assert.equal(res.body.errorCode, 'UNAUTHORIZED');
+            assert.equal(res.body.errorCode, 'KYC_NOT_APPROVED');
         });
 
         // 11. Worker in INCOMPLETE_PROFILE status cannot request payout
@@ -330,7 +342,9 @@ async function main() {
         await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/documents/${aadhaarDocId}/approve`);
         await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/documents/${proofDocId}/approve`);
         await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/documents/${panDocId}/approve`);
-        await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/approve`);
+        const forbiddenApproval = await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/approve`);
+        assert.equal(forbiddenApproval.status, 403);
+        await superAdminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/approve`);
 
         // 16. Approved worker is searchable
         await test('approved worker appears in search results', async () => {

@@ -5,6 +5,43 @@ import VerificationReviewEvent from '../models/VerificationReviewEvent.js';
 import User from '../models/User.js';
 import AuditLog from '../models/AuditLog.js';
 import Notification from '../models/Notification.js';
+import { getWorkerVerificationStages, isAwaitingSuperAdminReview } from '../utils/workerVerificationStages.js';
+
+const getSubmissionProfile = async (submission) => (
+    WorkerProfile.findOne({ userId: submission.workerId })
+);
+
+const ensureSuperAdminReviewable = async (submission, res) => {
+    const profile = await getSubmissionProfile(submission);
+    if (!profile) {
+        res.status(404).json({ success: false, message: 'Worker profile not found.' });
+        return null;
+    }
+    if (profile.latestSubmissionId?.toString() !== submission._id.toString()
+        || !['PENDING_APPROVAL', 'UNDER_REVIEW', 'PENDING', 'SUBMITTED'].includes(submission.status)) {
+        res.status(409).json({ success: false, errorCode: 'SUBMISSION_NOT_CURRENT', message: 'This submission is no longer the current pending verification for this worker.' });
+        return null;
+    }
+    if (!isAwaitingSuperAdminReview(profile)) {
+        res.status(409).json({
+            success: false,
+            errorCode: profile.driverType === 'AGENCY' && profile.agencyVerificationStatus !== 'APPROVED'
+                ? 'AGENCY_APPROVAL_REQUIRED'
+                : 'VERIFICATION_NOT_PENDING',
+            message: profile.driverType === 'AGENCY' && profile.agencyVerificationStatus !== 'APPROVED'
+                ? 'The related agency must approve this worker before Super Admin review.'
+                : 'This worker is not awaiting Super Admin review.',
+        });
+        return null;
+    }
+    return profile;
+};
+
+const requireSuperAdmin = (req, res) => {
+    if (req.user?.role === 'SUPER_ADMIN') return true;
+    res.status(403).json({ success: false, errorCode: 'SUPER_ADMIN_REQUIRED', message: 'Only a Super Admin can make the final worker verification decision.' });
+    return false;
+};
 
 export const getAdminWorkerVerifications = async (req, res, next) => {
     try {
@@ -104,7 +141,7 @@ export const getAdminWorkerVerifications = async (req, res, next) => {
             }
         }
 
-        // 3. Filter submissions based on requested status & category
+        // 3. Filter submissions by the current worker stage before applying the submission status.
         const filter = {};
         if (status) {
             if (status === 'PENDING_APPROVAL' || status === 'PENDING') {
@@ -116,11 +153,26 @@ export const getAdminWorkerVerifications = async (req, res, next) => {
             }
         }
 
-        if (categoryId) {
-            const profiles = await WorkerProfile.find({ primaryServiceCategoryId: categoryId });
-            const workerIds = profiles.map(p => p.userId);
-            filter.workerId = { $in: workerIds };
-        }
+        const profileFilter = categoryId ? { primaryServiceCategoryId: categoryId } : {};
+        const profiles = await WorkerProfile.find(profileFilter)
+            .select('userId driverType agencyVerificationStatus superAdminVerificationStatus verificationStatus latestSubmissionId agencyRejectionReason superAdminRejectionReason rejectionReason');
+        const profileByWorkerId = new Map(profiles.map(profile => [profile.userId.toString(), profile]));
+        const allowedProfiles = profiles.filter(profile => {
+            if (!profile.latestSubmissionId) return false;
+            if (status === 'PENDING_APPROVAL' || status === 'PENDING') {
+                return isAwaitingSuperAdminReview(profile);
+            }
+            if (status === 'REJECTED') return profile.verificationStatus === 'REJECTED';
+            if (status === 'CHANGES_REQUIRED') {
+                return profile.verificationStatus === 'CHANGES_REQUIRED'
+                    && (profile.driverType !== 'AGENCY' || profile.agencyVerificationStatus === 'APPROVED');
+            }
+            if (status === 'APPROVED') return profile.verificationStatus === 'APPROVED';
+            if (status === 'SUSPENDED') return profile.verificationStatus === 'SUSPENDED';
+            return isAwaitingSuperAdminReview(profile)
+                || ['APPROVED', 'REJECTED', 'CHANGES_REQUIRED', 'SUSPENDED'].includes(profile.verificationStatus);
+        });
+        filter.workerId = { $in: allowedProfiles.map(profile => profile.userId) };
 
         const count = await VerificationSubmission.countDocuments(filter);
         const submissions = await VerificationSubmission.find(filter)
@@ -132,7 +184,18 @@ export const getAdminWorkerVerifications = async (req, res, next) => {
 
         res.status(200).json({
             success: true,
-            data: submissions,
+            data: submissions.map(submission => {
+                const profile = profileByWorkerId.get(submission.workerId?._id?.toString() || submission.workerId?.toString());
+                return {
+                    ...submission.toObject(),
+                    workerVerification: profile ? {
+                        driverType: profile.driverType,
+                        verificationStatus: profile.verificationStatus,
+                        ...getWorkerVerificationStages(profile),
+                        rejectionReason: profile.rejectionReason,
+                    } : null,
+                };
+            }),
             pagination: {
                 total: count,
                 page: Number(page),
@@ -155,6 +218,12 @@ export const getAdminWorkerVerificationDetail = async (req, res, next) => {
         if (!submission) {
             return res.status(404).json({ success: false, message: 'Submission not found.' });
         }
+        const profile = await getSubmissionProfile(submission);
+        if (profile?.driverType === 'AGENCY'
+            && profile.agencyVerificationStatus !== 'APPROVED'
+            && ['PENDING_APPROVAL', 'UNDER_REVIEW', 'PENDING', 'SUBMITTED'].includes(submission.status)) {
+            return res.status(409).json({ success: false, errorCode: 'AGENCY_APPROVAL_REQUIRED', message: 'The related agency must approve this worker before Super Admin review.' });
+        }
 
         const events = await VerificationReviewEvent.find({ submissionId }).sort({ createdAt: -1 });
 
@@ -162,6 +231,12 @@ export const getAdminWorkerVerificationDetail = async (req, res, next) => {
             success: true,
             data: {
                 submission,
+                workerVerification: profile ? {
+                    driverType: profile.driverType,
+                    verificationStatus: profile.verificationStatus,
+                    ...getWorkerVerificationStages(profile),
+                    rejectionReason: profile.rejectionReason,
+                } : null,
                 historyTimeline: events
             }
         });
@@ -177,6 +252,7 @@ export const startReview = async (req, res, next) => {
         if (!submission) {
             return res.status(404).json({ success: false, message: 'Submission not found.' });
         }
+        if (!await ensureSuperAdminReviewable(submission, res)) return;
 
         submission.reviewStartedAt = new Date();
         submission.reviewedBy = req.user.userId;
@@ -203,6 +279,9 @@ export const startReview = async (req, res, next) => {
 export const approveDocument = async (req, res, next) => {
     try {
         const { submissionId, documentId } = req.params;
+        const submission = await VerificationSubmission.findById(submissionId);
+        if (!submission) return res.status(404).json({ success: false, message: 'Submission not found.' });
+        if (!await ensureSuperAdminReviewable(submission, res)) return;
         const doc = await VerificationDocument.findById(documentId);
         if (!doc) {
             return res.status(404).json({ success: false, message: 'Document not found.' });
@@ -235,6 +314,9 @@ export const approveDocument = async (req, res, next) => {
 export const requestDocumentChanges = async (req, res, next) => {
     try {
         const { submissionId, documentId } = req.params;
+        const submission = await VerificationSubmission.findById(submissionId);
+        if (!submission) return res.status(404).json({ success: false, message: 'Submission not found.' });
+        if (!await ensureSuperAdminReviewable(submission, res)) return;
         const { reasonCode, comment } = req.body;
 
         if (!reasonCode) {
@@ -277,6 +359,9 @@ export const requestDocumentChanges = async (req, res, next) => {
 export const rejectDocument = async (req, res, next) => {
     try {
         const { submissionId, documentId } = req.params;
+        const submission = await VerificationSubmission.findById(submissionId);
+        if (!submission) return res.status(404).json({ success: false, message: 'Submission not found.' });
+        if (!await ensureSuperAdminReviewable(submission, res)) return;
         const { reasonCode, comment } = req.body;
 
         if (!reasonCode) {
@@ -318,6 +403,7 @@ export const rejectDocument = async (req, res, next) => {
 
 export const requestChangesSubmission = async (req, res, next) => {
     try {
+        if (!requireSuperAdmin(req, res)) return;
         const { submissionId } = req.params;
         const { reasonCode, comment } = req.body;
 
@@ -329,6 +415,8 @@ export const requestChangesSubmission = async (req, res, next) => {
         if (!submission) {
             return res.status(404).json({ success: false, message: 'Submission not found.' });
         }
+        const profile = await ensureSuperAdminReviewable(submission, res);
+        if (!profile) return;
 
         const previousStatus = submission.status;
         submission.status = 'CHANGES_REQUIRED';
@@ -338,13 +426,11 @@ export const requestChangesSubmission = async (req, res, next) => {
         submission.reviewedBy = req.user.userId;
         await submission.save();
 
-        const profile = await WorkerProfile.findOne({ userId: submission.workerId });
-        if (profile) {
-            profile.verificationStatus = 'CHANGES_REQUIRED';
-            profile.rejectionReason = comment;
-            profile.isPubliclyVisible = false;
-            await profile.save();
-        }
+        profile.verificationStatus = 'CHANGES_REQUIRED';
+        profile.rejectionReason = comment;
+        profile.isPubliclyVisible = false;
+        profile.isOnline = false;
+        await profile.save();
 
         // Notify Worker
         await new Notification({
@@ -373,15 +459,41 @@ export const requestChangesSubmission = async (req, res, next) => {
 
 export const approveSubmission = async (req, res, next) => {
     try {
+        if (!requireSuperAdmin(req, res)) return;
         const { submissionId } = req.params;
         const submission = await VerificationSubmission.findById(submissionId);
         if (!submission) {
             return res.status(404).json({ success: false, message: 'Submission not found.' });
         }
 
-        const profile = await WorkerProfile.findOne({ userId: submission.workerId });
-        if (!profile) {
-            return res.status(404).json({ success: false, message: 'Worker profile not found.' });
+        const profile = await ensureSuperAdminReviewable(submission, res);
+        if (!profile) return;
+
+        const decisionAt = new Date();
+        const updatedProfile = await WorkerProfile.findOneAndUpdate(
+            {
+                _id: profile._id,
+                verificationStatus: { $in: ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'] },
+                superAdminVerificationStatus: { $in: [null, 'PENDING'] },
+                ...(profile.driverType === 'AGENCY' ? { agencyVerificationStatus: 'APPROVED' } : {}),
+            },
+            {
+                $set: {
+                    verificationStatus: 'APPROVED',
+                    superAdminVerificationStatus: 'APPROVED',
+                    superAdminVerifiedAt: decisionAt,
+                    superAdminVerifiedBy: req.user.userId,
+                    superAdminRejectionReason: undefined,
+                    verificationBadge: true,
+                    isPubliclyVisible: true,
+                    approvedAt: decisionAt,
+                    approvedBy: req.user.userId,
+                },
+            },
+            { new: true, runValidators: true },
+        );
+        if (!updatedProfile) {
+            return res.status(409).json({ success: false, errorCode: 'VERIFICATION_STATE_CHANGED', message: 'This worker is no longer awaiting final approval.' });
         }
 
         // Auto-approve active verification documents if any
@@ -394,13 +506,6 @@ export const approveSubmission = async (req, res, next) => {
         submission.finalDecisionAt = new Date();
         submission.reviewedBy = req.user.userId;
         await submission.save();
-
-        profile.verificationStatus = 'APPROVED';
-        profile.verificationBadge = true;
-        profile.isPubliclyVisible = true;
-        profile.approvedAt = new Date();
-        profile.approvedBy = req.user.userId;
-        await profile.save();
 
         await User.findByIdAndUpdate(submission.workerId, { status: 'ACTIVE' });
 
@@ -417,7 +522,7 @@ export const approveSubmission = async (req, res, next) => {
             actor: req.user.userId,
             action: 'ADMIN_WORKER_VERIFY_APPROVED',
             resourceType: 'WorkerProfile',
-            resourceId: profile._id.toString(),
+            resourceId: updatedProfile._id.toString(),
             ipAddress: req.ip,
             userAgent: req.headers['user-agent'],
             requestId: req.requestId
@@ -431,6 +536,7 @@ export const approveSubmission = async (req, res, next) => {
 
 export const rejectSubmission = async (req, res, next) => {
     try {
+        if (!requireSuperAdmin(req, res)) return;
         const { submissionId } = req.params;
         const { reasonCode, comment } = req.body;
 
@@ -443,9 +549,35 @@ export const rejectSubmission = async (req, res, next) => {
             return res.status(404).json({ success: false, message: 'Submission not found.' });
         }
 
-        const profile = await WorkerProfile.findOne({ userId: submission.workerId });
-        if (!profile) {
-            return res.status(404).json({ success: false, message: 'Worker profile not found.' });
+        const profile = await ensureSuperAdminReviewable(submission, res);
+        if (!profile) return;
+
+        const now = new Date();
+        const updatedProfile = await WorkerProfile.findOneAndUpdate(
+            {
+                _id: profile._id,
+                verificationStatus: { $in: ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'] },
+                superAdminVerificationStatus: { $in: [null, 'PENDING'] },
+                ...(profile.driverType === 'AGENCY' ? { agencyVerificationStatus: 'APPROVED' } : {}),
+            },
+            {
+                $set: {
+                    verificationStatus: 'REJECTED',
+                    superAdminVerificationStatus: 'REJECTED',
+                    superAdminVerifiedAt: now,
+                    superAdminVerifiedBy: req.user.userId,
+                    superAdminRejectionReason: comment || reasonCode,
+                    verificationBadge: false,
+                    isPubliclyVisible: false,
+                    isOnline: false,
+                    rejectionReason: comment || reasonCode,
+                    rejectedAt: now,
+                },
+            },
+            { new: true, runValidators: true },
+        );
+        if (!updatedProfile) {
+            return res.status(409).json({ success: false, errorCode: 'VERIFICATION_STATE_CHANGED', message: 'This worker is no longer awaiting final approval.' });
         }
 
         submission.status = 'REJECTED';
@@ -454,13 +586,6 @@ export const rejectSubmission = async (req, res, next) => {
         submission.finalDecisionAt = new Date();
         submission.reviewedBy = req.user.userId;
         await submission.save();
-
-        profile.verificationStatus = 'REJECTED';
-        profile.verificationBadge = false;
-        profile.isPubliclyVisible = false;
-        profile.rejectionReason = comment;
-        profile.rejectedAt = new Date();
-        await profile.save();
 
         // Worker Notification
         await new Notification({
@@ -475,7 +600,7 @@ export const rejectSubmission = async (req, res, next) => {
             actor: req.user.userId,
             action: 'ADMIN_WORKER_VERIFY_REJECTED',
             resourceType: 'WorkerProfile',
-            resourceId: profile._id.toString(),
+            resourceId: updatedProfile._id.toString(),
             ipAddress: req.ip,
             userAgent: req.headers['user-agent'],
             requestId: req.requestId
@@ -534,16 +659,29 @@ export const suspendWorker = async (req, res, next) => {
 
 export const restoreWorker = async (req, res, next) => {
     try {
+        if (!requireSuperAdmin(req, res)) return;
         const { workerId } = req.params;
         const profile = await WorkerProfile.findOne({ userId: workerId });
         if (!profile) {
             return res.status(404).json({ success: false, message: 'Worker profile not found.' });
         }
 
-        profile.verificationStatus = 'APPROVED';
-        profile.isPubliclyVisible = true;
-        profile.suspensionReason = undefined;
-        await profile.save();
+        const legacyApproved = profile.superAdminVerificationStatus == null
+            && (profile.driverType !== 'AGENCY' || profile.agencyVerificationStatus == null);
+        if (profile.verificationStatus !== 'SUSPENDED'
+            || (!legacyApproved && profile.superAdminVerificationStatus !== 'APPROVED')
+            || (profile.driverType === 'AGENCY' && !legacyApproved && profile.agencyVerificationStatus !== 'APPROVED')) {
+            return res.status(409).json({ success: false, errorCode: 'VERIFICATION_NOT_APPROVED', message: 'A worker must have passed all verification stages before restoration.' });
+        }
+
+        const restoredProfile = await WorkerProfile.findOneAndUpdate(
+            { _id: profile._id, verificationStatus: 'SUSPENDED' },
+            { $set: { verificationStatus: 'APPROVED', isPubliclyVisible: true, verificationBadge: true }, $unset: { suspensionReason: 1 } },
+            { new: true, runValidators: true },
+        );
+        if (!restoredProfile) {
+            return res.status(409).json({ success: false, errorCode: 'VERIFICATION_STATE_CHANGED', message: 'Worker status changed before restoration.' });
+        }
 
         // Worker Notification
         await new Notification({
@@ -558,13 +696,13 @@ export const restoreWorker = async (req, res, next) => {
             actor: req.user.userId,
             action: 'ADMIN_WORKER_RESTORE',
             resourceType: 'WorkerProfile',
-            resourceId: profile._id.toString(),
+            resourceId: restoredProfile._id.toString(),
             ipAddress: req.ip,
             userAgent: req.headers['user-agent'],
             requestId: req.requestId
         }).save();
 
-        res.status(200).json({ success: true, message: 'Worker profile restored successfully.', data: profile });
+        res.status(200).json({ success: true, message: 'Worker profile restored successfully.', data: restoredProfile });
     } catch (error) {
         next(error);
     }

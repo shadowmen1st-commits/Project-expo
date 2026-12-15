@@ -42,7 +42,7 @@ async function main() {
             isActive: true
         });
 
-        // Setup test users: Worker and Admin
+        // Setup test users: Worker, Admin, and Super Admin
         const workerUser = await User.create({
             name: 'Test Worker',
             email: 'worker@test.local',
@@ -61,12 +61,24 @@ async function main() {
             status: 'ACTIVE'
         });
 
+        const superAdminUser = await User.create({
+            name: 'Super Admin',
+            email: 'superadmin@test.local',
+            phone: '9998887772',
+            passwordHash: await hashPassword('SuperAdminPass123'),
+            role: 'SUPER_ADMIN',
+            status: 'ACTIVE'
+        });
+
         // Login agents
         const workerAgent = request.agent(app);
         await workerAgent.post('/api/auth/login').send({ email: workerUser.email, password: 'WorkerPass123' });
 
         const adminAgent = request.agent(app);
         await adminAgent.post('/api/auth/login').send({ email: adminUser.email, password: 'AdminPass123' });
+
+        const superAdminAgent = request.agent(app);
+        await superAdminAgent.post('/api/auth/login').send({ email: superAdminUser.email, password: 'SuperAdminPass123' });
 
         // Let's test initially worker profile status is INCOMPLETE_PROFILE
         await test('worker initial state is INCOMPLETE_PROFILE', async () => {
@@ -377,8 +389,14 @@ async function main() {
         });
 
         // Final request changes action
-        await test('admin issues final changes-required request on submission', async () => {
-            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
+        await test('only super admin issues final changes-required request on submission', async () => {
+            const forbiddenRes = await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
+                reasonCode: 'NAME_MISMATCH',
+                comment: 'Admin should not issue a final decision.'
+            });
+            assert.equal(forbiddenRes.status, 403);
+
+            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
                 reasonCode: 'NAME_MISMATCH',
                 comment: 'Correct mismatching names on proof.'
             });
@@ -414,7 +432,7 @@ async function main() {
         });
 
         // Final Approve
-        await test('admin approves documents first and then issues final approval on resubmitted worker profile', async () => {
+        await test('super admin approves documents first and then issues final approval on resubmitted worker profile', async () => {
             const listRes = await adminAgent.get('/api/v1/admin/worker-verifications?status=PENDING_APPROVAL');
             const resubmittedSubId = listRes.body.data[0]._id;
 
@@ -430,7 +448,7 @@ async function main() {
             }
 
             // Now perform final submission approval!
-            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${resubmittedSubId}/approve`);
+            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${resubmittedSubId}/approve`);
             if (res.status !== 200) console.error('Approve profile failure:', res.status, res.body);
             assert.equal(res.status, 200);
             assert.equal(res.body.success, true);
@@ -464,8 +482,8 @@ async function main() {
             assert.equal(hasWorker, false);
         });
 
-        await test('admin can restore worker account', async () => {
-            const res = await adminAgent.post(`/api/v1/admin/workers/${workerUser._id.toString()}/restore`);
+        await test('super admin can restore worker account', async () => {
+            const res = await superAdminAgent.post(`/api/v1/admin/workers/${workerUser._id.toString()}/restore`);
             assert.equal(res.status, 200);
             assert.equal(res.body.success, true);
 

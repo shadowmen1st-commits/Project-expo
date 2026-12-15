@@ -1,20 +1,19 @@
 import request from 'supertest';
-import mongoose from 'mongoose';
 import crypto from 'crypto';
-import { createApp } from '../src/app.js';
 import User from '../src/models/User.js';
 import WorkerProfile from '../src/models/WorkerProfile.js';
 import ServiceCategory from '../src/models/ServiceCategory.js';
 import VerificationDocument from '../src/models/VerificationDocument.js';
-import VerificationSubmission from '../src/models/VerificationSubmission.js';
 import Booking from '../src/models/Booking.js';
 import { signAccessToken } from '../src/utils/authUtils.js';
+import { secureOtpHash } from '../src/services/WorkTimerService.js';
+import { createTestApp, startReplicaSetTestEnvironment, stopTestEnvironment } from './helpers/testEnvironment.js';
 
 async function runWorkerKYCSecurityTests() {
     console.log('--- STARTING WORKER KYC STATE MACHINE & SECURITY TESTS ---');
 
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/hyperlocal_db');
-    const app = createApp();
+    await startReplicaSetTestEnvironment();
+    const app = await createTestApp();
 
     const testSuffix = Date.now();
     const phoneAdmin = `90${Math.floor(10000000 + Math.random() * 90000000)}`;
@@ -22,18 +21,18 @@ async function runWorkerKYCSecurityTests() {
     const phoneWorker2 = `92${Math.floor(10000000 + Math.random() * 90000000)}`;
     const phoneCustomer = `93${Math.floor(10000000 + Math.random() * 90000000)}`;
 
-    // 1. Setup Admin, Customer, and Category
+    // 1. Setup Super Admin, Customer, and Category
     const admin = await User.create({
-        name: `Admin User ${testSuffix}`,
-        email: `admin_${testSuffix}@example.com`,
+        name: `Super Admin ${testSuffix}`,
+        email: `superadmin_${testSuffix}@example.com`,
         phone: phoneAdmin,
         passwordHash: 'dummyhash',
-        role: 'ADMIN',
+        role: 'SUPER_ADMIN',
         status: 'ACTIVE',
         emailVerified: true,
         phoneVerified: true,
     });
-    const adminToken = signAccessToken({ userId: admin._id.toString(), id: admin._id.toString(), role: 'ADMIN', email: admin.email, tokenId: crypto.randomUUID() });
+    const adminToken = signAccessToken({ userId: admin._id.toString(), id: admin._id.toString(), role: 'SUPER_ADMIN', email: admin.email, tokenId: crypto.randomUUID() });
 
     const customer = await User.create({
         name: `Customer ${testSuffix}`,
@@ -281,7 +280,7 @@ async function runWorkerKYCSecurityTests() {
     // ==========================================
     // TEST 7: Admin Explicit Approval
     // ==========================================
-    console.log('TEST 7: Authorized Admin Approves KYC...');
+    console.log('TEST 7: Authorized Super Admin Approves KYC...');
     const approveRes = await request(app)
         .post(`/api/v1/admin/workers/verify/${workerUser1._id}`)
         .set('Authorization', `Bearer ${adminToken}`)
@@ -291,14 +290,14 @@ async function runWorkerKYCSecurityTests() {
         });
 
     if (approveRes.status !== 200) {
-        throw new Error(`Admin approval failed: ${JSON.stringify(approveRes.body)}`);
+        throw new Error(`Super Admin approval failed: ${JSON.stringify(approveRes.body)}`);
     }
 
     const approvedProfile = await WorkerProfile.findOne({ userId: workerUser1._id });
     if (approvedProfile.verificationStatus !== 'APPROVED' || approvedProfile.verificationBadge !== true || approvedProfile.isPubliclyVisible !== true) {
         throw new Error(`Expected approved profile state (APPROVED, badge: true, visible: true), got: ${JSON.stringify(approvedProfile)}`);
     }
-    console.log('✓ TEST 7 PASSED: Admin approved KYC -> status APPROVED, badge: true, isPubliclyVisible: true.');
+    console.log('✓ TEST 7 PASSED: Super Admin approved KYC -> status APPROVED, badge: true, isPubliclyVisible: true.');
 
     // ==========================================
     // TEST 8: Worker Re-Fetches Profile After Approval
@@ -331,6 +330,19 @@ async function runWorkerKYCSecurityTests() {
 
     if (enRouteRes.status !== 200) {
         throw new Error(`Approved worker could not start en-route: ${JSON.stringify(enRouteRes.body)}`);
+    }
+
+    await Booking.findByIdAndUpdate(testBooking._id, {
+        startOtpHash: secureOtpHash('123456'),
+        startOtpExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        startOtpAttempts: 0,
+    });
+    const otpVerifyRes = await request(app)
+        .post(`/api/v1/bookings/${testBooking._id}/start-otp/verify`)
+        .set('Authorization', `Bearer ${worker1Token}`)
+        .send({ otp: '123456' });
+    if (otpVerifyRes.status !== 200) {
+        throw new Error(`Approved worker could not verify the start OTP: ${JSON.stringify(otpVerifyRes.body)}`);
     }
 
     const startRes = await request(app)
@@ -380,9 +392,17 @@ async function runWorkerKYCSecurityTests() {
 
 runWorkerKYCSecurityTests()
     .then(() => {
+        return stopTestEnvironment();
+    })
+    .then(() => {
         process.exit(0);
     })
-    .catch((err) => {
+    .catch(async (err) => {
         console.error('WORKER KYC TEST SUITE FAILED:', err);
+        try {
+            await stopTestEnvironment();
+        } catch (cleanupError) {
+            console.error('WORKER KYC TEST CLEANUP FAILED:', cleanupError);
+        }
         process.exit(1);
     });

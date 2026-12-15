@@ -17,6 +17,8 @@ import AvailabilityService from '../services/availabilityService.js';
 import { workerOnboardingSchema } from '../utils/validation.js';
 import { encryptText, maskDocumentNumber } from '../utils/crypto.js';
 import { getTrackingBookingQuery } from '../utils/bookingLifecycle.js';
+import { submitVerification } from './verificationController.js';
+import { fullyVerifiedWorkerMongoFilter, isWorkerFullyVerified } from '../utils/workerVerificationStages.js';
 
 export const submitOnboarding = async (req, res, next) => {
     const user = req.user;
@@ -43,6 +45,7 @@ export const submitOnboarding = async (req, res, next) => {
             serviceRadiusKm,
             latitude,
             longitude,
+            dob,
             documents,
         } = validatedData;
         const categoryIds = [...new Set(serviceCategoryIds)];
@@ -83,6 +86,14 @@ export const submitOnboarding = async (req, res, next) => {
             profile = new WorkerProfile({
                 userId: user.userId,
                 verificationStatus: 'DRAFT',
+                superAdminVerificationStatus: 'PENDING',
+            });
+        }
+        if (['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED', 'APPROVED', 'SUSPENDED'].includes(profile.verificationStatus)) {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'VERIFICATION_ALREADY_SUBMITTED',
+                message: 'Your verification is already under review or complete.',
             });
         }
         profile.serviceCategoryIds = categoryIds;
@@ -102,6 +113,7 @@ export const submitOnboarding = async (req, res, next) => {
             profile.primaryServiceCategoryId = categoryIds[0];
         }
         profile.skills = skills;
+        profile.dateOfBirth = dob;
         profile.experienceYears = experienceYears;
         profile.bio = bio;
         profile.languages = languages;
@@ -113,10 +125,12 @@ export const submitOnboarding = async (req, res, next) => {
             type: 'Point',
             coordinates: [longitude, latitude],
         };
-        profile.verificationStatus = 'PENDING_APPROVAL';
         await profile.save();
 
-        await VerificationDocument.deleteMany({ workerId: user.userId });
+        await VerificationDocument.updateMany(
+            { workerId: user.userId, isCurrent: true },
+            { $set: { isCurrent: false } },
+        );
         for (const doc of documents) {
             const encryptedNum = encryptText(doc.documentNumber);
             const maskedNum = maskDocumentNumber(doc.documentType, doc.documentNumber);
@@ -134,11 +148,8 @@ export const submitOnboarding = async (req, res, next) => {
             });
             await verificationDoc.save();
         }
-        res.status(200).json({
-            success: true,
-            message: 'Onboarding documents submitted successfully. Account pending admin review.',
-            verificationStatus: profile.verificationStatus,
-        });
+        req.body = { declarationAccepted: true, consentAccepted: true };
+        return submitVerification(req, res, next);
     } catch (error) {
         next(error);
     }
@@ -260,17 +271,18 @@ export const searchWorkers = async (req, res, next) => {
         const query = {
             verificationStatus: 'APPROVED',
             isPubliclyVisible: true,
+            $and: [fullyVerifiedWorkerMongoFilter()],
         };
 
         if (categoryId) {
             if (instantBooking) {
-                query.$and = [{
+                query.$and.push({
                     $or: [
                         { serviceCategoryIds: categoryId },
                         { serviceIds: categoryId },
                         { primaryServiceCategoryId: categoryId },
                     ],
-                }];
+                });
             } else {
                 query.serviceCategoryIds = categoryId;
             }
@@ -701,6 +713,15 @@ export const applyForJob = async (req, res, next) => {
                 success: false,
                 errorCode: 'WORKER_NOT_ACTIVE',
                 message: 'Only active workers with approved profiles can apply for jobs.'
+            });
+        }
+        const workerProfile = await WorkerProfile.findOne({ userId: req.user.userId })
+            .select('verificationStatus driverType agencyVerificationStatus superAdminVerificationStatus');
+        if (!isWorkerFullyVerified(workerProfile)) {
+            return res.status(403).json({
+                success: false,
+                errorCode: 'WORKER_VERIFICATION_REQUIRED',
+                message: 'Complete all required verification stages before applying for jobs.',
             });
         }
 

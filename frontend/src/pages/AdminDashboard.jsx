@@ -561,7 +561,10 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                 setReviewReason('');
                 // Refresh detail view
                 const detailRes = await api.get(`/v1/admin/worker-verifications/${submissionId}`);
-                setSelectedReview(detailRes.data.data.submission);
+                setSelectedReview({
+                    ...detailRes.data.data.submission,
+                    workerVerification: detailRes.data.data.workerVerification,
+                });
                 fetchVerificationQueue();
             }
         } catch (err) {
@@ -572,7 +575,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     };
 
     const handleFinalVerifyAction = async (submissionId, action) => {
-        if (action !== 'APPROVE' && !reviewReason) {
+        if (action !== 'APPROVE' && !reviewReason.trim()) {
             setError('A decision comment is mandatory.');
             return;
         }
@@ -904,6 +907,14 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                             </span>
                                                         </div>
                                                         <span className="text-[10px] text-[#78716C]">Version {sub.version} · Submitted {new Date(sub.submittedAt).toLocaleDateString()}</span>
+                                                        {sub.workerVerification && (
+                                                            <span className="block mt-1 text-[10px] text-[#78716C]">
+                                                                {sub.workerVerification.driverType === 'AGENCY'
+                                                                    ? `Agency: ${sub.workerVerification.agencyVerificationStatus} · `
+                                                                    : ''}
+                                                                Super Admin: {sub.workerVerification.superAdminVerificationStatus}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </div>
                                                 <p className="text-xs text-[#78716C] line-clamp-2 max-w-lg">{sub.profileSnapshot?.bio}</p>
@@ -936,6 +947,19 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                             Close Auditor
                                         </button>
                                     </div>
+                                    {selectedReview.workerVerification && (
+                                        <div className="rounded-xl border border-[#E7E0D8] bg-[#FAF6F0] p-3 text-xs text-[#57534E]">
+                                            {selectedReview.workerVerification.driverType === 'AGENCY' && (
+                                                <p>Agency verification: <strong>{selectedReview.workerVerification.agencyVerificationStatus}</strong>
+                                                    {selectedReview.workerVerification.agencyRejectionReason ? ` · ${selectedReview.workerVerification.agencyRejectionReason}` : ''}
+                                                </p>
+                                            )}
+                                            <p>Super Admin verification: <strong>{selectedReview.workerVerification.superAdminVerificationStatus}</strong>
+                                                {selectedReview.workerVerification.superAdminRejectionReason ? ` · ${selectedReview.workerVerification.superAdminRejectionReason}` : ''}
+                                            </p>
+                                            {selectedReview.workerVerification.rejectionReason && <p>Overall reason: {selectedReview.workerVerification.rejectionReason}</p>}
+                                        </div>
+                                    )}
 
                                     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                                         {/* Left Column: Documents List */}
@@ -1077,6 +1101,10 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                             <span className="text-xs font-semibold text-[#44403C] uppercase tracking-wider block">Auditor Decision Board</span>
                                             
                                             <div className="bg-[#FAF6F0] border border-[#E7E0D8] rounded-2xl p-5 space-y-4">
+                                                {user?.role !== 'SUPER_ADMIN' ? (
+                                                    <p className="text-xs text-[#78716C]">Only Super Admin can make final worker verification decisions.</p>
+                                                ) : (
+                                                    <div className="space-y-4">
                                                 <div>
                                                     <label className="block text-[10px] font-semibold text-[#44403C] uppercase tracking-wider mb-1.5">Reason Code</label>
                                                     <select 
@@ -1148,6 +1176,8 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                             </button>
                                                         ) : (
                                                             <span className="text-center text-[10px] text-[#A8A29E]">No overrides allowed for this review state.</span>
+                                                        )}
+                                                    </div>
                                                         )}
                                                     </div>
                                                 )}

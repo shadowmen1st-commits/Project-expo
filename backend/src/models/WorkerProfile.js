@@ -95,6 +95,29 @@ const workerProfileSchema = new Schema(
             ],
             default: 'NOT_SUBMITTED',
         },
+        agencyVerificationStatus: {
+            type: String,
+            enum: ['PENDING', 'APPROVED', 'REJECTED'],
+            default: function () {
+                if (this.driverType !== 'AGENCY') return undefined;
+                return this.verificationStatus === 'APPROVED' ? 'APPROVED' : 'PENDING';
+            },
+        },
+        agencyVerifiedAt: { type: Date },
+        agencyVerifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        agencyRejectionReason: { type: String, trim: true },
+        superAdminVerificationStatus: {
+            type: String,
+            enum: ['PENDING', 'APPROVED', 'REJECTED'],
+            default: function () {
+                if (this.verificationStatus === 'APPROVED') return 'APPROVED';
+                if (this.verificationStatus === 'REJECTED') return 'REJECTED';
+                return 'PENDING';
+            },
+        },
+        superAdminVerifiedAt: { type: Date },
+        superAdminVerifiedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        superAdminRejectionReason: { type: String, trim: true },
         onboardingProgressPercent: { type: Number, default: 0 },
         submittedAt: { type: Date },
         approvedAt: { type: Date },

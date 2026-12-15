@@ -29,6 +29,7 @@ const MENU_ITEMS = [
     { id: 'jobs', label: 'My Jobs', icon: Briefcase, locked: true },
     { id: 'applications', label: 'Applications', icon: UserCheck, locked: true },
     { id: 'workers', label: 'Workers', icon: Users, locked: true },
+    { id: 'worker-verification', label: 'Worker Verification', icon: ShieldCheck, locked: true },
     { id: 'teams', label: 'Teams', icon: GitMerge, locked: true },
     { id: 'assign', label: 'Assign Workers', icon: UserPlus, locked: true },
     { id: 'attendance', label: 'Attendance', icon: Clock, locked: true },

@@ -35,6 +35,7 @@
     "test:worker-booking-sync": "node tests/worker_booking_sync_test.js",
     "test:verification": "node tests/workerVerification.test.js",
     "test:worker-verification": "node tests/workerVerification.test.js",
+    "test:agency-verification": "node tests/agencyWorkerVerification.test.js",
     "test:worker-documents": "node tests/workerDocuments.test.js",
     "test:admin-verification": "node tests/adminVerification.test.js",
     "test:verification-security": "node tests/verificationSecurity.test.js",

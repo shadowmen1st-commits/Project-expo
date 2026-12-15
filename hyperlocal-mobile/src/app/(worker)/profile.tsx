@@ -75,6 +75,11 @@ type WorkerProfile = {
   averageRating?: number | null;
   ratingCount?: number;
   verificationStatus?: string;
+  driverType?: 'AGENCY' | 'SOLO';
+  agencyVerificationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
+  superAdminVerificationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  agencyRejectionReason?: string;
+  superAdminRejectionReason?: string;
   verificationBadge?: boolean;
   onboardingProgressPercent?: number;
   rejectionReason?: string;
@@ -1192,6 +1197,28 @@ export default function WorkerProfileScreen() {
           <View style={styles.errorBanner}>
             <Ionicons name="information-circle-outline" size={18} color="#B42318" />
             <Text style={styles.errorText}>Review feedback: {profile.rejectionReason}</Text>
+          </View>
+        )}
+        {profile?.driverType === 'AGENCY' && (
+          <View style={styles.infoBanner}>
+            <Ionicons name="shield-checkmark-outline" size={18} color="#8A4B08" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.infoText}>Agency verification: {profile.agencyVerificationStatus || 'PENDING'}</Text>
+              {profile.agencyRejectionReason ? <Text style={styles.errorText}>Agency reason: {profile.agencyRejectionReason}</Text> : null}
+            </View>
+          </View>
+        )}
+        <View style={styles.infoBanner}>
+          <Ionicons name="shield-outline" size={18} color="#8A4B08" />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.infoText}>Super Admin verification: {profile?.superAdminVerificationStatus || 'PENDING'}</Text>
+            {profile?.superAdminRejectionReason ? <Text style={styles.errorText}>Super Admin reason: {profile.superAdminRejectionReason}</Text> : null}
+          </View>
+        </View>
+        {profileStatus === 'REJECTED' && (
+          <View style={styles.infoBanner}>
+            <Ionicons name="refresh-circle-outline" size={18} color="#8A4B08" />
+            <Text style={styles.infoText}>Update the requested profile details or documents, then resubmit verification. Agency Drivers must receive both approvals again.</Text>
           </View>
         )}
 

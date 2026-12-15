@@ -45,7 +45,7 @@ async function main() {
             isActive: true
         });
 
-        // Setup test users: Worker, Admin, Customer, and Support
+        // Setup test users: Worker, Admin, Super Admin, Customer, and Support
         const workerUser = await User.create({
             name: 'Alice Driver',
             email: 'alice@test.local',
@@ -64,6 +64,15 @@ async function main() {
             status: 'ACTIVE'
         });
 
+        const superAdminUser = await User.create({
+            name: 'Super Admin',
+            email: 'superadmin@test.local',
+            phone: '9998882224',
+            passwordHash: await hashPassword('SuperAdminPass123'),
+            role: 'SUPER_ADMIN',
+            status: 'ACTIVE'
+        });
+
         const customerUser = await User.create({
             name: 'Bob Customer',
             email: 'bob@test.local',
@@ -79,6 +88,9 @@ async function main() {
 
         const adminAgent = request.agent(app);
         await adminAgent.post('/api/auth/login').send({ email: adminUser.email, password: 'AdminPass123' });
+
+        const superAdminAgent = request.agent(app);
+        await superAdminAgent.post('/api/auth/login').send({ email: superAdminUser.email, password: 'SuperAdminPass123' });
 
         const customerAgent = request.agent(app);
         await customerAgent.post('/api/auth/login').send({ email: customerUser.email, password: 'BobPass123' });
@@ -310,15 +322,23 @@ async function main() {
 
         // 11. Final request changes fails without reason
         await test('final request changes submission fails without reasonCode', async () => {
-            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
+            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
                 comment: 'Fix profile details.'
             });
             assert.equal(res.status, 400);
         });
 
+        await test('admin cannot make a final worker verification decision', async () => {
+            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
+                reasonCode: 'INCOMPLETE_DOCUMENTS',
+                comment: 'Admin cannot make the final worker decision.'
+            });
+            assert.equal(res.status, 403);
+        });
+
         // 12. Final request changes succeeds
         await test('final request changes submission succeeds with reasonCode', async () => {
-            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
+            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
                 reasonCode: 'INCOMPLETE_DOCUMENTS',
                 comment: 'Fix profile details.'
             });
@@ -369,7 +389,7 @@ async function main() {
 
         // 13. Final approval succeeds
         await test('final approval succeeds', async () => {
-            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${activeSubId}/approve`);
+            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${activeSubId}/approve`);
             if (res.status !== 200) console.error('FINAL_APPROVAL_FAILED_BODY:', res.body);
             assert.equal(res.status, 200);
 
@@ -378,11 +398,10 @@ async function main() {
             assert.equal(p.verificationBadge, true);
         });
 
-        // 14. Final approval duplicate action is idempotent
-        await test('final approval is idempotent', async () => {
-            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${activeSubId}/approve`);
-            if (res.status !== 200) console.error('FINAL_IDEMPOTENT_FAILED_BODY:', res.body);
-            assert.equal(res.status, 200);
+        // 14. A final decision cannot be replayed after approval
+        await test('final approval replay is rejected', async () => {
+            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${activeSubId}/approve`);
+            assert.equal(res.status, 409);
         });
 
         // 15. Suspension fails without reason
@@ -405,7 +424,7 @@ async function main() {
 
         // 17. Restore worker succeeds
         await test('restore suspended worker succeeds', async () => {
-            const res = await adminAgent.post(`/api/v1/admin/workers/${workerUser._id}/restore`);
+            const res = await superAdminAgent.post(`/api/v1/admin/workers/${workerUser._id}/restore`);
             assert.equal(res.status, 200);
 
             const p = await WorkerProfile.findOne({ userId: workerUser._id });

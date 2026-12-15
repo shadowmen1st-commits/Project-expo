@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import axios from 'axios';
 import {
   View,
   Text,
@@ -7,6 +8,10 @@ import {
   TouchableOpacity,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
+  FlatList,
+  Modal,
+  TextInput,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
@@ -17,7 +22,23 @@ import { MobileHeader } from '../../components/MobileHeader';
 import { BrandLogo } from '../../components/BrandLogo';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, typography, radius } from '../../theme';
+import api from '../../config/api';
 import { storage } from '../../utils/storage';
+
+interface VerifiedAgency {
+  companyId: string;
+  companyName: string;
+  businessType?: string;
+  city?: string;
+  state?: string;
+}
+
+const getErrorMessage = (error: unknown, fallback: string): string => {
+  if (axios.isAxiosError<{ message?: string }>(error)) {
+    return error.response?.data?.message || fallback;
+  }
+  return error instanceof Error ? error.message : fallback;
+};
 
 export default function SignupScreen() {
   const [name, setName] = useState('');
@@ -26,11 +47,57 @@ export default function SignupScreen() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [role, setRole] = useState<'CUSTOMER' | 'WORKER' | 'COMPANY'>('CUSTOMER');
+  const [driverType, setDriverType] = useState<'AGENCY' | 'SOLO'>('SOLO');
+  const [selectedCompanyId, setSelectedCompanyId] = useState('');
+  const [agencies, setAgencies] = useState<VerifiedAgency[]>([]);
+  const [agenciesLoading, setAgenciesLoading] = useState(false);
+  const [agenciesError, setAgenciesError] = useState('');
+  const [agencySearch, setAgencySearch] = useState('');
+  const [agencyPickerVisible, setAgencyPickerVisible] = useState(false);
+  const [agencyLoadAttempt, setAgencyLoadAttempt] = useState(0);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const submitInFlight = useRef(false);
 
   const { registerUser, login } = useAuth();
   const router = useRouter();
+
+  useEffect(() => {
+    if (role !== 'WORKER') return;
+
+    let active = true;
+    setAgenciesLoading(true);
+    setAgenciesError('');
+
+    api.get<{ agencies?: VerifiedAgency[] }>('/company/verified-agencies')
+      .then(({ data }) => {
+        if (!Array.isArray(data?.agencies)) {
+          throw new Error('The verified agencies response was invalid.');
+        }
+        if (active) setAgencies(data.agencies);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setAgencies([]);
+          setAgenciesError(getErrorMessage(error, 'Unable to load verified agencies. Please try again.'));
+        }
+      })
+      .finally(() => {
+        if (active) setAgenciesLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [role, agencyLoadAttempt]);
+
+  const filteredAgencies = agencies.filter((agency) => {
+    const query = agencySearch.trim().toLowerCase();
+    if (!query) return true;
+    return [agency.companyName, agency.businessType, agency.city, agency.state]
+      .some((value) => value?.toLowerCase().includes(query));
+  });
+  const selectedAgency = agencies.find((agency) => agency.companyId === selectedCompanyId);
 
   const validateForm = (): boolean => {
     if (!name.trim() || !email.trim() || !password) {
@@ -54,24 +121,41 @@ export default function SignupScreen() {
       return false;
     }
 
+    if (role === 'WORKER' && driverType === 'AGENCY' && !selectedCompanyId) {
+      setErrorMessage('Please select a verified agency.');
+      return false;
+    }
+
     return true;
   };
 
   const handleSignup = async () => {
-    if (loading) return; // Prevent double submission
+    if (loading || submitInFlight.current) return;
     if (!validateForm()) return;
 
     setErrorMessage('');
+    submitInFlight.current = true;
     setLoading(true);
 
     try {
-      await registerUser({
-        name: name.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        password,
-        role,
-      });
+      const payload = role === 'WORKER'
+        ? {
+            name: name.trim(),
+            email: email.trim(),
+            phone: phone.trim(),
+            password,
+            role,
+            driverType,
+            companyId: driverType === 'AGENCY' ? selectedCompanyId : null,
+          }
+        : {
+            name: name.trim(),
+            email: email.trim(),
+            phone: phone.trim(),
+            password,
+            role,
+          };
+      await registerUser(payload);
 
       const loggedUser = await login(email.trim(), password);
 
@@ -105,10 +189,9 @@ export default function SignupScreen() {
         }
       }
     } catch (err: any) {
-      const msg =
-        err.response?.data?.message || err.message || 'Registration failed. Please try again.';
-      setErrorMessage(msg);
+      setErrorMessage(getErrorMessage(err, 'Registration failed. Please try again.'));
     } finally {
+      submitInFlight.current = false;
       setLoading(false);
     }
   };
@@ -168,6 +251,91 @@ export default function SignupScreen() {
               </Text>
             </TouchableOpacity>
           </View>
+
+          {role === 'WORKER' && (
+            <View style={styles.driverTypeContainer}>
+              <Text style={styles.driverTypeHeading}>Select Your Work Type</Text>
+              <View style={styles.driverTypeRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.driverTypeCard,
+                    driverType === 'AGENCY' && styles.driverTypeCardSelected,
+                  ]}
+                  onPress={() => {
+                    setDriverType('AGENCY');
+                    setAgencySearch('');
+                    setAgencyPickerVisible(true);
+                  }}
+                  activeOpacity={0.75}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: driverType === 'AGENCY' }}
+                >
+                  <View style={styles.driverTypeIcon}>
+                    <Ionicons
+                      name="business-outline"
+                      size={22}
+                      color={driverType === 'AGENCY' ? colors.primaryDark : colors.textMuted}
+                    />
+                  </View>
+                  <Text style={[styles.driverTypeTitle, driverType === 'AGENCY' && styles.driverTypeTitleSelected]}>
+                    Agency Driver
+                  </Text>
+                  <Text style={styles.driverTypeDescription}>Join an approved Agency.</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.driverTypeCard,
+                    driverType === 'SOLO' && styles.driverTypeCardSelected,
+                  ]}
+                  onPress={() => {
+                    setDriverType('SOLO');
+                    setSelectedCompanyId('');
+                    setAgencySearch('');
+                    setAgencyPickerVisible(false);
+                  }}
+                  activeOpacity={0.75}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: driverType === 'SOLO' }}
+                >
+                  <View style={styles.driverTypeIcon}>
+                    <Ionicons
+                      name="person-outline"
+                      size={22}
+                      color={driverType === 'SOLO' ? colors.primaryDark : colors.textMuted}
+                    />
+                  </View>
+                  <Text style={[styles.driverTypeTitle, driverType === 'SOLO' && styles.driverTypeTitleSelected]}>
+                    Solo Driver
+                  </Text>
+                  <Text style={styles.driverTypeDescription}>Work independently.</Text>
+                </TouchableOpacity>
+              </View>
+
+              {driverType === 'AGENCY' && (
+                <View style={styles.agencyField}>
+                  <Text style={styles.agencyLabel}>Select an approved Agency *</Text>
+                  <TouchableOpacity
+                    style={styles.agencySelector}
+                    onPress={() => setAgencyPickerVisible(true)}
+                    activeOpacity={0.75}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons name="business-outline" size={20} color={colors.primaryDark} />
+                    <Text
+                      style={[styles.agencySelectorText, !selectedAgency && styles.agencyPlaceholder]}
+                      numberOfLines={2}
+                    >
+                      {selectedAgency
+                        ? `${selectedAgency.companyName}${selectedAgency.businessType ? ` — ${selectedAgency.businessType}` : ''}`
+                        : 'Search and select a verified agency'}
+                    </Text>
+                    <Ionicons name="chevron-down" size={20} color={colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          )}
 
           <View style={styles.formContainer}>
             <AppInput
@@ -257,6 +425,110 @@ export default function SignupScreen() {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={agencyPickerVisible && role === 'WORKER' && driverType === 'AGENCY'}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setAgencyPickerVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent} accessibilityViewIsModal>
+            <View style={styles.modalHeader}>
+              <View style={styles.modalTitleGroup}>
+                <Text style={styles.modalTitle}>Select an Agency</Text>
+                <Text style={styles.modalSubtitle}>Only verified agencies are listed.</Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setAgencyPickerVisible(false)}
+                style={styles.modalCloseButton}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                accessibilityRole="button"
+                accessibilityLabel="Close agency selector"
+              >
+                <Ionicons name="close" size={22} color={colors.textPrimary} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.agencySearchContainer}>
+              <Ionicons name="search-outline" size={18} color={colors.textMuted} />
+              <TextInput
+                style={styles.agencySearchInput}
+                placeholder="Search agency name or business type"
+                placeholderTextColor={colors.textMuted}
+                value={agencySearch}
+                onChangeText={setAgencySearch}
+                autoCapitalize="none"
+                accessibilityLabel="Search verified agencies"
+              />
+            </View>
+
+            {agenciesLoading ? (
+              <View style={styles.agencyState}>
+                <ActivityIndicator size="large" color={colors.primary} />
+                <Text style={styles.agencyStateText}>Loading verified agencies...</Text>
+              </View>
+            ) : agenciesError ? (
+              <View style={styles.agencyState}>
+                <Ionicons name="alert-circle-outline" size={30} color={colors.error} />
+                <Text style={styles.agencyErrorText}>{agenciesError}</Text>
+                <TouchableOpacity
+                  style={styles.retryButton}
+                  onPress={() => setAgencyLoadAttempt((attempt) => attempt + 1)}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.retryButtonText}>Try again</Text>
+                </TouchableOpacity>
+              </View>
+            ) : agencies.length === 0 ? (
+              <View style={styles.agencyState}>
+                <Ionicons name="business-outline" size={30} color={colors.textMuted} />
+                <Text style={styles.agencyStateText}>No verified agencies are available right now.</Text>
+              </View>
+            ) : filteredAgencies.length === 0 ? (
+              <View style={styles.agencyState}>
+                <Ionicons name="search-outline" size={30} color={colors.textMuted} />
+                <Text style={styles.agencyStateText}>No agencies match your search.</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={filteredAgencies}
+                keyExtractor={(agency) => agency.companyId}
+                keyboardShouldPersistTaps="handled"
+                renderItem={({ item }) => {
+                  const isSelected = item.companyId === selectedCompanyId;
+                  const details = [item.businessType, item.city, item.state].filter(Boolean).join(' · ');
+                  return (
+                    <TouchableOpacity
+                      style={[styles.agencyOption, isSelected && styles.agencyOptionSelected]}
+                      onPress={() => {
+                        setSelectedCompanyId(item.companyId);
+                        setAgencyPickerVisible(false);
+                      }}
+                      activeOpacity={0.7}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: isSelected }}
+                    >
+                      <View style={styles.agencyOptionIcon}>
+                        <Ionicons
+                          name="business-outline"
+                          size={18}
+                          color={isSelected ? colors.primaryDark : colors.textSecondary}
+                        />
+                      </View>
+                      <View style={styles.agencyOptionDetails}>
+                        <Text style={styles.agencyOptionName}>{item.companyName}</Text>
+                        {details ? <Text style={styles.agencyOptionMeta}>{details}</Text> : null}
+                      </View>
+                      {isSelected && <Ionicons name="checkmark-circle" size={22} color={colors.primaryDark} />}
+                    </TouchableOpacity>
+                  );
+                }}
+              />
+            )}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -336,6 +608,210 @@ const styles = StyleSheet.create({
   roleTextActive: {
     color: colors.primaryDark,
     fontWeight: typography.weights.bold,
+  },
+  driverTypeContainer: {
+    marginBottom: spacing.lg,
+    padding: spacing.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+    borderRadius: radius.lg,
+  },
+  driverTypeHeading: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+    marginBottom: spacing.sm,
+  },
+  driverTypeRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  driverTypeCard: {
+    flex: 1,
+    minHeight: 128,
+    padding: spacing.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+  },
+  driverTypeCardSelected: {
+    backgroundColor: colors.primaryLight,
+    borderColor: colors.primary,
+  },
+  driverTypeIcon: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceSecondary,
+    borderRadius: radius.sm,
+    marginBottom: spacing.xs,
+  },
+  driverTypeTitle: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+  },
+  driverTypeTitleSelected: {
+    color: colors.primaryDark,
+    fontWeight: typography.weights.bold,
+  },
+  driverTypeDescription: {
+    marginTop: spacing.xs,
+    fontSize: typography.sizes.xs,
+    lineHeight: 17,
+    color: colors.textSecondary,
+  },
+  agencyField: {
+    marginTop: spacing.md,
+  },
+  agencyLabel: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+    marginBottom: spacing.xs,
+  },
+  agencySelector: {
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+  },
+  agencySelectorText: {
+    flex: 1,
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.medium,
+    color: colors.textPrimary,
+  },
+  agencyPlaceholder: {
+    color: colors.textMuted,
+    fontWeight: typography.weights.regular,
+  },
+  modalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: colors.overlay,
+  },
+  modalContent: {
+    maxHeight: '82%',
+    minHeight: 360,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xxl,
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderLight,
+  },
+  modalTitleGroup: {
+    flex: 1,
+  },
+  modalTitle: {
+    fontSize: typography.sizes.lg,
+    fontWeight: typography.weights.bold,
+    color: colors.textPrimary,
+  },
+  modalSubtitle: {
+    marginTop: spacing.xxs,
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
+  },
+  modalCloseButton: {
+    padding: spacing.xs,
+  },
+  agencySearchContainer: {
+    height: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginVertical: spacing.md,
+    paddingHorizontal: spacing.md,
+    backgroundColor: colors.surfaceSecondary,
+    borderRadius: radius.md,
+  },
+  agencySearchInput: {
+    flex: 1,
+    fontSize: typography.sizes.md,
+    color: colors.textPrimary,
+  },
+  agencyState: {
+    minHeight: 180,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xxl,
+  },
+  agencyStateText: {
+    marginTop: spacing.sm,
+    fontSize: typography.sizes.sm,
+    color: colors.textSecondary,
+    textAlign: 'center',
+  },
+  agencyErrorText: {
+    marginTop: spacing.sm,
+    fontSize: typography.sizes.sm,
+    color: colors.error,
+    textAlign: 'center',
+  },
+  retryButton: {
+    marginTop: spacing.md,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    backgroundColor: colors.primaryLight,
+    borderRadius: radius.md,
+  },
+  retryButtonText: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.bold,
+    color: colors.primaryDark,
+  },
+  agencyOption: {
+    minHeight: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    marginBottom: spacing.xs,
+    borderRadius: radius.md,
+  },
+  agencyOptionSelected: {
+    backgroundColor: colors.primaryLight,
+  },
+  agencyOptionIcon: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: spacing.md,
+    backgroundColor: colors.surfaceSecondary,
+    borderRadius: radius.sm,
+  },
+  agencyOptionDetails: {
+    flex: 1,
+    marginRight: spacing.sm,
+  },
+  agencyOptionName: {
+    fontSize: typography.sizes.sm,
+    fontWeight: typography.weights.semibold,
+    color: colors.textPrimary,
+  },
+  agencyOptionMeta: {
+    marginTop: spacing.xxs,
+    fontSize: typography.sizes.xs,
+    color: colors.textSecondary,
   },
   formContainer: {
     marginBottom: spacing.xl,

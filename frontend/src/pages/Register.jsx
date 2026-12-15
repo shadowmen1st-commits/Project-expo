@@ -164,96 +164,6 @@ export const Register = () => {
                             </div>
                         </div>
 
-                        {role === 'WORKER' && (
-                            <div className="space-y-3 p-3.5 rounded-xl bg-[#FFFBEB] border border-[#FEF3C7]">
-                                <label className="text-xs font-bold text-[#1C1917] uppercase tracking-wider block">
-                                    Select Your Work Type
-                                </label>
-                                <div className="grid grid-cols-2 gap-2.5">
-                                    <button
-                                        type="button"
-                                        onClick={() => setDriverType('AGENCY')}
-                                        className={`p-3 rounded-xl border text-left transition-all ${
-                                            driverType === 'AGENCY'
-                                                ? 'bg-[#FFEDD5] border-[#F97316] text-[#1C1917]'
-                                                : 'bg-white border-[#FEF3C7] text-[#4B5563] hover:border-[#FCD34D]'
-                                        }`}
-                                    >
-                                        <div className="text-xs font-bold text-[#1C1917]">Agency Driver</div>
-                                        <div className="text-[11px] text-[#6B7280] mt-0.5">
-                                            Register as a driver associated with an approved Agency.
-                                        </div>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setDriverType('SOLO');
-                                            setSelectedCompanyId('');
-                                            setAgencySearch('');
-                                        }}
-                                        className={`p-3 rounded-xl border text-left transition-all ${
-                                            driverType === 'SOLO'
-                                                ? 'bg-[#FFEDD5] border-[#F97316] text-[#1C1917]'
-                                                : 'bg-white border-[#FEF3C7] text-[#4B5563] hover:border-[#FCD34D]'
-                                        }`}
-                                    >
-                                        <div className="text-xs font-bold text-[#1C1917]">Solo Driver</div>
-                                        <div className="text-[11px] text-[#6B7280] mt-0.5">
-                                            Work independently without joining an Agency.
-                                        </div>
-                                    </button>
-                                </div>
-
-                                {driverType === 'AGENCY' && (
-                                    <div className="space-y-2 pt-1">
-                                        <label className="text-xs font-bold text-[#1C1917] block">
-                                            Select Your Agency *
-                                        </label>
-                                        {agenciesLoading ? (
-                                            <div className="text-xs text-[#6B7280]">Loading verified agencies...</div>
-                                        ) : agenciesError ? (
-                                            <div className="text-xs text-red-600">{agenciesError}</div>
-                                        ) : agencies.length === 0 ? (
-                                            <div className="text-xs text-[#92400E] bg-[#FEF3C7] p-2.5 rounded-lg">
-                                                No verified agencies available. Please try again later.
-                                            </div>
-                                        ) : (
-                                            <>
-                                                <input
-                                                    type="text"
-                                                    value={agencySearch}
-                                                    onChange={(e) => setAgencySearch(e.target.value)}
-                                                    placeholder="Search agency by name or business..."
-                                                    className="w-full px-3 py-2 text-xs rounded-lg border border-[#FDE68A] bg-white focus:outline-none focus:ring-2 focus:ring-[#F97316]"
-                                                />
-                                                <select
-                                                    required
-                                                    value={selectedCompanyId}
-                                                    onChange={(e) => setSelectedCompanyId(e.target.value)}
-                                                    className="w-full px-3 py-2.5 text-xs rounded-lg border border-[#FDE68A] bg-white focus:outline-none focus:ring-2 focus:ring-[#F97316]"
-                                                >
-                                                    <option value="">-- Select Your Agency --</option>
-                                                    {agencies
-                                                        .filter((a) => {
-                                                            const q = agencySearch.trim().toLowerCase();
-                                                            if (!q) return true;
-                                                            return (
-                                                                (a.companyName || '').toLowerCase().includes(q) ||
-                                                                (a.businessType || '').toLowerCase().includes(q)
-                                                            );
-                                                        })
-                                                        .map((a) => (
-                                                            <option key={a.companyId} value={a.companyId}>
-                                                                {a.companyName}{a.businessType ? ` — ${a.businessType}` : ''}
-                                                            </option>
-                                                        ))}
-                                                </select>
-                                            </>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                        )}
                     </div>
                 </div>
 
@@ -320,7 +230,7 @@ export const Register = () => {
                         {role === 'WORKER' && (
                             <div className="space-y-3 p-3.5 rounded-xl bg-[#FFFBEB] border border-[#FEF3C7]">
                                 <label className="text-xs font-bold text-[#1C1917] uppercase tracking-wider block">
-                                    Select Your Work Type
+                                    Select Driver Type
                                 </label>
                                 <div className="grid grid-cols-2 gap-2.5">
                                     <button
@@ -334,7 +244,7 @@ export const Register = () => {
                                     >
                                         <div className="text-xs font-bold text-[#1C1917]">Agency Driver</div>
                                         <div className="text-[11px] text-[#6B7280] mt-0.5">
-                                            Register as a driver associated with an approved Agency.
+                                            Join an approved Agency.
                                         </div>
                                     </button>
                                     <button
@@ -352,7 +262,7 @@ export const Register = () => {
                                     >
                                         <div className="text-xs font-bold text-[#1C1917]">Solo Driver</div>
                                         <div className="text-[11px] text-[#6B7280] mt-0.5">
-                                            Work independently without joining an Agency.
+                                            Work independently.
                                         </div>
                                     </button>
                                 </div>
@@ -458,97 +368,6 @@ export const Register = () => {
                                 />
                             </div>
                         </div>
-
-                        {role === 'WORKER' && (
-                            <div className="space-y-3 p-3.5 rounded-xl bg-[#FFFBEB] border border-[#FEF3C7]">
-                                <label className="text-xs font-bold text-[#1C1917] uppercase tracking-wider block">
-                                    Select Your Work Type
-                                </label>
-                                <div className="grid grid-cols-2 gap-2.5">
-                                    <button
-                                        type="button"
-                                        onClick={() => setDriverType('AGENCY')}
-                                        className={`p-3 rounded-xl border text-left transition-all ${
-                                            driverType === 'AGENCY'
-                                                ? 'bg-[#FFEDD5] border-[#F97316] text-[#1C1917]'
-                                                : 'bg-white border-[#FEF3C7] text-[#4B5563] hover:border-[#FCD34D]'
-                                        }`}
-                                    >
-                                        <div className="text-xs font-bold text-[#1C1917]">Agency Driver</div>
-                                        <div className="text-[11px] text-[#6B7280] mt-0.5">
-                                            Register as a driver associated with an approved Agency.
-                                        </div>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setDriverType('SOLO');
-                                            setSelectedCompanyId('');
-                                            setAgencySearch('');
-                                        }}
-                                        className={`p-3 rounded-xl border text-left transition-all ${
-                                            driverType === 'SOLO'
-                                                ? 'bg-[#FFEDD5] border-[#F97316] text-[#1C1917]'
-                                                : 'bg-white border-[#FEF3C7] text-[#4B5563] hover:border-[#FCD34D]'
-                                        }`}
-                                    >
-                                        <div className="text-xs font-bold text-[#1C1917]">Solo Driver</div>
-                                        <div className="text-[11px] text-[#6B7280] mt-0.5">
-                                            Work independently without joining an Agency.
-                                        </div>
-                                    </button>
-                                </div>
-
-                                {driverType === 'AGENCY' && (
-                                    <div className="space-y-2 pt-1">
-                                        <label className="text-xs font-bold text-[#1C1917] block">
-                                            Select Your Agency *
-                                        </label>
-                                        {agenciesLoading ? (
-                                            <div className="text-xs text-[#6B7280]">Loading verified agencies...</div>
-                                        ) : agenciesError ? (
-                                            <div className="text-xs text-red-600">{agenciesError}</div>
-                                        ) : agencies.length === 0 ? (
-                                            <div className="text-xs text-[#92400E] bg-[#FEF3C7] p-2.5 rounded-lg">
-                                                No verified agencies available. Please try again later.
-                                            </div>
-                                        ) : (
-                                            <>
-                                                <input
-                                                    type="text"
-                                                    value={agencySearch}
-                                                    onChange={(e) => setAgencySearch(e.target.value)}
-                                                    placeholder="Search agency by name or business..."
-                                                    className="w-full px-3 py-2 text-xs rounded-lg border border-[#FDE68A] bg-white focus:outline-none focus:ring-2 focus:ring-[#F97316]"
-                                                />
-                                                <select
-                                                    required
-                                                    value={selectedCompanyId}
-                                                    onChange={(e) => setSelectedCompanyId(e.target.value)}
-                                                    className="w-full px-3 py-2.5 text-xs rounded-lg border border-[#FDE68A] bg-white focus:outline-none focus:ring-2 focus:ring-[#F97316]"
-                                                >
-                                                    <option value="">-- Select Your Agency --</option>
-                                                    {agencies
-                                                        .filter((a) => {
-                                                            const q = agencySearch.trim().toLowerCase();
-                                                            if (!q) return true;
-                                                            return (
-                                                                (a.companyName || '').toLowerCase().includes(q) ||
-                                                                (a.businessType || '').toLowerCase().includes(q)
-                                                            );
-                                                        })
-                                                        .map((a) => (
-                                                            <option key={a.companyId} value={a.companyId}>
-                                                                {a.companyName}{a.businessType ? ` — ${a.businessType}` : ''}
-                                                            </option>
-                                                        ))}
-                                                </select>
-                                            </>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-                        )}
 
                         <div>
                             <label className="block text-xs font-semibold uppercase tracking-wider text-[#374151] mb-1.5">

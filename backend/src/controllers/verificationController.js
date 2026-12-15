@@ -14,6 +14,7 @@ import Notification from '../models/Notification.js';
 import { validateFileBuffer } from '../utils/fileValidator.js';
 import { encryptText, maskDocumentNumber } from '../utils/crypto.js';
 import { getKycCalendarDate, validateKycDocumentDateFields } from '../utils/validation.js';
+import { getWorkerVerificationStages } from '../utils/workerVerificationStages.js';
 
 import { fileURLToPath } from 'url';
 
@@ -121,7 +122,7 @@ export const getVerificationStatus = async (req, res, next) => {
         const workerId = req.user.userId;
         let profile = await WorkerProfile.findOne({ userId: workerId });
         if (!profile) {
-            profile = new WorkerProfile({ userId: workerId, verificationStatus: 'INCOMPLETE_PROFILE', isPubliclyVisible: false, verificationBadge: false });
+            profile = new WorkerProfile({ userId: workerId, verificationStatus: 'INCOMPLETE_PROFILE', superAdminVerificationStatus: 'PENDING', isPubliclyVisible: false, verificationBadge: false });
             await profile.save();
         }
 
@@ -151,6 +152,7 @@ export const getVerificationStatus = async (req, res, next) => {
 
         // Safe DTO summary of documents
         const safeDocs = docs.map(d => toSafeVerificationDocumentDTO(d, historyByType.get(d.documentType) || 0));
+        const verificationStages = getWorkerVerificationStages(profile);
 
         res.status(200).json({
             success: true,
@@ -179,9 +181,13 @@ export const getVerificationStatus = async (req, res, next) => {
                     availability: profile.availability,
                     averageRating: profile.averageRating,
                     ratingCount: profile.ratingCount,
+                    driverType: profile.driverType,
+                    companyId: profile.companyId,
+                    isOnline: profile.isOnline,
                     verificationStatus: profile.verificationStatus,
                     kycStatus: profile.verificationStatus,
                     isKycVerified: profile.verificationStatus === 'APPROVED',
+                    ...verificationStages,
                     verificationBadge: profile.verificationBadge || false,
                     onboardingProgressPercent: profile.onboardingProgressPercent,
                     rejectionReason: profile.rejectionReason,
@@ -1062,6 +1068,17 @@ export const submitVerification = async (req, res, next) => {
         profile.latestSubmissionId = submission._id;
         profile.submittedAt = new Date();
         profile.isPubliclyVisible = false; // Block visibility until approved
+        profile.isOnline = false;
+        profile.verificationBadge = false;
+        profile.rejectionReason = undefined;
+        profile.agencyVerificationStatus = profile.driverType === 'AGENCY' ? 'PENDING' : undefined;
+        profile.agencyVerifiedAt = undefined;
+        profile.agencyVerifiedBy = undefined;
+        profile.agencyRejectionReason = undefined;
+        profile.superAdminVerificationStatus = 'PENDING';
+        profile.superAdminVerifiedAt = undefined;
+        profile.superAdminVerifiedBy = undefined;
+        profile.superAdminRejectionReason = undefined;
         await profile.save();
 
         // Lock all current docs to pending review
@@ -1085,12 +1102,13 @@ export const submitVerification = async (req, res, next) => {
         await new Notification({
             recipientId: workerId,
             title: 'Verification Submission Received',
-            message: 'Your verification submission is now pending admin review.',
+            message: profile.driverType === 'AGENCY'
+                ? 'Your verification submission is pending review by your agency, followed by Super Admin approval.'
+                : 'Your verification submission is pending Super Admin review.',
             type: 'INFO'
         }).save();
 
-        // Admin Notification
-        const adminUsers = await User.find({ role: 'ADMIN' });
+        const adminUsers = await User.find({ role: { $in: ['ADMIN', 'SUPER_ADMIN'] } });
         for (const admin of adminUsers) {
             await new Notification({
                 recipientId: admin._id,
@@ -1131,19 +1149,32 @@ export const resubmitVerification = async (req, res, next) => {
     }
 };
 
-const streamVerificationDocument = async (req, res, next, adminOnly) => {
+const streamVerificationDocument = async (req, res, next, accessType) => {
     try {
         const { documentId } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(documentId)) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_DOCUMENT_ID', message: 'Invalid document ID.' });
+        }
         const doc = await VerificationDocument.findById(documentId);
         if (!doc) {
             return res.status(404).json({ success: false, message: 'Document not found.' });
         }
 
-        // Admin access is exposed only through the permission-checked admin route.
+        const workerProfile = accessType === 'company'
+            ? await WorkerProfile.findOne({ userId: doc.workerId }).select('companyId driverType')
+            : null;
         const isOwner = doc.workerId.toString() === req.user.userId && ['WORKER', 'COMPANY'].includes(req.user.role);
         const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(req.user.role);
+        const isCompanyReviewer = req.user.role === 'COMPANY'
+            && workerProfile?.driverType === 'AGENCY'
+            && workerProfile.companyId?.toString() === req.user.userId;
 
-        if (adminOnly ? !isAdmin : !isOwner) {
+        const hasAccess = accessType === 'admin'
+            ? isAdmin
+            : accessType === 'company'
+                ? isCompanyReviewer
+                : isOwner;
+        if (!hasAccess) {
             return res.status(403).json({
                 statusCode: 403,
                 errorCode: 'UNAUTHORIZED',
@@ -1163,6 +1194,16 @@ const streamVerificationDocument = async (req, res, next, adminOnly) => {
             await new AuditLog({
                 actor: req.user.userId,
                 action: 'ADMIN_DOCUMENT_VIEW_ACCESS',
+                resourceType: 'VerificationDocument',
+                resourceId: documentId,
+                ipAddress: req.ip,
+                userAgent: req.headers['user-agent'],
+                requestId: req.requestId
+            }).save();
+        } else if (isCompanyReviewer) {
+            await new AuditLog({
+                actor: req.user.userId,
+                action: 'AGENCY_WORKER_DOCUMENT_VIEW_ACCESS',
                 resourceType: 'VerificationDocument',
                 resourceId: documentId,
                 ipAddress: req.ip,
@@ -1214,8 +1255,9 @@ const streamVerificationDocument = async (req, res, next, adminOnly) => {
     }
 };
 
-export const getDocumentAccess = (req, res, next) => streamVerificationDocument(req, res, next, false);
-export const getAdminDocumentAccess = (req, res, next) => streamVerificationDocument(req, res, next, true);
+export const getDocumentAccess = (req, res, next) => streamVerificationDocument(req, res, next, 'owner');
+export const getAdminDocumentAccess = (req, res, next) => streamVerificationDocument(req, res, next, 'admin');
+export const getCompanyWorkerDocumentAccess = (req, res, next) => streamVerificationDocument(req, res, next, 'company');
 
 export const uploadProfilePhoto = async (req, res, next) => {
     try {

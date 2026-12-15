@@ -9,6 +9,7 @@ import PayoutReconciliationService from '../services/payments/PayoutReconciliati
 import AuditLog from '../models/AuditLog.js';
 import Notification from '../models/Notification.js';
 import WorkerProfile from '../models/WorkerProfile.js';
+import { isWorkerFullyVerified } from '../utils/workerVerificationStages.js';
 
 const toSafePayoutDto = (value) => {
     const payout = value?.toObject ? value.toObject() : value;
@@ -22,7 +23,7 @@ const toSafePayoutDto = (value) => {
 export const createWorkerPayoutAccount = async (req, res, next) => {
     try {
         const workerProfile = await WorkerProfile.findOne({ userId: req.user.userId });
-        if (!workerProfile || workerProfile.verificationStatus !== 'APPROVED') {
+        if (!isWorkerFullyVerified(workerProfile)) {
             return res.status(403).json({
                 statusCode: 403,
                 errorCode: 'UNAUTHORIZED',
@@ -90,7 +91,7 @@ export const disableWorkerPayoutAccount = async (req, res, next) => {
 export const createWorkerPayout = async (req, res, next) => {
     try {
         const workerProfile = await WorkerProfile.findOne({ userId: req.user.userId });
-        if (!workerProfile || workerProfile.verificationStatus !== 'APPROVED') {
+        if (!isWorkerFullyVerified(workerProfile)) {
             return res.status(403).json({
                 statusCode: 403,
                 errorCode: 'UNAUTHORIZED',

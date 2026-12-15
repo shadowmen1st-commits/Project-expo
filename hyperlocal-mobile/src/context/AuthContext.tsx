@@ -19,6 +19,11 @@ export interface UserType {
   phone?: string;
   profileImage?: string | null;
   verificationStatus?: string;
+  driverType?: 'AGENCY' | 'SOLO';
+  agencyVerificationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
+  superAdminVerificationStatus?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  agencyRejectionReason?: string | null;
+  superAdminRejectionReason?: string | null;
   kycStatus?: string;
   isKycVerified?: boolean;
   verificationBadge?: boolean;

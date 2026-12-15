@@ -42,7 +42,7 @@ export default function WorkerDashboard() {
     refreshLocation,
   } = useLocationContext();
 
-  const [isAvailable, setIsAvailable] = useState(true);
+  const [isAvailable, setIsAvailable] = useState(false);
   const [profile, setProfile] = useState<any>(null);
   const [wallet, setWallet] = useState<any>(null);
   const [assignedJobs, setAssignedJobs] = useState<any[]>([]);
@@ -71,7 +71,12 @@ export default function WorkerDashboard() {
       ]);
 
       if (profRes.status === 'fulfilled' && profRes.value?.data) {
-        setProfile(normalizeVerificationProfileResponse(profRes.value.data));
+        const nextProfile = normalizeVerificationProfileResponse(profRes.value.data);
+        setProfile(nextProfile);
+        const approved = nextProfile?.verificationStatus === 'APPROVED'
+          && nextProfile?.superAdminVerificationStatus === 'APPROVED'
+          && (nextProfile?.driverType !== 'AGENCY' || nextProfile?.agencyVerificationStatus === 'APPROVED');
+        setIsAvailable(approved && nextProfile?.isOnline === true);
       }
 
       if (jobRes.status === 'fulfilled' && jobRes.value?.data) {
@@ -187,6 +192,13 @@ export default function WorkerDashboard() {
     profile?.kycStatus ||
     user?.kycStatus ||
     'NOT_SUBMITTED';
+  const agencyVerificationStatus =
+    profile?.agencyVerificationStatus || user?.agencyVerificationStatus || null;
+  const superAdminVerificationStatus =
+    profile?.superAdminVerificationStatus || user?.superAdminVerificationStatus || 'PENDING';
+  const isFullyVerified = verificationStatus === 'APPROVED'
+    && superAdminVerificationStatus === 'APPROVED'
+    && ((profile?.driverType || user?.driverType) !== 'AGENCY' || agencyVerificationStatus === 'APPROVED');
 
   // Calculate real earnings from wallet or completed bookings safely
   const safeAssignedJobs = Array.isArray(assignedJobs) ? assignedJobs : [];
@@ -286,7 +298,8 @@ export default function WorkerDashboard() {
           </View>
           <Switch
             value={isAvailable}
-            onValueChange={setIsAvailable}
+            onValueChange={value => { if (isFullyVerified) setIsAvailable(value); }}
+            disabled={!isFullyVerified}
             trackColor={{ false: '#CBD5E1', true: '#FED7AA' }}
             thumbColor={isAvailable ? '#EA580C' : '#F1F5F9'}
           />
@@ -312,6 +325,24 @@ export default function WorkerDashboard() {
               <View style={{ marginTop: 6 }}>
                 <Badge status={verificationStatus} />
               </View>
+              {user?.driverType === 'AGENCY' && (
+                <Text style={{ fontSize: 10, color: '#64748B', marginTop: 6 }}>
+                  Agency: {agencyVerificationStatus || 'PENDING'}
+                </Text>
+              )}
+              <Text style={{ fontSize: 10, color: '#64748B', marginTop: 2 }}>
+                Super Admin: {superAdminVerificationStatus}
+              </Text>
+              {user?.agencyRejectionReason ? (
+                <Text style={{ fontSize: 10, color: '#B42318', marginTop: 4 }}>
+                  Agency feedback: {user.agencyRejectionReason}
+                </Text>
+              ) : null}
+              {user?.superAdminRejectionReason ? (
+                <Text style={{ fontSize: 10, color: '#B42318', marginTop: 4 }}>
+                  Super Admin feedback: {user.superAdminRejectionReason}
+                </Text>
+              ) : null}
             </View>
             <TouchableOpacity
               style={[
