@@ -25,7 +25,7 @@ import {
     repairAdminPayoutReconciliation,
 } from '../controllers/payoutController.js';
 import { authMiddleware } from '../middleware/auth.js';
-import { requirePermission } from '../middleware/rbac.js';
+import { requirePermission, requireRole } from '../middleware/rbac.js';
 import * as reviewController from '../controllers/reviewController.js';
 import * as communications from '../controllers/adminCommunicationController.js';
 import {
@@ -69,7 +69,7 @@ router.patch('/workers/:id/reactivate', requirePermission('workers.approve'), re
 router.patch('/workers/:id/service-area', requirePermission('workers.approve'), updateWorkerServiceAreaAdmin);
 router.patch('/workers/:id/hourly-rate', requirePermission('workers.approve'), updateWorkerHourlyRateAdmin);
 router.get('/workers/:workerId/active-booking-diagnostic', requirePermission('workers.approve'), getWorkerActiveBookingDiagnosticAdmin);
-router.get('/documents/view/:docId', requirePermission('documents.review'), viewDocumentDetails);
+router.get('/documents/view/:docId', requirePermission('documents.review'), requireRole('SUPER_ADMIN'), viewDocumentDetails);
 
 // ── Categories & Commission ────────────────────────────────────────────────────
 router.post('/categories', requirePermission('categories.manage'), createCategory);

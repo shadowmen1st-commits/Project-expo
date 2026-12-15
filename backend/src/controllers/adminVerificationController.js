@@ -43,105 +43,54 @@ const requireSuperAdmin = (req, res) => {
     return false;
 };
 
+const toAdminVerificationDocumentDTO = (document) => ({
+    _id: String(document._id),
+    documentType: document.documentType,
+    documentNumberLast4: document.documentNumberLast4,
+    verificationStatus: document.verificationStatus,
+    reviewReasonCode: document.reviewReasonCode,
+    reviewComment: document.reviewComment,
+    hasDocumentNumber: Boolean(document.documentNumberEncrypted),
+    uploadedAt: document.uploadedAt,
+    scanStatus: document.scanStatus,
+    expiryDate: document.expiryDate,
+    issueDate: document.issueDate,
+    issuingAuthority: document.issuingAuthority,
+    hasFront: Boolean(document.frontFileId),
+    hasBack: Boolean(document.backFileId),
+    fileMimeType: document.fileMimeType,
+    backFileMimeType: document.backFileMimeType,
+    fileSize: document.fileSize,
+    backFileSize: document.backFileSize,
+    frontFileName: document.metadata?.frontFileName,
+    backFileName: document.metadata?.backFileName,
+    vehicleCategories: Array.isArray(document.metadata?.vehicleCategories) ? document.metadata.vehicleCategories : [],
+    isCurrent: document.isCurrent !== false,
+    version: document.version || 1,
+    replacedDocumentId: document.replacedDocumentId ? String(document.replacedDocumentId) : undefined,
+});
+
+const getSubmissionDocumentDTOs = async (submission, workerId) => {
+    const submittedDocumentIds = (submission.documentIds || [])
+        .map(document => String(document?._id || document))
+        .filter(Boolean);
+    const submittedAt = submission.submittedAt || submission.createdAt;
+    const submittedDocumentFilters = [{ _id: { $in: submittedDocumentIds } }, { uploadedAt: { $exists: false } }];
+    if (submittedAt) submittedDocumentFilters.push({ uploadedAt: { $lte: submittedAt } });
+
+    const documents = await VerificationDocument.find({
+        workerId,
+        $or: submittedDocumentFilters,
+    }).sort({ documentType: 1, uploadedAt: -1, createdAt: -1 }).lean();
+    return documents.map(toAdminVerificationDocumentDTO);
+};
+
 export const getAdminWorkerVerifications = async (req, res, next) => {
     try {
         const { status, categoryId, page = 1, limit = 50 } = req.query;
         const skip = (Number(page) - 1) * Number(limit);
 
-        // 1. Clean up any orphan submissions where workerId is missing or user does not exist
-        const allSubmissions = await VerificationSubmission.find({}).select('_id workerId');
-        for (const sub of allSubmissions) {
-            if (!sub.workerId) {
-                await VerificationSubmission.findByIdAndDelete(sub._id);
-                continue;
-            }
-            const userExists = await User.exists({ _id: sub.workerId, role: 'WORKER' });
-            if (!userExists) {
-                await VerificationSubmission.findByIdAndDelete(sub._id);
-            }
-        }
-
-        // 2. Synchronize all real WorkerProfiles into VerificationSubmissions
-        const allProfiles = await WorkerProfile.find({}).populate('userId', 'name email phone status');
-        for (const profile of allProfiles) {
-            if (!profile.userId) continue;
-            const workerId = profile.userId._id;
-
-            // Map status
-            const pStatus = profile.verificationStatus || 'PENDING_APPROVAL';
-            let mappedStatus = 'PENDING_APPROVAL';
-            if (['APPROVED', 'VERIFIED'].includes(pStatus)) {
-                mappedStatus = 'APPROVED';
-            } else if (['REJECTED'].includes(pStatus)) {
-                mappedStatus = 'REJECTED';
-            } else if (['CHANGES_REQUIRED', 'MORE_INFO_REQUIRED'].includes(pStatus)) {
-                mappedStatus = 'CHANGES_REQUIRED';
-            } else if (['SUSPENDED'].includes(pStatus)) {
-                mappedStatus = 'SUSPENDED';
-            } else {
-                mappedStatus = 'PENDING_APPROVAL';
-            }
-
-            const docs = await VerificationDocument.find({ workerId, isCurrent: true });
-            const docIds = docs.map(d => d._id);
-
-            let sub = await VerificationSubmission.findOne({ workerId }).sort({ version: -1, createdAt: -1 });
-            if (!sub) {
-                sub = await VerificationSubmission.create({
-                    workerId,
-                    submissionNumber: 1,
-                    version: 1,
-                    profileSnapshot: {
-                        fullName: profile.userId.name || profile.fullName || 'Worker Pro',
-                        bio: profile.bio || 'Verified service professional',
-                        hourlyRate: profile.hourlyRate || 250,
-                        yearsOfExperience: profile.yearsOfExperience || 1,
-                    },
-                    serviceSnapshot: {
-                        primaryServiceCategoryId: profile.primaryServiceCategoryId || null,
-                        primaryCategoryName: profile.primaryCategoryName || 'General Services',
-                        serviceCategories: profile.serviceCategories || []
-                    },
-                    documentIds: docIds,
-                    declarationAccepted: true,
-                    consentAccepted: true,
-                    status: mappedStatus,
-                    submittedAt: profile.submittedAt || profile.createdAt || new Date(),
-                });
-            } else {
-                let shouldSave = false;
-                if (sub.status !== mappedStatus) {
-                    sub.status = mappedStatus;
-                    shouldSave = true;
-                }
-                if (!sub.profileSnapshot?.fullName || sub.profileSnapshot.fullName === 'Worker Pro') {
-                    sub.profileSnapshot = {
-                        fullName: profile.userId.name || profile.fullName || 'Worker Pro',
-                        bio: profile.bio || 'Verified service professional',
-                        hourlyRate: profile.hourlyRate || 250,
-                        yearsOfExperience: profile.yearsOfExperience || 1,
-                    };
-                    shouldSave = true;
-                }
-                if (!sub.serviceSnapshot || !sub.serviceSnapshot.primaryCategoryName) {
-                    sub.serviceSnapshot = {
-                        primaryServiceCategoryId: profile.primaryServiceCategoryId || null,
-                        primaryCategoryName: profile.primaryCategoryName || 'General Services',
-                        serviceCategories: profile.serviceCategories || []
-                    };
-                    shouldSave = true;
-                }
-                if (docIds.length > 0 && (!sub.documentIds || sub.documentIds.length === 0)) {
-                    sub.documentIds = docIds;
-                    shouldSave = true;
-                }
-                if (shouldSave) {
-                    await sub.save();
-                }
-            }
-        }
-
-        // 3. Filter submissions by the current worker stage before applying the submission status.
+        // Filter submissions by the current worker stage before applying the submission status.
         const filter = {};
         if (status) {
             if (status === 'PENDING_APPROVAL' || status === 'PENDING') {
@@ -172,30 +121,46 @@ export const getAdminWorkerVerifications = async (req, res, next) => {
             return isAwaitingSuperAdminReview(profile)
                 || ['APPROVED', 'REJECTED', 'CHANGES_REQUIRED', 'SUSPENDED'].includes(profile.verificationStatus);
         });
-        filter.workerId = { $in: allowedProfiles.map(profile => profile.userId) };
+        const validWorkerIds = await User.find({
+            _id: { $in: allowedProfiles.map(profile => profile.userId) },
+            role: 'WORKER',
+        }).distinct('_id');
+        const validWorkerIdSet = new Set(validWorkerIds.map(workerId => String(workerId)));
+        const currentProfiles = allowedProfiles.filter(profile =>
+            validWorkerIdSet.has(String(profile.userId))
+            && profile.latestSubmissionId
+        );
+        filter.workerId = { $in: currentProfiles.map(profile => profile.userId) };
+        filter._id = { $in: currentProfiles.map(profile => profile.latestSubmissionId) };
 
         const count = await VerificationSubmission.countDocuments(filter);
         const submissions = await VerificationSubmission.find(filter)
             .populate('workerId', 'name email phone status')
-            .populate('documentIds')
             .sort({ submittedAt: -1, createdAt: -1 })
             .skip(skip)
             .limit(Number(limit));
 
+        const data = await Promise.all(submissions.map(async submission => {
+            const submissionData = submission.toObject();
+            const workerId = submission.workerId?._id?.toString() || submission.workerId?.toString();
+            const profile = profileByWorkerId.get(workerId);
+            return {
+                ...submissionData,
+                documentIds: await getSubmissionDocumentDTOs(
+                    submission,
+                    submission.workerId?._id || submission.workerId
+                ),
+                workerVerification: profile ? {
+                    driverType: profile.driverType,
+                    verificationStatus: profile.verificationStatus,
+                    ...getWorkerVerificationStages(profile),
+                    rejectionReason: profile.rejectionReason,
+                } : null,
+            };
+        }));
         res.status(200).json({
             success: true,
-            data: submissions.map(submission => {
-                const profile = profileByWorkerId.get(submission.workerId?._id?.toString() || submission.workerId?.toString());
-                return {
-                    ...submission.toObject(),
-                    workerVerification: profile ? {
-                        driverType: profile.driverType,
-                        verificationStatus: profile.verificationStatus,
-                        ...getWorkerVerificationStages(profile),
-                        rejectionReason: profile.rejectionReason,
-                    } : null,
-                };
-            }),
+            data,
             pagination: {
                 total: count,
                 page: Number(page),
@@ -212,8 +177,7 @@ export const getAdminWorkerVerificationDetail = async (req, res, next) => {
     try {
         const { submissionId } = req.params;
         const submission = await VerificationSubmission.findById(submissionId)
-            .populate('workerId', 'name email phone status')
-            .populate('documentIds');
+            .populate('workerId', 'name email phone status');
 
         if (!submission) {
             return res.status(404).json({ success: false, message: 'Submission not found.' });
@@ -226,11 +190,16 @@ export const getAdminWorkerVerificationDetail = async (req, res, next) => {
         }
 
         const events = await VerificationReviewEvent.find({ submissionId }).sort({ createdAt: -1 });
+        const submissionData = submission.toObject();
+        submissionData.documentIds = await getSubmissionDocumentDTOs(
+            submission,
+            submission.workerId?._id || submission.workerId
+        );
 
         res.status(200).json({
             success: true,
             data: {
-                submission,
+                submission: submissionData,
                 workerVerification: profile ? {
                     driverType: profile.driverType,
                     verificationStatus: profile.verificationStatus,

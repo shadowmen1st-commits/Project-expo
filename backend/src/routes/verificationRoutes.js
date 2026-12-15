@@ -62,7 +62,7 @@ router.get('/worker/verification/documents/:documentId/access', authMiddleware, 
 router.get('/worker/verification/documents/file/:documentId', authMiddleware, getDocumentAccess);
 
 // Admin verification routes
-router.get('/admin/worker-verifications/documents/:documentId/access', authMiddleware, requirePermission('workerVerification.viewDocuments'), getAdminDocumentAccess);
+router.get('/admin/worker-verifications/documents/:documentId/access', authMiddleware, requirePermission('workerVerification.viewDocuments'), requireRole('SUPER_ADMIN'), getAdminDocumentAccess);
 router.get('/admin/worker-verifications', authMiddleware, requirePermission('workerVerification.read'), getAdminWorkerVerifications);
 router.get('/admin/worker-verifications/:submissionId', authMiddleware, requirePermission('workerVerification.read'), getAdminWorkerVerificationDetail);
 router.post('/admin/worker-verifications/:submissionId/start-review', authMiddleware, requirePermission('workerVerification.review'), startReview);

@@ -37,7 +37,7 @@ const createCompany = async (name, email, phone) => {
     return user;
 };
 
-const createSubmittedWorker = async ({ name, email, phone, companyId }) => {
+const createSubmittedWorker = async ({ name, email, phone, companyId, driverType = 'AGENCY' }) => {
     const user = await User.create({
         name,
         email,
@@ -49,10 +49,10 @@ const createSubmittedWorker = async ({ name, email, phone, companyId }) => {
     const profile = await WorkerProfile.create({
         userId: user._id,
         fullName: name,
-        driverType: 'AGENCY',
+        driverType,
         companyId,
         verificationStatus: 'PENDING_APPROVAL',
-        agencyVerificationStatus: 'PENDING',
+        ...(driverType === 'AGENCY' ? { agencyVerificationStatus: 'PENDING' } : {}),
         superAdminVerificationStatus: 'PENDING',
         isPubliclyVisible: false,
         isOnline: false,
@@ -80,6 +80,7 @@ async function main() {
     try {
         const agencyA = await createCompany('Agency A', 'agency-a@test.local', '9998881001');
         const agencyB = await createCompany('Agency B', 'agency-b@test.local', '9998881002');
+        const agencyC = await createCompany('Agency C', 'agency-c@test.local', '9998881003');
         const linkedWorker = await createSubmittedWorker({
             name: 'Agency A Worker',
             email: 'worker-a@test.local',
@@ -97,6 +98,13 @@ async function main() {
             email: 'worker-c@test.local',
             phone: '9998882003',
             companyId: agencyA._id,
+        });
+        const soloWorker = await createSubmittedWorker({
+            name: 'Independent Worker',
+            email: 'solo-worker@test.local',
+            phone: '9998882004',
+            companyId: null,
+            driverType: 'SOLO',
         });
 
         const admin = await User.create({
@@ -118,10 +126,12 @@ async function main() {
 
         const agencyAAgent = request.agent(app);
         const agencyBAgent = request.agent(app);
+        const agencyCAgent = request.agent(app);
         const adminAgent = request.agent(app);
         const superAdminAgent = request.agent(app);
         await agencyAAgent.post('/api/auth/login').send({ email: agencyA.email, password: 'CompanyPass123' });
         await agencyBAgent.post('/api/auth/login').send({ email: agencyB.email, password: 'CompanyPass123' });
+        await agencyCAgent.post('/api/auth/login').send({ email: agencyC.email, password: 'CompanyPass123' });
         await adminAgent.post('/api/auth/login').send({ email: admin.email, password: 'AdminPass123' });
         await superAdminAgent.post('/api/auth/login').send({ email: superAdmin.email, password: 'SuperAdminPass123' });
 
@@ -133,12 +143,27 @@ async function main() {
             superAdminVerificationStatus: 'APPROVED',
         }), false);
 
+        const unauthenticatedList = await request(app).get('/api/v1/company/worker-verifications');
+        assert.equal(unauthenticatedList.status, 401);
+        const adminList = await adminAgent.get('/api/v1/company/worker-verifications');
+        assert.equal(adminList.status, 403);
+
         const agencyAList = await agencyAAgent.get('/api/v1/company/worker-verifications');
         assert.equal(agencyAList.status, 200);
         assert.deepEqual(
             agencyAList.body.data.map((entry) => entry.worker.id).sort(),
             [linkedWorker.user._id.toString(), rejectedWorker.user._id.toString()].sort(),
         );
+        assert.ok(!agencyAList.body.data.some((entry) => entry.worker.id === soloWorker.user._id.toString()));
+
+        const agencyBList = await agencyBAgent.get('/api/v1/company/worker-verifications');
+        assert.deepEqual(
+            agencyBList.body.data.map((entry) => entry.worker.id),
+            [otherAgencyWorker.user._id.toString()],
+        );
+        const emptyCompanyList = await agencyCAgent.get('/api/v1/company/worker-verifications');
+        assert.equal(emptyCompanyList.status, 200);
+        assert.deepEqual(emptyCompanyList.body.data, []);
 
         const missingReason = await agencyAAgent
             .post(`/api/v1/company/worker-verifications/${rejectedWorker.user._id}/REJECT`)
@@ -149,6 +174,10 @@ async function main() {
             .post(`/api/v1/company/worker-verifications/${linkedWorker.user._id}/APPROVE`)
             .send({});
         assert.equal(crossAgencyDecision.status, 404);
+        const adminDecision = await adminAgent
+            .post(`/api/v1/company/worker-verifications/${linkedWorker.user._id}/APPROVE`)
+            .send({});
+        assert.equal(adminDecision.status, 403);
 
         const approval = await agencyAAgent
             .post(`/api/v1/company/worker-verifications/${linkedWorker.user._id}/APPROVE`)
@@ -171,6 +200,9 @@ async function main() {
         assert.equal(rejectedProfile.agencyVerificationStatus, 'REJECTED');
         assert.equal(rejectedProfile.agencyRejectionReason, 'Identity document details do not match.');
         assert.equal(rejectedProfile.isPubliclyVisible, false);
+        const noPendingWorkers = await agencyAAgent.get('/api/v1/company/worker-verifications');
+        assert.equal(noPendingWorkers.status, 200);
+        assert.deepEqual(noPendingWorkers.body.data, []);
 
         const queue = await adminAgent.get('/api/v1/admin/worker-verifications?status=PENDING_APPROVAL');
         assert.equal(queue.status, 200);
@@ -184,7 +216,7 @@ async function main() {
         assert.equal(prematureDecision.status, 409);
         assert.equal(prematureDecision.body.errorCode, 'AGENCY_APPROVAL_REQUIRED');
 
-        console.log('AGENCY_WORKER_VERIFICATION_TESTS_PASSED=10');
+        console.log('AGENCY_WORKER_VERIFICATION_TESTS_PASSED');
     } finally {
         await stopTestEnvironment();
     }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, FileText, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Eye, FileText, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import api from '../config/api';
 
 const statusClass = (status) => {
@@ -14,6 +14,7 @@ export default function AgencyWorkerVerificationPanel() {
     const [error, setError] = useState('');
     const [actionWorkerId, setActionWorkerId] = useState('');
     const [rejectingWorker, setRejectingWorker] = useState(null);
+    const [detailsWorker, setDetailsWorker] = useState(null);
     const [rejectionReason, setRejectionReason] = useState('');
     const [preview, setPreview] = useState(null);
 
@@ -22,7 +23,10 @@ export default function AgencyWorkerVerificationPanel() {
         setError('');
         try {
             const response = await api.get('/company/worker-verifications');
-            setItems(response.data?.data || []);
+            if (!Array.isArray(response.data?.data)) {
+                throw new Error('The worker verification response was invalid.');
+            }
+            setItems(response.data.data);
         } catch (requestError) {
             setError(requestError.response?.data?.message || 'Could not load worker verification requests.');
         } finally {
@@ -86,10 +90,10 @@ export default function AgencyWorkerVerificationPanel() {
             {error && <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{error}</div>}
             {loading ? (
                 <div className="rounded-2xl border border-[#FEF3C7] bg-white p-8 text-center text-sm text-[#6B7280]">Loading linked workers...</div>
-            ) : items.length === 0 ? (
+            ) : error ? null : items.length === 0 ? (
                 <div className="rounded-2xl border border-[#FEF3C7] bg-white p-10 text-center">
                     <ShieldCheck className="mx-auto h-9 w-9 text-[#F97316]" />
-                    <p className="mt-3 text-sm font-bold text-[#111827]">No linked Agency Drivers found.</p>
+                    <p className="mt-3 text-sm font-bold text-[#111827]">No pending worker verification requests.</p>
                 </div>
             ) : (
                 <div className="space-y-4">
@@ -105,6 +109,9 @@ export default function AgencyWorkerVerificationPanel() {
                                         <p className="mt-1 text-xs text-[#6B7280]">
                                             Submitted {worker.submittedAt ? new Date(worker.submittedAt).toLocaleDateString() : 'not yet'}
                                         </p>
+                                        <span className="mt-2 inline-flex rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700">
+                                            Agency Driver
+                                        </span>
                                     </div>
                                     <div className="flex flex-wrap gap-2">
                                         <span className={`rounded-full border px-2.5 py-1 text-xs font-bold ${statusClass(worker.agencyVerificationStatus)}`}>
@@ -128,6 +135,9 @@ export default function AgencyWorkerVerificationPanel() {
                                                     <FileText className="h-4 w-4 text-[#F97316]" />
                                                     <span className="font-semibold">{document.documentType}</span>
                                                     <span className="text-[#6B7280]">{document.documentNumberLast4 ? `•••• ${document.documentNumberLast4}` : ''}</span>
+                                                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusClass(document.verificationStatus)}`}>
+                                                        {document.verificationStatus || 'PENDING'}
+                                                    </span>
                                                     {document.hasFront && <button type="button" onClick={() => viewDocument(document, 'front')} className="font-bold text-[#C2410C] underline">Front</button>}
                                                     {document.hasBack && <button type="button" onClick={() => viewDocument(document, 'back')} className="font-bold text-[#C2410C] underline">Back</button>}
                                                 </div>
@@ -137,6 +147,13 @@ export default function AgencyWorkerVerificationPanel() {
                                 </div>
 
                                 <div className="mt-5 flex flex-wrap gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setDetailsWorker({ worker, documents })}
+                                        className="inline-flex items-center gap-2 rounded-xl border border-[#FEF3C7] bg-white px-4 py-2 text-sm font-bold text-[#4B5563]"
+                                    >
+                                        <Eye className="h-4 w-4" /> View Details
+                                    </button>
                                     <button
                                         type="button"
                                         onClick={() => decide(worker, 'approve')}
@@ -175,6 +192,55 @@ export default function AgencyWorkerVerificationPanel() {
                         <div className="mt-4 flex justify-end gap-2">
                             <button type="button" onClick={() => setRejectingWorker(null)} className="rounded-xl border px-4 py-2 text-sm font-bold">Cancel</button>
                             <button type="button" onClick={() => decide(rejectingWorker, 'reject', rejectionReason)} disabled={!rejectionReason.trim() || Boolean(actionWorkerId)} className="rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-40">Confirm rejection</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {detailsWorker && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+                    <div role="dialog" aria-modal="true" aria-labelledby="agency-worker-details-title" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+                        <div className="flex items-start justify-between gap-4">
+                            <div>
+                                <h3 id="agency-worker-details-title" className="text-lg font-extrabold text-[#111827]">{detailsWorker.worker.name}</h3>
+                                <p className="mt-1 text-sm text-[#6B7280]">
+                                    {detailsWorker.worker.email}{detailsWorker.worker.phone ? ` · ${detailsWorker.worker.phone}` : ''}
+                                </p>
+                            </div>
+                            <button type="button" onClick={() => setDetailsWorker(null)} aria-label="Close worker details">
+                                <X className="h-5 w-5" />
+                            </button>
+                        </div>
+                        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                            <p className="rounded-xl bg-[#FAFAF9] p-3 text-sm"><strong>Worker type:</strong> Agency Driver</p>
+                            <p className="rounded-xl bg-[#FAFAF9] p-3 text-sm"><strong>KYC status:</strong> {detailsWorker.worker.verificationStatus}</p>
+                            <p className="rounded-xl bg-[#FAFAF9] p-3 text-sm"><strong>Agency approval:</strong> {detailsWorker.worker.agencyVerificationStatus}</p>
+                            <p className="rounded-xl bg-[#FAFAF9] p-3 text-sm"><strong>Super Admin approval:</strong> {detailsWorker.worker.superAdminVerificationStatus}</p>
+                        </div>
+                        {detailsWorker.worker.agencyRejectionReason && (
+                            <p className="mt-3 text-sm text-red-700">Agency rejection reason: {detailsWorker.worker.agencyRejectionReason}</p>
+                        )}
+                        {detailsWorker.worker.superAdminRejectionReason && (
+                            <p className="mt-2 text-sm text-red-700">Super Admin rejection reason: {detailsWorker.worker.superAdminRejectionReason}</p>
+                        )}
+                        <div className="mt-5">
+                            <h4 className="font-bold text-[#111827]">KYC documents</h4>
+                            {detailsWorker.documents.length ? (
+                                <ul className="mt-2 space-y-2">
+                                    {detailsWorker.documents.map(document => (
+                                        <li key={document.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E5E7EB] p-3 text-sm">
+                                            <FileText className="h-4 w-4 text-[#F97316]" />
+                                            <span className="font-semibold">{document.documentType}</span>
+                                            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusClass(document.verificationStatus)}`}>
+                                                {document.verificationStatus || 'PENDING'}
+                                            </span>
+                                            {document.documentNumberLast4 ? <span className="text-[#6B7280]">•••• {document.documentNumberLast4}</span> : null}
+                                            {document.hasFront && <button type="button" onClick={() => viewDocument(document, 'front')} className="font-bold text-[#C2410C] underline">View front</button>}
+                                            {document.hasBack && <button type="button" onClick={() => viewDocument(document, 'back')} className="font-bold text-[#C2410C] underline">View back</button>}
+                                        </li>
+                                    ))}
+                                </ul>
+                            ) : <p className="mt-2 text-sm text-[#6B7280]">No documents submitted yet.</p>}
                         </div>
                     </div>
                 </div>

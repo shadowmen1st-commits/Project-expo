@@ -1398,22 +1398,16 @@ export default function WorkerProfileScreen() {
 
         <Section title="Professional details" subtitle="Help customers understand the services and experience you offer." icon="briefcase-outline">
           <Text style={styles.fieldLabel}>Services offered</Text>
-          <ServiceCategoryPicker
-            categories={categories}
-            selectedCategoryIds={draft.categoryIds}
-            editable={canEditServiceSelections}
-            loading={categoriesLoading}
-            error={categoryLoadError}
-            onRetry={() => void retryCategories()}
-            onToggle={toggleDraftCategory}
-          />
-          {hasUnavailableSelectedCategories ? (
-            <Text style={[styles.helperText, { marginBottom: 8 }]}>
-              Some saved categories are not in the active list and have been preserved.
-            </Text>
+          <Text style={[styles.fieldLabel, { marginTop: 4 }]}>Specific services you provide</Text>
+          {categoriesLoading || subcategoriesLoading ? <ActivityIndicator size="small" color="#EA5800" /> : null}
+          {categoryLoadError ? (
+            <View style={{ marginBottom: 8 }}>
+              <Text style={styles.errorText}>{categoryLoadError}</Text>
+              <TouchableOpacity onPress={() => void retryCategories()}>
+                <Text style={styles.retryText}>Retry loading categories</Text>
+              </TouchableOpacity>
+            </View>
           ) : null}
-          <Text style={[styles.fieldLabel, { marginTop: 8 }]}>Specific services you provide</Text>
-          {subcategoriesLoading ? <ActivityIndicator size="small" color="#EA5800" /> : null}
           {subcategoryLoadError ? (
             <View style={{ marginBottom: 8 }}>
               <Text style={styles.errorText}>{subcategoryLoadError}</Text>
@@ -1423,13 +1417,19 @@ export default function WorkerProfileScreen() {
             </View>
           ) : null}
           {selectedCategories.length === 0 ? (
-            <Text style={styles.helperText}>Select a main category to choose its specific services.</Text>
+            draft.categoryIds.length === 0 ? (
+              <Text style={styles.helperText}>
+                Please select your main service categories in My Services &amp; Subcategories first.
+              </Text>
+            ) : hasUnavailableSelectedCategories ? (
+              <Text style={styles.helperText}>Saved categories are not currently available and have been preserved.</Text>
+            ) : null
           ) : (
             selectedCategories.map(category => {
               const childOptions = availableSubcategories.filter(option => option.categoryId === category.id);
               return (
-                <View key={category.id} style={{ width: '100%', marginBottom: 8 }}>
-                  <Text style={styles.helperText}>{category.name}</Text>
+                <View key={category.id} style={[styles.documentCard, { width: '100%', marginBottom: 8 }]}>
+                  <Text style={styles.fieldLabel}>{category.name}</Text>
                   {childOptions.length > 0 ? (
                     <View style={styles.categoryGrid}>
                       {childOptions.map(subcategory => {
@@ -1457,7 +1457,7 @@ export default function WorkerProfileScreen() {
                       })}
                     </View>
                   ) : !subcategoriesLoading && !subcategoryLoadError ? (
-                    <Text style={styles.helperText}>No active subcategories under {category.name}.</Text>
+                    <Text style={styles.helperText}>No active subcategories available for this category yet.</Text>
                   ) : null}
                 </View>
               );
@@ -1587,7 +1587,7 @@ export default function WorkerProfileScreen() {
                         {subcategoriesLoading ? (
                           <ActivityIndicator size="small" color="#EA5800" />
                         ) : catSubs.length === 0 && !subcategoryLoadError ? (
-                          <Text style={styles.helperText}>No active subcategories under {category.name}.</Text>
+                          <Text style={styles.helperText}>No active subcategories available for this category yet.</Text>
                         ) : catSubs.length > 0 ? (
                           catSubs.map(sub => {
                             const selected = draft.subcategoryIds.includes(sub.id);

@@ -919,7 +919,11 @@ export const softDeleteDocument = async (req, res, next) => {
 
         const doc = await VerificationDocument.findById(documentId);
         if (!doc) {
-            return res.status(404).json({ success: false, message: 'Document not found.' });
+            return res.status(404).json({
+                success: false,
+                errorCode: 'DOCUMENT_NOT_FOUND',
+                message: 'Document not found.',
+            });
         }
 
         if (doc.workerId.toString() !== workerId) {
@@ -1188,7 +1192,11 @@ const streamVerificationDocument = async (req, res, next, accessType) => {
         }
         const fileId = side === 'back' ? doc.backFileId : doc.frontFileId;
         if (!fileId || path.basename(fileId) !== fileId || fileId.includes('/') || fileId.includes('\\')) {
-            return res.status(404).json({ success: false, message: 'Document file reference is invalid.' });
+            return res.status(404).json({
+                success: false,
+                errorCode: 'DOCUMENT_FILE_REFERENCE_INVALID',
+                message: 'Document file reference is invalid.',
+            });
         }
         if (isAdmin) {
             await new AuditLog({
@@ -1211,45 +1219,67 @@ const streamVerificationDocument = async (req, res, next, accessType) => {
                 requestId: req.requestId
             }).save();
         }
-        if (doc.storageProvider === 'GRIDFS') {
+        const streamFromGridFs = async () => {
             const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'verificationDocuments' });
-            const files = await bucket.find({ filename: fileId }).toArray();
-            if (!files.length) {
-                return res.status(404).json({ success: false, message: 'Document file not found.' });
-            }
+            const file = await bucket.find({ filename: fileId }).next();
+            if (!file) return false;
             const contentType = side === 'back' ? doc.backFileMimeType : doc.fileMimeType;
-            res.setHeader('Content-Type', contentType || files[0].contentType || 'application/octet-stream');
+            res.setHeader('Content-Type', contentType || file.contentType || 'application/octet-stream');
             res.setHeader('Cache-Control', 'private, no-store, max-age=0');
             res.setHeader('X-Content-Type-Options', 'nosniff');
             res.setHeader('Content-Disposition', `inline; filename="document${path.extname(fileId)}"`);
-            const downloadStream = bucket.openDownloadStream(files[0]._id);
+            const downloadStream = bucket.openDownloadStream(file._id);
             downloadStream.on('error', error => {
                 if (!res.headersSent) {
-                    res.status(404).json({ success: false, message: 'Document file could not be read.' });
+                    res.status(404).json({
+                        success: false,
+                        errorCode: 'DOCUMENT_FILE_MISSING',
+                        message: 'Document file could not be read from private storage.',
+                    });
                 } else {
                     res.destroy(error);
                 }
             });
-            return downloadStream.pipe(res);
-        }
-        const filePath = path.join(STORAGE_DIR, fileId);
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).json({ success: false, message: 'Document file not found on disk.' });
+            downloadStream.pipe(res);
+            return true;
+        };
+
+        if (doc.storageProvider === 'GRIDFS') {
+            if (await streamFromGridFs()) return;
+            return res.status(404).json({
+                success: false,
+                errorCode: 'DOCUMENT_FILE_MISSING',
+                message: 'Document file was not found in private storage.',
+            });
         }
 
-        res.setHeader('Content-Type', side === 'back' ? doc.backFileMimeType || doc.fileMimeType : doc.fileMimeType);
-        res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Content-Disposition', `inline; filename="document${path.extname(fileId)}"`);
-        const downloadStream = fs.createReadStream(filePath);
-        downloadStream.on('error', error => {
-            if (!res.headersSent) {
-                res.status(404).json({ success: false, message: 'Document file could not be read.' });
-            } else {
-                res.destroy(error);
-            }
+        const filePath = path.join(STORAGE_DIR, fileId);
+        if (fs.existsSync(filePath)) {
+            res.setHeader('Content-Type', side === 'back' ? doc.backFileMimeType || doc.fileMimeType : doc.fileMimeType);
+            res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Content-Disposition', `inline; filename="document${path.extname(fileId)}"`);
+            const localStream = fs.createReadStream(filePath);
+            localStream.on('error', error => {
+                if (!res.headersSent) {
+                    res.status(404).json({
+                        success: false,
+                        errorCode: 'DOCUMENT_FILE_MISSING',
+                        message: 'Document file could not be read from private storage.',
+                    });
+                } else {
+                    res.destroy(error);
+                }
+            });
+            return localStream.pipe(res);
+        }
+
+        if (await streamFromGridFs()) return;
+        return res.status(404).json({
+            success: false,
+            errorCode: 'DOCUMENT_FILE_MISSING',
+            message: 'Document file was not found in private storage.',
         });
-        downloadStream.pipe(res);
     } catch (error) {
         next(error);
     }

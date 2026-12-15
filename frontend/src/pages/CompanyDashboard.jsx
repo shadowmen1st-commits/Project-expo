@@ -651,6 +651,9 @@ export default function CompanyDashboard() {
                     </div>
                 )}
 
+                {/* Agency worker verification */}
+                {activeTab === 'worker-verification' && <AgencyWorkerVerificationPanel />}
+
                 {/* Company Profile Tab */}
                 {activeTab === 'profile' && companyInfo && (
                     <div className="bg-white border border-[#FEF3C7] p-5 sm:p-8 rounded-3xl w-full max-w-2xl shadow-sm space-y-6">
@@ -1155,7 +1158,6 @@ export default function CompanyDashboard() {
                                                         <p className="text-xs text-[#6B7280] truncate">{workerEmail}</p>
                                                     )}
 
-                                                    {activeTab === 'worker-verification' && <AgencyWorkerVerificationPanel />}
                                                     {workerPhone && (
                                                         <p className="text-xs text-[#6B7280]">{workerPhone}</p>
                                                     )}

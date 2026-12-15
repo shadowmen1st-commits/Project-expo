@@ -732,9 +732,27 @@ export const getCompanyWorkerVerifications = async (req, res, next) => {
         const profiles = await WorkerProfile.find({
             companyId: req.user.userId,
             driverType: 'AGENCY',
+            agencyVerificationStatus: { $in: [null, 'PENDING'] },
+            verificationStatus: { $in: ['PENDING_APPROVAL', 'UNDER_REVIEW', 'SUBMITTED'] },
+            latestSubmissionId: { $exists: true, $ne: null },
         }).populate('userId', 'name email phone status profileImage').sort({ createdAt: -1 });
 
-        const verifications = await Promise.all(profiles.filter(profile => profile.userId).map(async (profile) => {
+        const pendingSubmissions = profiles.length
+            ? await VerificationSubmission.find({
+                _id: { $in: profiles.map(profile => profile.latestSubmissionId) },
+                workerId: { $in: profiles.map(profile => profile.userId?._id).filter(Boolean) },
+                status: { $in: ['PENDING_APPROVAL', 'UNDER_REVIEW', 'PENDING', 'SUBMITTED'] },
+            }).select('_id workerId').lean()
+            : [];
+        const pendingSubmissionWorkers = new Map(
+            pendingSubmissions.map(submission => [String(submission._id), String(submission.workerId)])
+        );
+        const pendingProfiles = profiles.filter(profile =>
+            profile.userId
+            && pendingSubmissionWorkers.get(String(profile.latestSubmissionId)) === String(profile.userId._id)
+        );
+
+        const verifications = await Promise.all(pendingProfiles.map(async (profile) => {
             const documents = await VerificationDocument.find({ workerId: profile.userId._id, isCurrent: true })
                 .select('documentType documentNumberLast4 verificationStatus reviewReasonCode reviewComment expiryDate issueDate frontFileId backFileId fileMimeType backFileMimeType uploadedAt');
             return {

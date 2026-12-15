@@ -157,6 +157,50 @@ async function main() {
         assert.equal(uploadOtherRes.status, 201);
         const otherDocId = uploadOtherRes.body.document.id;
 
+        const uploadExperienceRes = await workerAgent.post('/api/v1/worker/verification/documents')
+            .field('documentType', 'EXPERIENCE_CERTIFICATE')
+            .attach('file', pngBuffer, 'experience.png');
+        assert.equal(uploadExperienceRes.status, 201);
+
+        const storageBucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'verificationDocuments' });
+        const historicalFileName = `history-${new mongoose.Types.ObjectId()}.png`;
+        const historicalUpload = storageBucket.openUploadStream(historicalFileName, { contentType: 'image/png' });
+        await new Promise((resolve, reject) => {
+            historicalUpload.on('finish', resolve);
+            historicalUpload.on('error', reject);
+            historicalUpload.end(pngBuffer);
+        });
+        const historicalAadhaar = await VerificationDocument.create({
+            workerId: workerUser._id,
+            documentType: 'AADHAAR',
+            frontFile: 'PRIVATE',
+            frontFileId: historicalFileName,
+            fileMimeType: 'image/png',
+            fileSize: pngBuffer.length,
+            storageProvider: 'LOCAL',
+            verificationStatus: 'REJECTED',
+            isCurrent: false,
+            version: 1,
+            uploadedAt: new Date(Date.now() - 2000),
+        });
+        const missingStorageDocument = await VerificationDocument.create({
+            workerId: workerUser._id,
+            documentType: 'OTHER',
+            frontFile: 'PRIVATE',
+            frontFileId: `missing-${new mongoose.Types.ObjectId()}.png`,
+            fileMimeType: 'image/png',
+            fileSize: pngBuffer.length,
+            storageProvider: 'GRIDFS',
+            verificationStatus: 'CHANGES_REQUIRED',
+            isCurrent: false,
+            version: 1,
+            uploadedAt: new Date(Date.now() - 1000),
+        });
+        await VerificationDocument.updateOne(
+            { _id: aadhaarDocId },
+            { $set: { replacedDocumentId: historicalAadhaar._id, version: 2 } }
+        );
+
         // Submit verification
         const submitRes = await workerAgent.post('/api/v1/worker/verification/submit').send({
             declarationAccepted: true,
@@ -164,6 +208,68 @@ async function main() {
         });
         assert.equal(submitRes.status, 200);
         const submissionId = submitRes.body.data.submissionId;
+        const submittedRecord = await VerificationSubmission.findById(submissionId);
+        assert.equal(submittedRecord.documentIds.length, 6);
+        submittedRecord.documentIds = [aadhaarDocId, panDocId, addressDocId];
+        await submittedRecord.save();
+
+        const threeDocWorker = await User.create({
+            name: 'Three Document Worker',
+            email: 'three-doc-worker@test.local',
+            phone: '9998882225',
+            passwordHash: await hashPassword('ThreeDocPass123'),
+            role: 'WORKER',
+            status: 'ACTIVE',
+        });
+        const threeDocProfile = await WorkerProfile.create({
+            userId: threeDocWorker._id,
+            fullName: threeDocWorker.name,
+            verificationStatus: 'DRAFT',
+            driverType: 'SOLO',
+            superAdminVerificationStatus: 'PENDING',
+        });
+        const threeDocAgent = request.agent(app);
+        await threeDocAgent.post('/api/auth/login').send({ email: threeDocWorker.email, password: 'ThreeDocPass123' });
+        const threeDocIds = [];
+        for (const [documentType, documentNumber] of [
+            ['AADHAAR', '444455556666'],
+            ['PAN', 'FGHIJ6789K'],
+            ['ADDRESS_PROOF', 'ADDR-THREE'],
+        ]) {
+            const upload = await threeDocAgent.post('/api/v1/worker/verification/documents')
+                .field('documentType', documentType)
+                .field('documentNumber', documentNumber)
+                .attach('file', pngBuffer, `${documentType.toLowerCase()}.png`);
+            assert.equal(upload.status, 201);
+            threeDocIds.push(upload.body.document.id);
+        }
+        const threeDocSubmission = await VerificationSubmission.create({
+            workerId: threeDocWorker._id,
+            submissionNumber: 1,
+            version: 1,
+            profileSnapshot: { fullName: threeDocWorker.name },
+            serviceSnapshot: {},
+            documentIds: threeDocIds,
+            declarationAccepted: true,
+            consentAccepted: true,
+            status: 'PENDING_APPROVAL',
+        });
+        threeDocProfile.verificationStatus = 'PENDING_APPROVAL';
+        threeDocProfile.latestSubmissionId = threeDocSubmission._id;
+        threeDocProfile.submittedAt = new Date();
+        await threeDocProfile.save();
+
+        const orphanSubmission = await VerificationSubmission.create({
+            workerId: customerUser._id,
+            submissionNumber: 1,
+            version: 1,
+            profileSnapshot: { fullName: customerUser.name },
+            serviceSnapshot: {},
+            documentIds: [],
+            declarationAccepted: true,
+            consentAccepted: true,
+            status: 'PENDING_APPROVAL',
+        });
 
         // 1. Admin lists verifications (succeeds)
         await test('admin can view verification queue', async () => {
@@ -171,11 +277,35 @@ async function main() {
             assert.equal(res.status, 200);
             assert.equal(res.body.success, true);
             assert.ok(res.body.data.length > 0);
+            const fullWorkerEntry = res.body.data.find(entry => String(entry.workerId?._id) === String(workerUser._id));
+            const threeDocEntry = res.body.data.find(entry => String(entry.workerId?._id) === String(threeDocWorker._id));
+            assert.equal(fullWorkerEntry.documentIds.length, 8);
+            assert.equal(fullWorkerEntry.documentIds.filter(document => document.documentType === 'AADHAAR').length, 2);
+            const historicalDocumentDTO = fullWorkerEntry.documentIds.find(document => document._id === String(historicalAadhaar._id));
+            const currentAadhaarDTO = fullWorkerEntry.documentIds.find(document => document._id === String(aadhaarDocId));
+            assert.equal(historicalDocumentDTO.isCurrent, false);
+            assert.equal(historicalDocumentDTO.verificationStatus, 'REJECTED');
+            assert.equal(currentAadhaarDTO.replacedDocumentId, String(historicalAadhaar._id));
+            assert.equal(threeDocEntry.documentIds.length, 3);
+            assert.ok(fullWorkerEntry.documentIds.every(document => !('frontFileId' in document) && !('documentNumberEncrypted' in document)));
+            assert.equal(await VerificationDocument.countDocuments({ workerId: workerUser._id }), 8);
+            assert.equal((await VerificationSubmission.findById(submissionId)).documentIds.length, 3);
+            assert.ok(await VerificationSubmission.exists({ _id: orphanSubmission._id }));
+
+            for (const document of fullWorkerEntry.documentIds.filter(document => document._id !== String(missingStorageDocument._id))) {
+                const preview = await superAdminAgent
+                    .get(`/api/v1/admin/worker-verifications/documents/${document._id}/access?side=front`);
+                assert.equal(preview.status, 200, `expected document ${document._id} to stream`);
+            }
+            const missingPreview = await superAdminAgent
+                .get(`/api/v1/admin/worker-verifications/documents/${missingStorageDocument._id}/access?side=front`);
+            assert.equal(missingPreview.status, 404);
+            assert.equal(missingPreview.body.errorCode, 'DOCUMENT_FILE_MISSING');
         });
 
-        await test('admin streams uploaded front and back document sides through the permission-checked route', async () => {
+        await test('Super Admin streams uploaded front and back document sides through the permission-checked route', async () => {
             for (const side of ['front', 'back']) {
-                const res = await adminAgent.get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access?side=${side}`);
+                const res = await superAdminAgent.get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access?side=${side}`);
                 assert.equal(res.status, 200);
                 assert.equal(res.headers['content-type'], 'image/png');
                 assert.equal(res.headers['cache-control'], 'private, no-store, max-age=0');
@@ -187,8 +317,8 @@ async function main() {
             assert.equal(document.storageProvider, 'GRIDFS');
         });
 
-        await test('admin can retrieve an uploaded PDF with its saved MIME type', async () => {
-            const res = await adminAgent
+        await test('Super Admin can retrieve an uploaded PDF with its saved MIME type', async () => {
+            const res = await superAdminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${otherDocId}/access`);
             assert.equal(res.status, 200);
             assert.equal(res.headers['content-type'], 'application/pdf');
@@ -208,22 +338,32 @@ async function main() {
                 .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access`);
             assert.equal(worker.status, 403);
 
+            const admin = await adminAgent
+                .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access`);
+            assert.equal(admin.status, 403);
+
             const adminUsingWorkerRoute = await adminAgent
                 .get(`/api/v1/worker/verification/documents/${aadhaarDocId}/access`);
             assert.equal(adminUsingWorkerRoute.status, 403);
+
+            const adminDecryption = await adminAgent.get(`/api/v1/admin/documents/view/${aadhaarDocId}`);
+            assert.equal(adminDecryption.status, 403);
+            const superAdminDecryption = await superAdminAgent.get(`/api/v1/admin/documents/view/${aadhaarDocId}`);
+            assert.equal(superAdminDecryption.status, 200);
         });
 
         await test('admin document access reports missing document and missing side', async () => {
-            const missingDocument = await adminAgent
+            const missingDocument = await superAdminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${new mongoose.Types.ObjectId()}/access`);
             assert.equal(missingDocument.status, 404);
             assert.equal(missingDocument.body.message, 'Document not found.');
 
-            const missingBackSide = await adminAgent
+            const missingBackSide = await superAdminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${licenseDocId}/access?side=back`);
             assert.equal(missingBackSide.status, 404);
+            assert.equal(missingBackSide.body.errorCode, 'DOCUMENT_FILE_REFERENCE_INVALID');
 
-            const invalidSide = await adminAgent
+            const invalidSide = await superAdminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access?side=middle`);
             assert.equal(invalidSide.status, 400);
         });

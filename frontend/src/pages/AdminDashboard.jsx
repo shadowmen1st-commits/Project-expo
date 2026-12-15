@@ -144,9 +144,14 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             setDocumentPreviewUrl('');
             setDocumentPreviewMime('');
             setDocumentPreviewError('');
+            setDocumentPreviewLoading(false);
             setZoomScale(1);
             setRotateDeg(0);
             if (!activePreviewDoc?._id) return;
+            if (user?.role !== 'SUPER_ADMIN') {
+                setDocumentPreviewError('Private document previews are restricted to Super Admins.');
+                return;
+            }
             setDocumentPreviewLoading(true);
             try {
                 const response = await api.get(`/v1/admin/worker-verifications/documents/${activePreviewDoc._id}/access?side=${previewSide}`, { responseType: 'blob' });
@@ -156,7 +161,25 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                 setDocumentPreviewMime(mime);
                 setDocumentPreviewUrl(objectUrl);
             } catch (err) {
-                if (!cancelled) setDocumentPreviewError(err.response?.status === 404 ? 'Document file is missing from private storage.' : 'Unable to load the protected document preview.');
+                let errorPayload = err.response?.data;
+                if (errorPayload instanceof Blob) {
+                    try {
+                        errorPayload = JSON.parse(await errorPayload.text());
+                    } catch {
+                        errorPayload = null;
+                    }
+                }
+                const errorCode = errorPayload?.errorCode;
+                const message = errorCode === 'DOCUMENT_FILE_MISSING'
+                    ? 'Document file is missing from private storage.'
+                    : errorCode === 'DOCUMENT_NOT_FOUND'
+                        ? 'The document record was not found.'
+                        : errorCode === 'DOCUMENT_FILE_REFERENCE_INVALID'
+                            ? 'The document has an invalid private storage reference.'
+                            : err.response?.status === 401
+                                ? 'Your session expired. Sign in again to view this document.'
+                                : 'Unable to load the protected document preview.';
+                if (!cancelled) setDocumentPreviewError(message);
             } finally {
                 if (!cancelled) setDocumentPreviewLoading(false);
             }
@@ -166,11 +189,11 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             cancelled = true;
             if (objectUrl) URL.revokeObjectURL(objectUrl);
         };
-    }, [activePreviewDoc?._id, activePreviewDoc?.fileMimeType, previewSide]);
+    }, [activePreviewDoc?._id, activePreviewDoc?.fileMimeType, previewSide, user?.role]);
 
     const selectPreviewDocument = (document) => {
         setActivePreviewDoc(document);
-        setPreviewSide(document.frontFileId ? 'front' : 'back');
+        setPreviewSide(document.hasFront ? 'front' : 'back');
     };
 
     const fetchVerificationQueue = async (status = queueFilter) => {
@@ -681,6 +704,13 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         }
     };
 
+    const groupedReviewDocuments = (selectedReview?.documentIds || []).reduce((groups, document) => {
+        const documentType = document.documentType || 'OTHER';
+        if (!groups[documentType]) groups[documentType] = [];
+        groups[documentType].push(document);
+        return groups;
+    }, {});
+
     return (
         <div className="min-h-screen bg-[#FAF6F0] text-[#1C1917] flex flex-col lg:flex-row font-sans">
             {/* Sidebar Navigation */}
@@ -947,6 +977,9 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                             Close Auditor
                                         </button>
                                     </div>
+                                    <p className="text-xs text-[#78716C]">
+                                        Submission received {selectedReview.submittedAt ? new Date(selectedReview.submittedAt).toLocaleString() : 'date unavailable'}.
+                                    </p>
                                     {selectedReview.workerVerification && (
                                         <div className="rounded-xl border border-[#E7E0D8] bg-[#FAF6F0] p-3 text-xs text-[#57534E]">
                                             {selectedReview.workerVerification.driverType === 'AGENCY' && (
@@ -966,43 +999,68 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                         <div className="space-y-4">
                                             <span className="text-xs font-semibold text-[#44403C] uppercase tracking-wider block">Submitted Credentials</span>
                                             
-                                            <div className="space-y-3">
-                                                {(selectedReview.documentIds || []).map((doc) => (
-                                                    <div 
-                                                        key={doc._id} 
-                                                        onClick={() => selectPreviewDocument(doc)}
-                                                        className={`border rounded-2xl p-4 flex flex-col gap-2 transition-all cursor-pointer ${
-                                                            activePreviewDoc?._id === doc._id 
-                                                                ? 'border-[#EAB308] bg-[#FEFCE8]' 
-                                                                : 'border-[#E7E0D8] bg-[#FAF6F0] hover:bg-white'
-                                                        }`}
-                                                    >
-                                                        <div className="flex items-center justify-between">
-                                                            <span className="font-bold text-[#1C1917] text-xs">{doc.documentType}</span>
-                                                            <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
-                                                                doc.verificationStatus === 'APPROVED' ? 'bg-[#16A34A]/10 text-[#16A34A]' :
-                                                                doc.verificationStatus === 'CHANGES_REQUIRED' ? 'bg-[#D97706]/10 text-[#D97706]' : 'bg-[#78716C]/10 text-[#78716C]'
-                                                            }`}>
-                                                                {doc.verificationStatus}
-                                                            </span>
-                                                        </div>
-                                                        <div className="text-[10px] text-[#A8A29E] flex items-center justify-between">
-                                                            <span>Last 4: •••• {doc.documentNumberLast4}</span>
-                                                            {doc.expiryDate && <span>Expires: {new Date(doc.expiryDate).toLocaleDateString()}</span>}
-                                                        </div>
-                                                        {decryptedNumber && activePreviewDoc?._id === doc._id && (
-                                                            <span className="block text-[10px] text-[#EAB308] font-mono font-bold mt-1">Decrypted: {decryptedNumber}</span>
-                                                        )}
-                                                        <div className="flex gap-2 justify-end mt-1">
-                                                            <button 
-                                                                onClick={(e) => { e.stopPropagation(); handleViewDecryptedDoc(doc._id); }} 
-                                                                className="bg-white border border-[#E7E0D8] hover:border-[#EAB308] text-[#44403C] font-bold text-[9px] py-1 px-2.5 rounded-lg cursor-pointer"
+                                            <div className="space-y-4">
+                                                {Object.entries(groupedReviewDocuments).length ? Object.entries(groupedReviewDocuments).map(([documentType, documents]) => (
+                                                    <section key={documentType} className="space-y-2">
+                                                        <h4 className="text-[10px] font-extrabold uppercase tracking-wider text-[#78716C]">
+                                                            {documentType.replaceAll('_', ' ')} · {documents.length}
+                                                        </h4>
+                                                        {documents.map((doc) => (
+                                                            <div
+                                                                key={doc._id}
+                                                                onClick={() => selectPreviewDocument(doc)}
+                                                                className={`border rounded-2xl p-4 flex flex-col gap-2 transition-all cursor-pointer ${
+                                                                    activePreviewDoc?._id === doc._id
+                                                                        ? 'border-[#EAB308] bg-[#FEFCE8]'
+                                                                        : 'border-[#E7E0D8] bg-[#FAF6F0] hover:bg-white'
+                                                                }`}
                                                             >
-                                                                Decrypt ID
-                                                            </button>
-                                                        </div>
-                                                    </div>
-                                                ))}
+                                                                <div className="flex items-center justify-between gap-2">
+                                                                    <span className="font-bold text-[#1C1917] text-xs">
+                                                                        {doc.frontFileName || doc.backFileName || documentType.replaceAll('_', ' ')}
+                                                                    </span>
+                                                                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                                                                        doc.verificationStatus === 'APPROVED' ? 'bg-[#16A34A]/10 text-[#16A34A]' :
+                                                                        doc.verificationStatus === 'CHANGES_REQUIRED' ? 'bg-[#D97706]/10 text-[#D97706]' :
+                                                                        doc.verificationStatus === 'REJECTED' ? 'bg-[#DC2626]/10 text-[#DC2626]' :
+                                                                        'bg-[#78716C]/10 text-[#78716C]'
+                                                                    }`}>
+                                                                        {doc.verificationStatus || 'UNKNOWN'}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-[#78716C]">
+                                                                    <span>{doc.isCurrent ? 'Current document' : `History · version ${doc.version}`}</span>
+                                                                    <span>Uploaded {doc.uploadedAt ? new Date(doc.uploadedAt).toLocaleDateString() : 'date unavailable'}</span>
+                                                                    {doc.documentNumberLast4 && <span>Last 4: •••• {doc.documentNumberLast4}</span>}
+                                                                    {doc.issueDate && <span>Issued: {new Date(doc.issueDate).toLocaleDateString()}</span>}
+                                                                    {doc.expiryDate && <span>Expires: {new Date(doc.expiryDate).toLocaleDateString()}</span>}
+                                                                    {doc.issuingAuthority && <span>Issuer: {doc.issuingAuthority}</span>}
+                                                                    {doc.scanStatus && <span>Scan: {doc.scanStatus.replaceAll('_', ' ')}</span>}
+                                                                    {doc.fileSize && <span>Front file: {Math.ceil(doc.fileSize / 1024)} KB</span>}
+                                                                    {doc.backFileSize && <span>Back file: {Math.ceil(doc.backFileSize / 1024)} KB</span>}
+                                                                </div>
+                                                                {doc.reviewComment && <p className="text-[10px] text-red-700">{doc.reviewComment}</p>}
+                                                                {decryptedNumber && activePreviewDoc?._id === doc._id && (
+                                                                    <span className="block text-[10px] text-[#EAB308] font-mono font-bold mt-1">Decrypted: {decryptedNumber}</span>
+                                                                )}
+                                                                {doc.hasDocumentNumber && user?.role === 'SUPER_ADMIN' && (
+                                                                    <div className="flex gap-2 justify-end mt-1">
+                                                                        <button
+                                                                            onClick={(event) => { event.stopPropagation(); handleViewDecryptedDoc(doc._id); }}
+                                                                            className="bg-white border border-[#E7E0D8] hover:border-[#EAB308] text-[#44403C] font-bold text-[9px] py-1 px-2.5 rounded-lg cursor-pointer"
+                                                                        >
+                                                                            Decrypt ID
+                                                                        </button>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </section>
+                                                )) : (
+                                                    <p className="rounded-xl border border-[#E7E0D8] bg-[#FAF6F0] p-4 text-xs text-[#78716C]">
+                                                        No document records are linked to this submission.
+                                                    </p>
+                                                )}
                                             </div>
                                         </div>
 
@@ -1015,8 +1073,8 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                     <div className="flex gap-2">
                                                         {['front', 'back'].map((side) => {
                                                             const sideAvailable = side === 'front'
-                                                                ? Boolean(activePreviewDoc.frontFileId)
-                                                                : Boolean(activePreviewDoc.backFileId);
+                                                                ? Boolean(activePreviewDoc.hasFront)
+                                                                : Boolean(activePreviewDoc.hasBack);
                                                             return (
                                                                 <button
                                                                     key={side}
