@@ -396,6 +396,44 @@ export const updateCompanyProfile = async (req, res, next) => {
     }
 };
 
+export const getVerifiedAgencies = async (_req, res, next) => {
+    try {
+        const profiles = await CompanyProfile.find({
+            verificationStatus: { $in: ['APPROVED', 'VERIFIED'] },
+        })
+            .select('userId companyName businessType city state verificationStatus')
+            .sort({ companyName: 1 })
+            .lean();
+
+        const userIds = profiles.map((p) => p.userId).filter(Boolean);
+        const activeUsers = await User.find({
+            _id: { $in: userIds },
+            role: 'COMPANY',
+            status: 'ACTIVE',
+        })
+            .select('_id')
+            .lean();
+        const activeSet = new Set(activeUsers.map((u) => String(u._id)));
+
+        const agencies = profiles
+            .filter((p) => activeSet.has(String(p.userId)))
+            .map((p) => ({
+                companyId: String(p.userId),
+                companyName: p.companyName,
+                businessType: p.businessType || '',
+                city: p.city || '',
+                state: p.state || '',
+            }));
+
+        return res.status(200).json({
+            success: true,
+            agencies,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const getApprovedBusinesses = async (_req, res, next) => {
     try {
         const businesses = await CompanyProfile.find({

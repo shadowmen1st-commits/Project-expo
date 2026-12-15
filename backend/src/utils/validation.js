@@ -8,6 +8,8 @@ export const registerSchema = z.object({
     phone: z.string().regex(/^\d{10}$/, 'Phone number must be exactly 10 digits'),
     password: z.string().min(8, 'Password must be at least 8 characters').regex(/[A-Za-z]/, 'Password must contain a letter').regex(/\d/, 'Password must contain a number'),
     role: z.enum(['CUSTOMER', 'WORKER', 'COMPANY']).default('CUSTOMER'),
+    driverType: z.enum(['AGENCY', 'SOLO']).optional(),
+    companyId: z.string().trim().optional().nullable(),
 });
 
 export const loginSchema = z.object({

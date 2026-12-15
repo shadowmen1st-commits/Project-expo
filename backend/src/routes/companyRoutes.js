@@ -7,6 +7,7 @@ import {
     getCompanyProfile,
     updateCompanyProfile,
     getApprovedBusinesses,
+    getVerifiedAgencies,
     createJob,
     getCompanyJobs,
     getCompanyJobById,
@@ -57,6 +58,7 @@ const requireCompanyRole = (req, res, next) => {
 
 // Public approved businesses directory (safe DTO without private owner details)
 router.get('/approved', getApprovedBusinesses);
+router.get('/verified-agencies', getVerifiedAgencies);
 
 // Auth
 router.post('/register', registerCompany);
