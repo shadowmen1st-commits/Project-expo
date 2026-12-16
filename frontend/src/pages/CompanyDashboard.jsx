@@ -12,7 +12,6 @@ import {
     CheckCircle2, 
     Clock, 
     AlertCircle, 
-    CreditCard, 
     ArrowUpRight, 
     Briefcase,
     Building2,
@@ -680,7 +679,7 @@ export default function CompanyDashboard() {
                         </div>
 
                         {/* Stats Grid */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
                             <div className="bg-white border border-[#FEF3C7] p-6 rounded-2xl shadow-sm w-full min-w-0">
                                 <div className="flex justify-between items-start">
                                     <div>
@@ -697,15 +696,6 @@ export default function CompanyDashboard() {
                                         <p className="text-3xl font-black mt-2 text-[#111827]">{stats.workersAssigned}</p>
                                     </div>
                                     <div className="p-3 bg-yellow-50 rounded-xl text-[#EAB308]"><Users className="w-5 h-5" /></div>
-                                </div>
-                            </div>
-                            <div className="bg-white border border-[#FEF3C7] p-6 rounded-2xl shadow-sm w-full min-w-0">
-                                <div className="flex justify-between items-start">
-                                    <div>
-                                        <p className="text-xs text-[#4B5563] uppercase tracking-wider font-semibold">Total Spent</p>
-                                        <p className="text-3xl font-black mt-2 text-[#111827]">₹{(stats.totalSpent / 100).toFixed(2)}</p>
-                                    </div>
-                                    <div className="p-3 bg-blue-50 rounded-xl text-blue-600"><CreditCard className="w-5 h-5" /></div>
                                 </div>
                             </div>
                         </div>
