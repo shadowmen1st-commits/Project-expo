@@ -261,8 +261,8 @@ export const verifyWorker = async (req, res, next) => {
         const validatedData = adminVerifyWorkerSchema.parse(req.body);
         const { action, reason } = validatedData;
         const isFinalDecision = ['APPROVED', 'REJECTED'].includes(action);
-        if (isFinalDecision && req.user?.role !== 'SUPER_ADMIN') {
-            return res.status(403).json({ success: false, errorCode: 'SUPER_ADMIN_REQUIRED', message: 'Only a Super Admin can make the final worker verification decision.' });
+        if (isFinalDecision && req.user?.role !== 'ADMIN') {
+            return res.status(403).json({ success: false, errorCode: 'ADMIN_REQUIRED', message: 'Only an Admin can make the final worker verification decision.' });
         }
         if (action === 'REJECTED' && (!reason || !reason.trim())) {
             return res.status(400).json({ success: false, errorCode: 'REJECTION_REASON_REQUIRED', message: 'A rejection reason is required.' });

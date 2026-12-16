@@ -38,8 +38,8 @@ const ensureSuperAdminReviewable = async (submission, res) => {
 };
 
 const requireSuperAdmin = (req, res) => {
-    if (req.user?.role === 'SUPER_ADMIN') return true;
-    res.status(403).json({ success: false, errorCode: 'SUPER_ADMIN_REQUIRED', message: 'Only a Super Admin can make the final worker verification decision.' });
+    if (req.user?.role === 'ADMIN') return true;
+    res.status(403).json({ success: false, errorCode: 'ADMIN_REQUIRED', message: 'Only an Admin can make the final worker verification decision.' });
     return false;
 };
 
