@@ -31,6 +31,7 @@
     "test:portal": "node tests/portalAccess.test.js",
     "test:company-registration": "node tests/company_registration_audit.test.js",
     "test:worker-kyc": "node tests/worker_kyc_security.test.js",
+    "test:company-workers": "node tests/companyWorkerManagement.test.js",
     "test:worker-location": "node tests/worker_panel_location_e2e.test.js",
     "test:worker-booking-sync": "node tests/worker_booking_sync_test.js",
     "test:verification": "node tests/workerVerification.test.js",

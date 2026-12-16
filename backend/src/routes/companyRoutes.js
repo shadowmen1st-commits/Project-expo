@@ -16,6 +16,9 @@ import {
     getCompanyApplications,
     updateApplicationStatus,
     getCompanyWorkers,
+    updateCompanyWorker,
+    unlinkCompanyWorker,
+    setCompanyWorkerStatus,
     getCompanyWorkerVerifications,
     decideCompanyWorkerVerification,
     createCompanyWorker,
@@ -94,6 +97,9 @@ router.post('/worker-verifications/:workerId/:decision', authMiddleware, require
 router.post('/workers', authMiddleware, requireCompanyRole, requireVerifiedCompany, createCompanyWorker);
 router.post('/workers/create', authMiddleware, requireCompanyRole, requireVerifiedCompany, createCompanyWorker);
 router.post('/workers/invite', authMiddleware, requireCompanyRole, requireVerifiedCompany, createCompanyWorker);
+router.put('/workers/:workerId', authMiddleware, requireCompanyRole, requireVerifiedCompany, updateCompanyWorker);
+router.patch('/workers/:workerId/status', authMiddleware, requireCompanyRole, requireVerifiedCompany, setCompanyWorkerStatus);
+router.delete('/workers/:workerId', authMiddleware, requireCompanyRole, requireVerifiedCompany, unlinkCompanyWorker);
 
 // Teams
 router.get('/teams', authMiddleware, requireCompanyRole, getCompanyTeams);

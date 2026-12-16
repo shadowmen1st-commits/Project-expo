@@ -20,6 +20,7 @@ import CompanyVerificationDocument from '../models/CompanyVerificationDocument.j
 import { validateFileBuffer } from '../utils/fileValidator.js';
 import { isValidCategory, isValidCategoryAndTitle } from '../config/jobCategories.js';
 import { hashPassword, comparePassword } from '../utils/authUtils.js';
+import { registerSchema } from '../utils/validation.js';
 import { issueSession, setSessionCookies, safeUser } from './authController.js';
 import { getWorkerVerificationStages, isWorkerFullyVerified } from '../utils/workerVerificationStages.js';
 
@@ -27,6 +28,11 @@ import { getWorkerVerificationStages, isWorkerFullyVerified } from '../utils/wor
 const validatePassword = (p) => {
     return typeof p === 'string' && p.length >= 8 && /[A-Za-z]/.test(p) && /\d/.test(p);
 };
+
+const isEligibleCompanyWorker = (profile) => (
+    isWorkerFullyVerified(profile)
+    && profile.companyWorkerStatus !== 'DISABLED'
+);
 
 const isValidLogoValue = (val) => {
     if (typeof val !== 'string') return false;
@@ -660,6 +666,21 @@ export const updateApplicationStatus = async (req, res, next) => {
             return res.status(403).json({ success: false, errorCode: 'FORBIDDEN', message: 'Unauthorized. Application belongs to another company.' });
         }
 
+        if (status.toUpperCase() === 'SELECT') {
+            const [worker, workerProfile] = await Promise.all([
+                User.findOne({ _id: app.workerId, role: 'WORKER', status: 'ACTIVE' }),
+                WorkerProfile.findOne({ userId: app.workerId })
+                    .select('verificationStatus driverType companyId companyWorkerStatus agencyVerificationStatus superAdminVerificationStatus'),
+            ]);
+            if (!worker || !isEligibleCompanyWorker(workerProfile)) {
+                return res.status(403).json({
+                    success: false,
+                    errorCode: workerProfile?.companyWorkerStatus === 'DISABLED' ? 'WORKER_DISABLED' : 'WORKER_VERIFICATION_REQUIRED',
+                    message: 'This worker is disabled, not linked to your company, or has not completed all verification stages.',
+                });
+            }
+        }
+
         app.status = status.toUpperCase();
         await app.save();
 
@@ -699,38 +720,35 @@ export const updateApplicationStatus = async (req, res, next) => {
 // Workers Assigned / Available
 export const getCompanyWorkers = async (req, res, next) => {
     try {
-        const { search, category, status } = req.query;
         const companyProfiles = await WorkerProfile.find({
             companyId: req.user.userId,
             driverType: 'AGENCY',
-            verificationStatus: 'APPROVED',
-        }).select('userId category').lean();
+        }).select('userId verificationStatus driverType companyId companyWorkerStatus agencyVerificationStatus superAdminVerificationStatus').lean();
 
         const companyWorkerIds = companyProfiles.map((p) => p.userId);
         if (companyWorkerIds.length === 0) {
             return res.status(200).json({ success: true, workers: [] });
         }
 
-        let filter = { _id: { $in: companyWorkerIds }, role: 'WORKER' };
-
-        if (status) {
-            filter.status = status.toUpperCase();
-        } else {
-            filter.status = 'ACTIVE';
-        }
-
-        if (search) {
-            const regex = new RegExp(search, 'i');
-            filter.$or = [{ name: regex }, { email: regex }, { phone: regex }];
-        }
-
-        let workers = await User.find(filter).select('_id name email phone status profileImage').sort({ name: 1 });
-
-        if (category) {
-            const profiles = await WorkerProfile.find({ category: new RegExp(category, 'i') }).select('userId');
-            const matchingUserIds = new Set(profiles.map(p => p.userId.toString()));
-            workers = workers.filter(w => matchingUserIds.has(w._id.toString()));
-        }
+        const users = await User.find({ _id: { $in: companyWorkerIds }, role: 'WORKER' })
+            .select('_id name email phone status profileImage')
+            .sort({ name: 1 })
+            .lean();
+        const profilesByUserId = new Map(companyProfiles.map(profile => [String(profile.userId), profile]));
+        const workers = users.map(user => {
+            const profile = profilesByUserId.get(String(user._id));
+            const stages = getWorkerVerificationStages(profile);
+            return {
+                ...user,
+                id: user._id,
+                driverType: profile.driverType,
+                verificationStatus: profile.verificationStatus,
+                agencyVerificationStatus: stages.agencyVerificationStatus,
+                superAdminVerificationStatus: stages.superAdminVerificationStatus,
+                companyWorkerStatus: profile.companyWorkerStatus || 'ACTIVE',
+                isEligibleForAssignment: user.status === 'ACTIVE' && isEligibleCompanyWorker(profile),
+            };
+        });
 
         return res.status(200).json({ success: true, workers });
     } catch (error) {
@@ -924,104 +942,263 @@ export const decideCompanyWorkerVerification = async (req, res, next) => {
 
 export const createCompanyWorker = async (req, res, next) => {
     try {
-        const { name, email, phone, category, skills, hourlyRate, experienceYears } = req.body;
-
-        // 1. Validation
-        const trimmedName = typeof name === 'string' ? name.trim() : '';
-        if (!trimmedName || trimmedName.length < 2) {
-            return res.status(400).json({ success: false, message: 'Worker name is required.' });
-        }
-
-        const trimmedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
-            return res.status(400).json({ success: false, message: 'Please provide a valid email address.' });
-        }
-
-        const trimmedPhone = typeof phone === 'string' ? phone.trim() : '';
-        const phoneRegex = /^\+?\d{7,15}$/;
-        if (!trimmedPhone || !phoneRegex.test(trimmedPhone)) {
-            return res.status(400).json({ success: false, message: 'Please provide a valid phone number.' });
-        }
-
-        // 2. Duplicate checks
-        const existingEmail = await User.findOne({ email: trimmedEmail });
-        if (existingEmail) {
-            return res.status(409).json({ 
-                success: false, 
-                errorCode: 'DUPLICATE_EMAIL',
-                message: 'A user with this email address already exists.' 
+        const parsed = registerSchema.safeParse({
+            name: req.body?.name,
+            email: req.body?.email,
+            phone: req.body?.phone,
+            password: req.body?.password,
+            role: 'WORKER',
+            driverType: 'AGENCY',
+            companyId: req.user.userId,
+        });
+        if (!parsed.success) {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'VALIDATION_ERROR',
+                message: parsed.error.issues[0]?.message || 'Provide valid worker registration details.',
             });
         }
-
-        const existingPhone = await User.findOne({ phone: trimmedPhone });
-        if (existingPhone) {
-            return res.status(409).json({ 
-                success: false, 
-                errorCode: 'DUPLICATE_PHONE',
-                message: 'A user with this phone number already exists.' 
+        const { name, email, phone, password } = parsed.data;
+        if (name.length > 100) {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'INVALID_NAME',
+                message: 'Worker name must not exceed 100 characters.',
             });
         }
-
-        // 3. Create User record
-        const randomPass = crypto.randomBytes(8).toString('hex');
-        const passwordHash = await hashPassword(randomPass);
+        if (await User.exists({ $or: [{ email }, { phone }] })) {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'WORKER_ALREADY_REGISTERED',
+                message: 'An account already uses this email or phone. Ask the worker to register through the agency signup workflow instead of creating a duplicate account.',
+            });
+        }
 
         const workerUser = await User.create({
-            name: trimmedName,
-            email: trimmedEmail,
-            phone: trimmedPhone,
-            passwordHash,
+            name,
+            email,
+            phone,
+            passwordHash: await hashPassword(password),
             role: 'WORKER',
             status: 'ACTIVE',
-            emailVerified: true,
-            phoneVerified: true
         });
+        let profile;
+        try {
+            profile = await WorkerProfile.create({
+                userId: workerUser._id,
+                phone,
+                driverType: 'AGENCY',
+                companyId: req.user.userId,
+                companyWorkerStatus: 'ACTIVE',
+                verificationStatus: 'NOT_SUBMITTED',
+                agencyVerificationStatus: 'PENDING',
+                superAdminVerificationStatus: 'PENDING',
+                isPubliclyVisible: false,
+                isOnline: false,
+                verificationBadge: false,
+            });
+        } catch (error) {
+            await User.deleteOne({ _id: workerUser._id });
+            throw error;
+        }
 
-        // 4. Create WorkerProfile
-        const parsedSkills = Array.isArray(skills) 
-            ? skills 
-            : (typeof skills === 'string' ? skills.split(',').map(s => s.trim()).filter(Boolean) : []);
-
-        const profile = await WorkerProfile.create({
-            userId: workerUser._id,
-            category: category || 'Event Staffing',
-            skills: parsedSkills,
-            hourlyRate: Number(hourlyRate) || 100,
-            experienceYears: Number(experienceYears) || 1,
-            verificationStatus: 'APPROVED',
-            isPubliclyVisible: true,
-            verificationBadge: true,
-            approvedAt: new Date(),
-            approvedBy: req.user.userId
-        });
-
-        // 5. Audit Log & Notification
-        await new AuditLog({
+        await AuditLog.create({
             actor: req.user.userId,
-            action: 'COMPANY_WORKER_CREATE',
-            resourceType: 'User',
-            resourceId: workerUser._id.toString()
-        }).save();
-
-        await new Notification({
+            action: 'COMPANY_WORKER_REGISTERED',
+            resourceType: 'WorkerProfile',
+            resourceId: profile._id.toString(),
+            afterSnapshot: { workerId: workerUser._id.toString(), driverType: profile.driverType },
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+            requestId: req.requestId,
+        });
+        await Notification.create({
             recipientId: workerUser._id,
-            title: 'Welcome to SHADOWMEN Marketplace',
-            message: `You have been added to the workforce pool by company.`,
-            type: 'INFO'
-        }).save();
+            title: 'Welcome to SHADOWMEN',
+            message: 'Your worker account is ready. Complete your profile and submit KYC for agency and Admin review.',
+            type: 'INFO',
+        });
 
         return res.status(201).json({
             success: true,
-            message: 'Worker created successfully.',
+            message: 'Worker registered. KYC and agency/Admin approval are still required before assignments.',
             worker: {
                 _id: workerUser._id,
+                id: workerUser._id,
                 name: workerUser.name,
                 email: workerUser.email,
                 phone: workerUser.phone,
                 status: workerUser.status,
-                profile
+                driverType: profile.driverType,
+                verificationStatus: profile.verificationStatus,
+                agencyVerificationStatus: profile.agencyVerificationStatus,
+                superAdminVerificationStatus: profile.superAdminVerificationStatus,
+                companyWorkerStatus: profile.companyWorkerStatus,
+                isEligibleForAssignment: false,
+            },
+        });
+    } catch (error) {
+        if (error?.code === 11000) {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'WORKER_ALREADY_REGISTERED',
+                message: 'An account already uses this email or phone.',
+            });
+        }
+        next(error);
+    }
+};
+
+export const updateCompanyWorker = async (req, res, next) => {
+    try {
+        const { workerId } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(workerId)) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_WORKER_ID', message: 'Invalid worker ID.' });
+        }
+        const { name, email, phone } = req.body || {};
+        if (name === undefined && email === undefined && phone === undefined) {
+            return res.status(400).json({ success: false, errorCode: 'NO_PROFILE_FIELDS', message: 'Provide a name, email, or phone number to update.' });
+        }
+
+        const profile = await WorkerProfile.findOne({
+            userId: workerId,
+            companyId: req.user.userId,
+            driverType: 'AGENCY',
+        });
+        if (!profile) {
+            return res.status(404).json({ success: false, errorCode: 'WORKER_NOT_FOUND', message: 'This worker is not linked to your company.' });
+        }
+        const worker = await User.findOne({ _id: workerId, role: 'WORKER' });
+        if (!worker) {
+            return res.status(404).json({ success: false, errorCode: 'WORKER_NOT_FOUND', message: 'Worker account not found.' });
+        }
+
+        if (name !== undefined) {
+            if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100) {
+                return res.status(400).json({ success: false, errorCode: 'INVALID_NAME', message: 'Worker name must be between 2 and 100 characters.' });
             }
+            worker.name = name.trim();
+        }
+        if (email !== undefined) {
+            const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 254) {
+                return res.status(400).json({ success: false, errorCode: 'INVALID_EMAIL', message: 'Provide a valid email address.' });
+            }
+            if (await User.exists({ _id: { $ne: worker._id }, email: normalizedEmail })) {
+                return res.status(409).json({ success: false, errorCode: 'EMAIL_EXISTS', message: 'This email is already in use.' });
+            }
+            worker.email = normalizedEmail;
+        }
+        if (phone !== undefined) {
+            const normalizedPhone = typeof phone === 'string' ? phone.trim() : '';
+            if (!/^\d{10}$/.test(normalizedPhone)) {
+                return res.status(400).json({ success: false, errorCode: 'INVALID_PHONE', message: 'Phone number must be exactly 10 digits.' });
+            }
+            if (await User.exists({ _id: { $ne: worker._id }, phone: normalizedPhone })) {
+                return res.status(409).json({ success: false, errorCode: 'PHONE_EXISTS', message: 'This phone number is already in use.' });
+            }
+            worker.phone = normalizedPhone;
+        }
+
+        await worker.save();
+        if (phone !== undefined) {
+            profile.phone = worker.phone;
+            await profile.save();
+        }
+        await AuditLog.create({
+            actor: req.user.userId,
+            action: 'COMPANY_WORKER_PROFILE_UPDATED',
+            resourceType: 'WorkerProfile',
+            resourceId: profile._id.toString(),
+            afterSnapshot: { workerId: worker._id.toString(), name: worker.name, email: worker.email, phone: worker.phone },
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+            requestId: req.requestId,
+        });
+        return res.status(200).json({
+            success: true,
+            message: 'Worker profile updated successfully.',
+            worker: { id: worker._id, _id: worker._id, name: worker.name, email: worker.email, phone: worker.phone },
+        });
+    } catch (error) {
+        if (error?.code === 11000) {
+            return res.status(409).json({ success: false, errorCode: 'CONTACT_ALREADY_IN_USE', message: 'This email or phone is already in use.' });
+        }
+        next(error);
+    }
+};
+
+export const unlinkCompanyWorker = async (req, res, next) => {
+    try {
+        const { workerId } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(workerId)) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_WORKER_ID', message: 'Invalid worker ID.' });
+        }
+        const profile = await WorkerProfile.findOneAndUpdate(
+            { userId: workerId, companyId: req.user.userId, driverType: 'AGENCY' },
+            { $set: { companyId: null, companyWorkerStatus: 'DISABLED' } },
+            { new: true, runValidators: true },
+        );
+        if (!profile) {
+            return res.status(404).json({ success: false, errorCode: 'WORKER_NOT_FOUND', message: 'This worker is not linked to your company.' });
+        }
+        await AuditLog.create({
+            actor: req.user.userId,
+            action: 'COMPANY_WORKER_UNLINKED',
+            resourceType: 'WorkerProfile',
+            resourceId: profile._id.toString(),
+            beforeSnapshot: { companyId: req.user.userId },
+            afterSnapshot: { companyId: null, companyWorkerStatus: profile.companyWorkerStatus },
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+            requestId: req.requestId,
+        });
+        return res.status(200).json({ success: true, message: 'Worker unlinked. Historical records have been preserved.' });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const setCompanyWorkerStatus = async (req, res, next) => {
+    try {
+        const { workerId } = req.params;
+        const status = typeof req.body?.status === 'string' ? req.body.status.toUpperCase() : '';
+        if (!mongoose.Types.ObjectId.isValid(workerId)) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_WORKER_ID', message: 'Invalid worker ID.' });
+        }
+        if (!['ACTIVE', 'DISABLED'].includes(status)) {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_WORKER_STATUS', message: 'Status must be ACTIVE or DISABLED.' });
+        }
+        const profile = await WorkerProfile.findOne({
+            userId: workerId,
+            companyId: req.user.userId,
+            driverType: 'AGENCY',
+        });
+        if (!profile) {
+            return res.status(404).json({ success: false, errorCode: 'WORKER_NOT_FOUND', message: 'This worker is not linked to your company.' });
+        }
+        if (status === 'ACTIVE' && !await User.exists({ _id: workerId, role: 'WORKER', status: 'ACTIVE' })) {
+            return res.status(409).json({ success: false, errorCode: 'WORKER_ACCOUNT_INACTIVE', message: 'An inactive worker account cannot be enabled.' });
+        }
+        const previousStatus = profile.companyWorkerStatus || 'ACTIVE';
+        profile.companyWorkerStatus = status;
+        await profile.save();
+        await AuditLog.create({
+            actor: req.user.userId,
+            action: status === 'DISABLED' ? 'COMPANY_WORKER_DISABLED' : 'COMPANY_WORKER_ENABLED',
+            resourceType: 'WorkerProfile',
+            resourceId: profile._id.toString(),
+            beforeSnapshot: { companyWorkerStatus: previousStatus },
+            afterSnapshot: { companyWorkerStatus: status },
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+            requestId: req.requestId,
+        });
+        return res.status(200).json({
+            success: true,
+            message: `Worker ${status === 'DISABLED' ? 'disabled' : 'enabled'} successfully.`,
+            status,
+            isEligibleForAssignment: status === 'ACTIVE' && isEligibleCompanyWorker(profile),
         });
     } catch (error) {
         next(error);
@@ -1305,12 +1482,12 @@ export const assignWorkers = async (req, res, next) => {
                 });
             }
             const workerProfile = await WorkerProfile.findOne({ userId: workerIdStr })
-                .select('verificationStatus driverType agencyVerificationStatus superAdminVerificationStatus');
-            if (!isWorkerFullyVerified(workerProfile)) {
+                .select('verificationStatus driverType companyId companyWorkerStatus agencyVerificationStatus superAdminVerificationStatus');
+            if (!isEligibleCompanyWorker(workerProfile)) {
                 return res.status(403).json({
                     success: false,
-                    errorCode: 'WORKER_VERIFICATION_REQUIRED',
-                    message: `Worker ${worker.name} must complete all verification stages before assignment.`,
+                    errorCode: workerProfile?.companyWorkerStatus === 'DISABLED' ? 'WORKER_DISABLED' : 'WORKER_VERIFICATION_REQUIRED',
+                    message: `Worker ${worker.name} is disabled, not linked to your company, or must complete all verification stages before assignment.`,
                 });
             }
 

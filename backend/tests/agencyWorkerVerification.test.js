@@ -62,7 +62,7 @@ const createSubmittedWorker = async ({ name, email, phone, companyId, driverType
         submissionNumber: 1,
         version: 1,
         profileSnapshot: profile.toJSON(),
-        serviceSnapshot: {},
+        serviceSnapshot: { category: 'test' },
         documentIds: [],
         declarationAccepted: true,
         consentAccepted: true,
@@ -210,11 +210,25 @@ async function main() {
         assert.ok(queueWorkerIds.includes(linkedWorker.user._id.toString()));
         assert.ok(!queueWorkerIds.includes(otherAgencyWorker.user._id.toString()));
 
-        const prematureDecision = await superAdminAgent
+        const prematureDecision = await adminAgent
             .post(`/api/v1/admin/worker-verifications/${otherAgencyWorker.submission._id}/approve`)
             .send({});
         assert.equal(prematureDecision.status, 409);
         assert.equal(prematureDecision.body.errorCode, 'AGENCY_APPROVAL_REQUIRED');
+        const superAdminDecision = await superAdminAgent
+            .post(`/api/v1/admin/worker-verifications/${otherAgencyWorker.submission._id}/approve`)
+            .send({});
+        assert.equal(superAdminDecision.status, 403);
+        assert.equal(superAdminDecision.body.errorCode, 'FORBIDDEN');
+
+        const finalApproval = await adminAgent
+            .post(`/api/v1/admin/worker-verifications/${linkedWorker.submission._id}/approve`)
+            .send({});
+        assert.equal(finalApproval.status, 200, JSON.stringify(finalApproval.body));
+        const fullyApprovedProfile = await WorkerProfile.findById(linkedWorker.profile._id);
+        assert.equal(fullyApprovedProfile.agencyVerificationStatus, 'APPROVED');
+        assert.equal(fullyApprovedProfile.superAdminVerificationStatus, 'APPROVED');
+        assert.equal(fullyApprovedProfile.verificationStatus, 'APPROVED');
 
         console.log('AGENCY_WORKER_VERIFICATION_TESTS_PASSED');
     } finally {

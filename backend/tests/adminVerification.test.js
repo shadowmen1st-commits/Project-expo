@@ -293,19 +293,19 @@ async function main() {
             assert.ok(await VerificationSubmission.exists({ _id: orphanSubmission._id }));
 
             for (const document of fullWorkerEntry.documentIds.filter(document => document._id !== String(missingStorageDocument._id))) {
-                const preview = await superAdminAgent
+                const preview = await adminAgent
                     .get(`/api/v1/admin/worker-verifications/documents/${document._id}/access?side=front`);
                 assert.equal(preview.status, 200, `expected document ${document._id} to stream`);
             }
-            const missingPreview = await superAdminAgent
+            const missingPreview = await adminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${missingStorageDocument._id}/access?side=front`);
             assert.equal(missingPreview.status, 404);
             assert.equal(missingPreview.body.errorCode, 'DOCUMENT_FILE_MISSING');
         });
 
-        await test('Super Admin streams uploaded front and back document sides through the permission-checked route', async () => {
+        await test('Admin streams uploaded front and back document sides through the permission-checked route', async () => {
             for (const side of ['front', 'back']) {
-                const res = await superAdminAgent.get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access?side=${side}`);
+                const res = await adminAgent.get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access?side=${side}`);
                 assert.equal(res.status, 200);
                 assert.equal(res.headers['content-type'], 'image/png');
                 assert.equal(res.headers['cache-control'], 'private, no-store, max-age=0');
@@ -317,8 +317,8 @@ async function main() {
             assert.equal(document.storageProvider, 'GRIDFS');
         });
 
-        await test('Super Admin can retrieve an uploaded PDF with its saved MIME type', async () => {
-            const res = await superAdminAgent
+        await test('Admin can retrieve an uploaded PDF with its saved MIME type', async () => {
+            const res = await adminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${otherDocId}/access`);
             assert.equal(res.status, 200);
             assert.equal(res.headers['content-type'], 'application/pdf');
@@ -340,30 +340,33 @@ async function main() {
 
             const admin = await adminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access`);
-            assert.equal(admin.status, 403);
+            assert.equal(admin.status, 200);
 
             const adminUsingWorkerRoute = await adminAgent
                 .get(`/api/v1/worker/verification/documents/${aadhaarDocId}/access`);
             assert.equal(adminUsingWorkerRoute.status, 403);
 
             const adminDecryption = await adminAgent.get(`/api/v1/admin/documents/view/${aadhaarDocId}`);
-            assert.equal(adminDecryption.status, 403);
+            assert.equal(adminDecryption.status, 200);
+            const superAdminStream = await superAdminAgent
+                .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access`);
+            assert.equal(superAdminStream.status, 403);
             const superAdminDecryption = await superAdminAgent.get(`/api/v1/admin/documents/view/${aadhaarDocId}`);
-            assert.equal(superAdminDecryption.status, 200);
+            assert.equal(superAdminDecryption.status, 403);
         });
 
         await test('admin document access reports missing document and missing side', async () => {
-            const missingDocument = await superAdminAgent
+            const missingDocument = await adminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${new mongoose.Types.ObjectId()}/access`);
             assert.equal(missingDocument.status, 404);
             assert.equal(missingDocument.body.message, 'Document not found.');
 
-            const missingBackSide = await superAdminAgent
+            const missingBackSide = await adminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${licenseDocId}/access?side=back`);
             assert.equal(missingBackSide.status, 404);
             assert.equal(missingBackSide.body.errorCode, 'DOCUMENT_FILE_REFERENCE_INVALID');
 
-            const invalidSide = await superAdminAgent
+            const invalidSide = await adminAgent
                 .get(`/api/v1/admin/worker-verifications/documents/${aadhaarDocId}/access?side=middle`);
             assert.equal(invalidSide.status, 400);
         });
@@ -462,23 +465,23 @@ async function main() {
 
         // 11. Final request changes fails without reason
         await test('final request changes submission fails without reasonCode', async () => {
-            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
+            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
                 comment: 'Fix profile details.'
             });
             assert.equal(res.status, 400);
         });
 
-        await test('admin cannot make a final worker verification decision', async () => {
-            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
+        await test('Super Admin cannot make a final worker verification decision', async () => {
+            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
                 reasonCode: 'INCOMPLETE_DOCUMENTS',
-                comment: 'Admin cannot make the final worker decision.'
+                comment: 'Super Admin cannot make the final worker decision.'
             });
             assert.equal(res.status, 403);
         });
 
         // 12. Final request changes succeeds
         await test('final request changes submission succeeds with reasonCode', async () => {
-            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
+            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${submissionId}/request-changes`).send({
                 reasonCode: 'INCOMPLETE_DOCUMENTS',
                 comment: 'Fix profile details.'
             });
@@ -529,7 +532,7 @@ async function main() {
 
         // 13. Final approval succeeds
         await test('final approval succeeds', async () => {
-            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${activeSubId}/approve`);
+            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${activeSubId}/approve`);
             if (res.status !== 200) console.error('FINAL_APPROVAL_FAILED_BODY:', res.body);
             assert.equal(res.status, 200);
 
@@ -540,8 +543,58 @@ async function main() {
 
         // 14. A final decision cannot be replayed after approval
         await test('final approval replay is rejected', async () => {
-            const res = await superAdminAgent.post(`/api/v1/admin/worker-verifications/${activeSubId}/approve`);
+            const res = await adminAgent.post(`/api/v1/admin/worker-verifications/${activeSubId}/approve`);
             assert.equal(res.status, 409);
+        });
+
+        await test('ADMIN can reject a final verification submission', async () => {
+            const rejectedWorker = await User.create({
+                name: 'Rejected Final Worker',
+                email: 'rejected-final@test.local',
+                phone: '9998882230',
+                passwordHash: await hashPassword('RejectedPass123'),
+                role: 'WORKER',
+                status: 'ACTIVE',
+            });
+            const rejectedProfile = await WorkerProfile.create({
+                userId: rejectedWorker._id,
+                fullName: rejectedWorker.name,
+                verificationStatus: 'PENDING_APPROVAL',
+                driverType: 'SOLO',
+                superAdminVerificationStatus: 'PENDING',
+            });
+            const rejectedSubmission = await VerificationSubmission.create({
+                workerId: rejectedWorker._id,
+                submissionNumber: 1,
+                version: 1,
+                profileSnapshot: { fullName: rejectedWorker.name },
+                serviceSnapshot: { category: 'test' },
+                documentIds: [],
+                declarationAccepted: true,
+                consentAccepted: true,
+                status: 'PENDING_APPROVAL',
+            });
+            rejectedProfile.latestSubmissionId = rejectedSubmission._id;
+            await rejectedProfile.save();
+
+            const denied = await superAdminAgent
+                .post(`/api/v1/admin/worker-verifications/${rejectedSubmission._id}/reject`)
+                .send({ reasonCode: 'INVALID_IDENTITY' });
+            assert.equal(denied.status, 403);
+
+            const res = await adminAgent
+                .post(`/api/v1/admin/worker-verifications/${rejectedSubmission._id}/reject`)
+                .send({ reasonCode: 'INVALID_IDENTITY', comment: 'Identity could not be verified.' });
+            assert.equal(res.status, 200, JSON.stringify(res.body));
+
+            const [updatedProfile, updatedSubmission] = await Promise.all([
+                WorkerProfile.findById(rejectedProfile._id),
+                VerificationSubmission.findById(rejectedSubmission._id),
+            ]);
+            assert.equal(updatedProfile.verificationStatus, 'REJECTED');
+            assert.equal(updatedProfile.superAdminVerificationStatus, 'REJECTED');
+            assert.equal(updatedSubmission.status, 'REJECTED');
+            assert.equal(updatedSubmission.finalReasonCode, 'INVALID_IDENTITY');
         });
 
         // 15. Suspension fails without reason
@@ -564,7 +617,9 @@ async function main() {
 
         // 17. Restore worker succeeds
         await test('restore suspended worker succeeds', async () => {
-            const res = await superAdminAgent.post(`/api/v1/admin/workers/${workerUser._id}/restore`);
+            const denied = await superAdminAgent.post(`/api/v1/admin/workers/${workerUser._id}/restore`);
+            assert.equal(denied.status, 403);
+            const res = await adminAgent.post(`/api/v1/admin/workers/${workerUser._id}/restore`);
             assert.equal(res.status, 200);
 
             const p = await WorkerProfile.findOne({ userId: workerUser._id });

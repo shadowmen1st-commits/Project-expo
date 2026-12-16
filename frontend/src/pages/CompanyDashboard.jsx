@@ -45,6 +45,15 @@ export default function CompanyDashboard() {
     const [jobs, setJobs] = useState([]);
     const [applications, setApplications] = useState([]);
     const [workers, setWorkers] = useState([]);
+    const [workerLoading, setWorkerLoading] = useState(false);
+    const [workerError, setWorkerError] = useState('');
+    const [workerSearch, setWorkerSearch] = useState('');
+    const [workerModalOpen, setWorkerModalOpen] = useState(false);
+    const [editingWorker, setEditingWorker] = useState(null);
+    const [workerForm, setWorkerForm] = useState({ name: '', email: '', phone: '', password: '' });
+    const [workerFormError, setWorkerFormError] = useState('');
+    const [workerSaving, setWorkerSaving] = useState(false);
+    const [workerActionId, setWorkerActionId] = useState('');
     const [assignments, setAssignments] = useState([]);
     const [teams, setTeams] = useState([]);
     const [attendance, setAttendance] = useState([]);
@@ -65,6 +74,11 @@ export default function CompanyDashboard() {
     const [filterTitle, setFilterTitle] = useState('');
     const [filterStatus, setFilterStatus] = useState('ALL');
     const [filterSearch, setFilterSearch] = useState('');
+    const eligibleWorkers = workers.filter(worker => worker.isEligibleForAssignment && worker.companyWorkerStatus !== 'DISABLED');
+    const filteredWorkers = workers.filter(worker => {
+        const query = workerSearch.trim().toLowerCase();
+        return !query || worker.name?.toLowerCase().includes(query) || worker.phone?.toLowerCase().includes(query);
+    });
 
     const [newJob, setNewJob] = useState({
         title: '',
@@ -112,6 +126,7 @@ export default function CompanyDashboard() {
 
     const fetchData = async () => {
         setLoading(true);
+        setWorkerLoading(true);
         try {
             const results = await Promise.allSettled([
                 axios.get('/company/me'),
@@ -134,7 +149,12 @@ export default function CompanyDashboard() {
             if (dashRes.status === 'fulfilled') setStats(dashRes.value.data.data);
             if (jobsRes.status === 'fulfilled') setJobs(jobsRes.value.data.jobs || []);
             if (appRes.status === 'fulfilled') setApplications(appRes.value.data.applications || []);
-            if (workerRes.status === 'fulfilled') setWorkers(workerRes.value.data.workers || []);
+            if (workerRes.status === 'fulfilled') {
+                setWorkers(workerRes.value.data.workers || []);
+                setWorkerError('');
+            } else {
+                setWorkerError(workerRes.reason?.response?.data?.message || 'Could not load workers.');
+            }
             if (assignRes.status === 'fulfilled') setAssignments(assignRes.value.data.assignments || []);
             if (teamRes.status === 'fulfilled') setTeams(teamRes.value.data.teams || []);
             if (attendRes.status === 'fulfilled') setAttendance(attendRes.value.data.attendance || []);
@@ -143,7 +163,7 @@ export default function CompanyDashboard() {
             if (repRes.status === 'fulfilled') setReports(repRes.value.data.data);
             if (notifRes.status === 'fulfilled') setNotifications(notifRes.value.data.notifications || []);
 
-            const failed = results.filter((r) => r.status === 'rejected');
+            const failed = results.filter((r, index) => index !== 4 && r.status === 'rejected');
             if (failed.length > 0) {
                 const firstErr = failed[0].reason;
                 const msg = firstErr?.response?.data?.message || 'Some dashboard sections could not be loaded.';
@@ -156,6 +176,7 @@ export default function CompanyDashboard() {
             setError('Failed to retrieve dashboard data. Please try again.');
         } finally {
             setLoading(false);
+            setWorkerLoading(false);
         }
     };
 
@@ -414,7 +435,92 @@ export default function CompanyDashboard() {
             setSuccess(`Application ${action}ed successfully.`);
             fetchData();
         } catch (err) {
-            setError('Action failed.');
+            setError(err.response?.data?.message || 'Action failed.');
+        }
+    };
+
+    const openWorkerForm = (worker = null) => {
+        setError('');
+        setWorkerFormError('');
+        setEditingWorker(worker);
+        setWorkerForm({
+            name: worker?.name || '',
+            email: worker?.email || '',
+            phone: worker?.phone || '',
+            password: '',
+        });
+        setWorkerModalOpen(true);
+    };
+
+    const handleWorkerSave = async (event) => {
+        event.preventDefault();
+        setError('');
+        setWorkerFormError('');
+        setSuccess('');
+        const name = workerForm.name.trim();
+        const email = workerForm.email.trim();
+        const phone = workerForm.phone.trim();
+        if (name.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{10}$/.test(phone)) {
+            setWorkerFormError('Enter a worker name, valid email address, and 10-digit phone number.');
+            return;
+        }
+        if (!editingWorker && (!/^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(workerForm.password))) {
+            setWorkerFormError('The initial password must be at least 8 characters and contain a letter and a number.');
+            return;
+        }
+
+        setWorkerSaving(true);
+        try {
+            if (editingWorker) {
+                await axios.put(`/company/workers/${editingWorker._id || editingWorker.id}`, { name, email, phone });
+                setSuccess('Worker details updated.');
+            } else {
+                await axios.post('/company/workers', { name, email, phone, password: workerForm.password });
+                setSuccess('Worker registered. They must complete KYC and approvals before assignment.');
+            }
+            setWorkerModalOpen(false);
+            await fetchData();
+        } catch (err) {
+            setWorkerFormError(err.response?.data?.message || 'Could not save worker details.');
+        } finally {
+            setWorkerSaving(false);
+        }
+    };
+
+    const handleWorkerStatus = async (worker) => {
+        const id = worker._id || worker.id;
+        const status = worker.companyWorkerStatus === 'DISABLED' ? 'ACTIVE' : 'DISABLED';
+        setError('');
+        setSuccess('');
+        setWorkerActionId(id);
+        try {
+            await axios.patch(`/company/workers/${id}/status`, { status });
+            setSuccess(status === 'DISABLED' ? 'Worker disabled for new company assignments.' : 'Worker enabled; verification requirements still apply.');
+            await fetchData();
+        } catch (err) {
+            setError(err.response?.data?.message || `Could not ${status === 'DISABLED' ? 'disable' : 'enable'} this worker.`);
+        } finally {
+            setWorkerActionId('');
+        }
+    };
+
+    const handleUnlinkWorker = async (worker) => {
+        const name = worker.name || 'this worker';
+        if (!window.confirm(`Unlink ${name} from your company? Historical assignments, payments, attendance, and KYC records will be preserved.`)) {
+            return;
+        }
+        const id = worker._id || worker.id;
+        setError('');
+        setSuccess('');
+        setWorkerActionId(id);
+        try {
+            await axios.delete(`/company/workers/${id}`);
+            setSuccess(`${name} was unlinked. Historical records were preserved.`);
+            await fetchData();
+        } catch (err) {
+            setError(err.response?.data?.message || 'Could not unlink this worker.');
+        } finally {
+            setWorkerActionId('');
         }
     };
 
@@ -1117,30 +1223,120 @@ export default function CompanyDashboard() {
                     <div className="space-y-8">
                         {/* Company Agency Drivers */}
                         <div className="space-y-4">
-                            <div>
-                                <h2 className="text-2xl font-extrabold text-[#111827]">Company Workers</h2>
-                                <p className="text-sm text-[#4B5563] mt-0.5">
-                                    {workers.length} approved agency worker{workers.length !== 1 ? 's' : ''}
-                                </p>
+                            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+                                <div>
+                                    <h2 className="text-2xl font-extrabold text-[#111827]">Company Workers</h2>
+                                    <p className="text-sm text-[#4B5563] mt-0.5">
+                                        {workers.length} worker{workers.length !== 1 ? 's' : ''} linked
+                                    </p>
+                                </div>
+                                <button
+                                    onClick={() => openWorkerForm()}
+                                    className="w-full sm:w-auto bg-[#F97316] hover:bg-orange-600 text-white font-bold text-sm px-4 py-2.5 rounded-xl shadow-sm cursor-pointer"
+                                >
+                                    Add Worker
+                                </button>
                             </div>
-                            {workers.length === 0 ? (
+
+                            <div className="relative">
+                                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+                                <input
+                                    type="search"
+                                    value={workerSearch}
+                                    onChange={event => setWorkerSearch(event.target.value)}
+                                    placeholder="Search workers by name or phone"
+                                    className="w-full bg-white border border-[#FEF3C7] rounded-xl pl-9 pr-4 py-2.5 text-sm focus:border-[#F97316] outline-none"
+                                />
+                            </div>
+
+                            {workerError && (
+                                <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl flex flex-col sm:flex-row sm:items-center gap-3">
+                                    <span className="text-sm flex-1">{workerError}</span>
+                                    <button
+                                        onClick={fetchData}
+                                        disabled={workerLoading}
+                                        className="text-sm font-bold underline disabled:opacity-50 cursor-pointer"
+                                    >
+                                        Retry
+                                    </button>
+                                </div>
+                            )}
+
+                            {workerLoading ? (
+                                <div className="bg-white border border-[#FEF3C7] rounded-2xl p-8 text-center text-sm text-[#6B7280]">
+                                    Loading workers...
+                                </div>
+                            ) : filteredWorkers.length === 0 ? (
                                 <div className="bg-white border border-[#FEF3C7] rounded-2xl p-8 text-center">
-                                    <p className="text-sm font-semibold text-[#4B5563]">No approved agency workers linked yet.</p>
+                                    <p className="text-sm font-semibold text-[#4B5563]">
+                                        {workers.length ? 'No workers match that search.' : 'No workers linked yet.'}
+                                    </p>
+                                    {!workers.length && (
+                                        <p className="text-xs text-[#9CA3AF] mt-1">Add a worker to begin their agency registration and KYC review.</p>
+                                    )}
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                                    {workers.map((w) => (
-                                        <div key={w.id || w._id} className="bg-white border border-[#FEF3C7] rounded-2xl p-4 shadow-sm flex items-center justify-between">
-                                            <div>
-                                                <div className="text-sm font-bold text-[#111827]">{w.name}</div>
-                                                <div className="text-xs text-[#6B7280]">{w.email}</div>
-                                                {w.phone && <div className="text-xs text-[#9CA3AF]">{w.phone}</div>}
+                                    {filteredWorkers.map((w) => {
+                                        const companyStatus = w.companyWorkerStatus || 'ACTIVE';
+                                        const busy = workerActionId === (w._id || w.id);
+                                        return (
+                                        <div key={w.id || w._id} className="bg-white border border-[#FEF3C7] rounded-2xl p-4 shadow-sm flex flex-col gap-4 min-w-0">
+                                            <div className="flex justify-between items-start gap-3">
+                                                <div className="min-w-0">
+                                                    <div className="text-sm font-bold text-[#111827] truncate">{w.name}</div>
+                                                    <div className="text-xs text-[#6B7280] break-all">{w.email}</div>
+                                                    {w.phone && <div className="text-xs text-[#9CA3AF] mt-0.5">{w.phone}</div>}
+                                                </div>
+                                                <div className="flex flex-col items-end gap-1 shrink-0">
+                                                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${companyStatus === 'DISABLED' ? 'bg-gray-100 text-gray-700' : 'bg-green-100 text-green-700'}`}>
+                                                        {companyStatus}
+                                                    </span>
+                                                    {w.status !== 'ACTIVE' && (
+                                                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700">
+                                                            ACCOUNT {w.status}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </div>
-                                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-700">
-                                                {w.status || 'ACTIVE'}
-                                            </span>
+                                            <div className="flex flex-wrap gap-1.5 border-t border-[#FEF3C7] pt-3">
+                                                <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${w.verificationStatus === 'APPROVED' ? 'bg-green-50 text-green-700' : 'bg-yellow-50 text-yellow-800'}`}>
+                                                    KYC: {w.verificationStatus || 'NOT_SUBMITTED'}
+                                                </span>
+                                                {w.driverType === 'AGENCY' && (
+                                                    <span className="text-[10px] font-bold px-2 py-1 rounded-full bg-orange-50 text-orange-700">
+                                                        Agency: {w.agencyVerificationStatus || 'PENDING'}
+                                                    </span>
+                                                )}
+                                                <span className="text-[10px] font-bold px-2 py-1 rounded-full bg-blue-50 text-blue-700">
+                                                    Admin: {w.superAdminVerificationStatus || 'PENDING'}
+                                                </span>
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <button
+                                                    onClick={() => openWorkerForm(w)}
+                                                    disabled={busy}
+                                                    className="border border-[#FED7AA] text-[#C2410C] hover:bg-orange-50 font-bold text-xs px-3 py-2 rounded-lg disabled:opacity-50 cursor-pointer"
+                                                >
+                                                    Edit
+                                                </button>
+                                                <button
+                                                    onClick={() => handleWorkerStatus(w)}
+                                                    disabled={busy}
+                                                    className="border border-[#FEF3C7] text-[#4B5563] hover:bg-[#FFFCF5] font-bold text-xs px-3 py-2 rounded-lg disabled:opacity-50 cursor-pointer"
+                                                >
+                                                    {busy ? 'Saving...' : companyStatus === 'DISABLED' ? 'Enable' : 'Disable'}
+                                                </button>
+                                                <button
+                                                    onClick={() => handleUnlinkWorker(w)}
+                                                    disabled={busy}
+                                                    className="col-span-2 border border-red-200 text-red-700 hover:bg-red-50 font-bold text-xs px-3 py-2 rounded-lg disabled:opacity-50 cursor-pointer"
+                                                >
+                                                    Unlink Worker
+                                                </button>
+                                            </div>
                                         </div>
-                                    ))}
+                                    );})}
                                 </div>
                             )}
                         </div>
@@ -1298,7 +1494,7 @@ export default function CompanyDashboard() {
                                             required
                                         >
                                             <option value="">[ Select Worker ▼ ]</option>
-                                            {workers.map(w => (
+                                            {eligibleWorkers.map(w => (
                                                 <option key={w._id} value={w._id}>
                                                     {w.name} {w.phone ? `(${w.phone})` : ''}
                                                 </option>
@@ -1308,7 +1504,7 @@ export default function CompanyDashboard() {
                                     <div>
                                         <WorkerMultiSelect
                                             label="Team Members"
-                                            workers={workers}
+                                            workers={eligibleWorkers}
                                             selectedWorkerIds={newTeam.members}
                                             onChange={ids => {
                                                 const updated = newTeam.leaderId && !ids.includes(newTeam.leaderId)
@@ -1922,6 +2118,106 @@ export default function CompanyDashboard() {
                                     className="w-full sm:w-1/2 py-2.5 rounded-xl bg-[#F97316] text-white font-bold text-xs hover:bg-[#EA580C] cursor-pointer"
                                 >
                                     Save Changes
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            {workerModalOpen && (
+                <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+                    <div className="bg-white rounded-3xl w-[calc(100%-1.5rem)] sm:max-w-lg p-5 sm:p-7 space-y-5 border border-[#FEF3C7] shadow-2xl max-h-[92vh] overflow-y-auto my-auto">
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <h3 className="text-xl font-extrabold text-[#111827]">{editingWorker ? 'Edit Worker' : 'Add Worker'}</h3>
+                                <p className="text-xs text-[#6B7280] mt-1">
+                                    {editingWorker ? 'Only contact profile details can be changed here.' : 'The worker must complete KYC and agency/Admin approval before assignment.'}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setWorkerModalOpen(false)}
+                                disabled={workerSaving}
+                                aria-label="Close worker form"
+                                className="text-gray-400 hover:text-gray-600 font-extrabold text-lg disabled:opacity-50 cursor-pointer"
+                            >
+                                ×
+                            </button>
+                        </div>
+                        {workerFormError && (
+                            <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-sm">
+                                {workerFormError}
+                            </div>
+                        )}
+                        <form onSubmit={handleWorkerSave} className="space-y-4">
+                            <div>
+                                <label className="block text-xs font-bold uppercase text-[#111827] mb-1">Worker Name</label>
+                                <input
+                                    type="text"
+                                    value={workerForm.name}
+                                    onChange={event => setWorkerForm({ ...workerForm, name: event.target.value })}
+                                    maxLength={100}
+                                    autoComplete="name"
+                                    className="w-full input-field-style rounded-xl px-4 py-2.5 text-sm border border-[#FEF3C7]"
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold uppercase text-[#111827] mb-1">Email</label>
+                                <input
+                                    type="email"
+                                    value={workerForm.email}
+                                    onChange={event => setWorkerForm({ ...workerForm, email: event.target.value })}
+                                    maxLength={254}
+                                    autoComplete="email"
+                                    className="w-full input-field-style rounded-xl px-4 py-2.5 text-sm border border-[#FEF3C7]"
+                                    required
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold uppercase text-[#111827] mb-1">Phone (10 digits)</label>
+                                <input
+                                    type="tel"
+                                    value={workerForm.phone}
+                                    onChange={event => setWorkerForm({ ...workerForm, phone: event.target.value.replace(/\D/g, '').slice(0, 10) })}
+                                    maxLength={10}
+                                    inputMode="numeric"
+                                    autoComplete="tel"
+                                    className="w-full input-field-style rounded-xl px-4 py-2.5 text-sm border border-[#FEF3C7]"
+                                    required
+                                />
+                            </div>
+                            {!editingWorker && (
+                                <div>
+                                    <label className="block text-xs font-bold uppercase text-[#111827] mb-1">Initial Password</label>
+                                    <input
+                                        type="password"
+                                        value={workerForm.password}
+                                        onChange={event => setWorkerForm({ ...workerForm, password: event.target.value })}
+                                        minLength={8}
+                                        autoComplete="new-password"
+                                        className="w-full input-field-style rounded-xl px-4 py-2.5 text-sm border border-[#FEF3C7]"
+                                        required
+                                    />
+                                    <p className="text-[11px] text-[#9CA3AF] mt-1">Use a password supplied by the worker. They can change it after signing in.</p>
+                                </div>
+                            )}
+                            <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setWorkerModalOpen(false)}
+                                    disabled={workerSaving}
+                                    className="w-full sm:w-1/2 py-2.5 rounded-xl border border-gray-200 text-xs font-bold hover:bg-gray-50 disabled:opacity-50 cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={workerSaving}
+                                    className="w-full sm:w-1/2 py-2.5 rounded-xl bg-[#F97316] text-white text-xs font-bold hover:bg-orange-600 disabled:opacity-50 cursor-pointer"
+                                >
+                                    {workerSaving ? 'Saving...' : editingWorker ? 'Save Changes' : 'Register Worker'}
                                 </button>
                             </div>
                         </form>

@@ -41,6 +41,7 @@ const workerProfileSchema = new Schema(
         userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
         driverType: { type: String, enum: ['AGENCY', 'SOLO'], default: 'SOLO' },
         companyId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+        companyWorkerStatus: { type: String, enum: ['ACTIVE', 'DISABLED'], default: 'ACTIVE' },
         fullName: { type: String, trim: true },
         dateOfBirth: { type: Date },
         gender: { type: String, enum: ['MALE', 'FEMALE', 'OTHER'] },
