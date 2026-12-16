@@ -4,6 +4,7 @@ import {
   Text,
   StyleSheet,
   FlatList,
+  ScrollView,
   TouchableOpacity,
   RefreshControl,
   Alert,
@@ -38,7 +39,7 @@ export default function WorkerBookingsScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const { width: viewportWidth } = useWindowDimensions();
-  const isNarrowScreen = viewportWidth < 430;
+  const isNarrowScreen = viewportWidth < 520;
   const [jobs, setJobs] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<string>('ALL');
   const [loading, setLoading] = useState(true);
@@ -169,7 +170,13 @@ export default function WorkerBookingsScreen() {
         for (const bookingId of startedIds) {
           const current = next[bookingId];
           const job = jobs.find((candidate) => String(candidate.id || candidate._id) === bookingId);
-          if (current && !job?.workPausedAt && !current.actualWorkCompletedAt) {
+          if (
+            current
+            && !job?.workPausedAt
+            && !current.actualWorkCompletedAt
+            && !current.isFinalized
+            && current.bookingStatus !== 'COMPLETED'
+          ) {
             next[bookingId] = {
               ...current,
               activeDurationSeconds: Number(current.activeDurationSeconds || 0) + 1,
@@ -357,7 +364,12 @@ export default function WorkerBookingsScreen() {
       <MobileHeader title="Assigned Bookings" showBack={false} />
 
       {/* Filter Tabs */}
-      <View style={styles.tabsRow}>
+      <ScrollView
+        horizontal
+        style={styles.tabsRow}
+        contentContainerStyle={styles.tabsContent}
+        showsHorizontalScrollIndicator={false}
+      >
         {[
           { key: 'ALL', label: 'All' },
           { key: 'REQUESTS', label: 'Requests' },
@@ -376,7 +388,7 @@ export default function WorkerBookingsScreen() {
             </Text>
           </TouchableOpacity>
         ))}
-      </View>
+      </ScrollView>
 
       {loading && !refreshing ? (
         <LoadingState message="Fetching assigned bookings from server..." />
@@ -443,6 +455,15 @@ export default function WorkerBookingsScreen() {
             const commissionVal = formatInrFromPaise(commissionPaise);
             const workerPayoutVal = formatInrFromPaise(workerPayoutPaise);
             const amountBreakdown = getBookingAmountBreakdown(item);
+            const finalBillingSnapshot = item.finalBillingSnapshot;
+            const finalTotalPaise = Number(
+              finalBillingSnapshot?.finalTotalPaise ?? item.finalBillPaise
+            );
+            const finalDurationSeconds = Number(
+              finalBillingSnapshot?.actualDurationSeconds ?? item.activeWorkDurationSeconds
+            );
+            const hasFinalBilling = ['COMPLETION_REQUESTED', 'COMPLETED'].includes(status)
+              && Number.isFinite(finalTotalPaise);
 
             const isPaidPendingAccept = status === 'PAID' || (status === 'REQUESTED' && (isCustomWork || item.paymentMethod === 'CASH'));
             const isConfirmedOrAccepted = status === 'CONFIRMED' || status === 'ACCEPTED';
@@ -587,6 +608,20 @@ export default function WorkerBookingsScreen() {
                         <Text style={styles.priceText}>
                           {isCustomWork && !workerPayoutPaise ? 'Open Quote' : `₹${workerPayoutVal}`}
                         </Text>
+                        {hasFinalBilling ? (
+                          <>
+                            {Number.isFinite(finalDurationSeconds) ? (
+                              <>
+                                <Text style={styles.earningLabel}>Actual Work Time</Text>
+                                <Text style={styles.detailText}>
+                                  {Math.floor(finalDurationSeconds / 3600)}h {Math.floor((finalDurationSeconds % 3600) / 60)}m
+                                </Text>
+                              </>
+                            ) : null}
+                            <Text style={styles.earningLabel}>Final Customer Bill</Text>
+                            <Text style={styles.priceText}>₹{formatInrFromPaise(finalTotalPaise)}</Text>
+                          </>
+                        ) : null}
                       </>
                     )}
                   </View>
@@ -798,19 +833,28 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   tabsRow: {
-    flexDirection: 'row',
+    flexGrow: 0,
     backgroundColor: colors.surface,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: colors.borderLight,
-    gap: 4,
+  },
+  tabsContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    gap: 6,
+    flexGrow: 1,
   },
   tabBtn: {
-    flex: 1,
+    minWidth: 70,
+    minHeight: 44,
+    flexShrink: 0,
+    paddingHorizontal: spacing.sm,
     paddingVertical: spacing.xs + 2,
     borderRadius: radius.md,
     alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: colors.surfaceSecondary,
   },
   tabBtnActive: {
@@ -825,9 +869,9 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   listContent: {
-    padding: spacing.lg,
-    paddingBottom: spacing.xxxl * 2,
-    alignItems: 'center',
+    padding: spacing.md,
+    paddingBottom: spacing.xxl,
+    alignItems: 'stretch',
   },
   listContentNarrow: {
     paddingHorizontal: spacing.sm,
@@ -857,12 +901,14 @@ const styles = StyleSheet.create({
     fontSize: typography.sizes.md,
     fontWeight: typography.weights.bold,
     color: colors.textPrimary,
+    flexShrink: 1,
   },
   bookingNumberText: {
     fontSize: 11,
     fontWeight: '600',
     color: '#94A3B8',
     marginTop: 2,
+    flexShrink: 1,
   },
   detailsRow: {
     flexDirection: 'row',
@@ -874,6 +920,8 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     marginLeft: spacing.sm,
     flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
   },
   callBtn: {
     flexDirection: 'row',
@@ -904,8 +952,9 @@ const styles = StyleSheet.create({
   },
   cardFooter: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     marginTop: spacing.md,
     paddingTop: spacing.sm,
     borderTopWidth: 1,
@@ -917,7 +966,9 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
   },
   footerInfo: {
+    flex: 1,
     flexShrink: 1,
+    minWidth: 120,
   },
   footerInfoNarrow: {
     width: '100%',
@@ -938,37 +989,44 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'flex-end',
     maxWidth: '58%',
+    minWidth: 0,
+    flexShrink: 1,
   },
   actionsContainerNarrow: {
     width: '100%',
     maxWidth: '100%',
+    minWidth: 0,
   },
   actionRowWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    justifyContent: 'flex-start',
     gap: 6,
     width: '100%',
+    minWidth: 0,
   },
   actionButtonFlex: {
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 120,
     minWidth: 112,
+    minHeight: 44,
   },
   otpActionRow: {
     flexDirection: 'row',
-    flexWrap: 'nowrap',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
     width: '100%',
+    minWidth: 0,
   },
   otpInput: {
     flexGrow: 1,
     flexShrink: 1,
-    minWidth: 120,
-    maxWidth: 180,
+    minWidth: 0,
+    maxWidth: '100%',
+    flexBasis: 120,
     height: 38,
     borderWidth: 1,
     borderColor: '#CBD5E1',
@@ -978,8 +1036,9 @@ const styles = StyleSheet.create({
   },
   otpVerifyButton: {
     flexGrow: 1,
-    flexShrink: 0,
+    flexShrink: 1,
     minWidth: 112,
+    minHeight: 44,
   },
   startedActions: {
     alignItems: 'stretch',
@@ -994,7 +1053,9 @@ const styles = StyleSheet.create({
   },
   waitingBadge: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    maxWidth: '100%',
     gap: 4,
     backgroundColor: '#FEF3C7',
     paddingHorizontal: 10,
@@ -1005,6 +1066,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: '#D97706',
+    flexShrink: 1,
   },
   completedBadge: {
     flexDirection: 'row',

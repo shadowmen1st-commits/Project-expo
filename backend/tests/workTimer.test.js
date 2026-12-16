@@ -6,6 +6,7 @@ import {
     secureOtpHash,
     getActiveDurationSeconds,
     calculateWorkBill,
+    getFinalBillingSnapshot,
 } from '../src/services/WorkTimerService.js';
 
 const bookingAt = (startedAt, extraSeconds = 0) => ({
@@ -26,6 +27,7 @@ async function main() {
     assert.equal(secureOtpHash('123456'), secureOtpHash('123456'));
     assert.notEqual(secureOtpHash('123456'), secureOtpHash('654321'));
     assert.equal(getActiveDurationSeconds(bookingAt(start), new Date(start.getTime() + 65 * 60000)), 3900);
+    assert.equal(getActiveDurationSeconds(bookingAt(start), new Date(start.getTime() + 66 * 60000)), 3960);
 
     const sixtyFive = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 65 * 60000));
     assert.equal(sixtyFive.overtimeMinutes, 0);
@@ -44,6 +46,79 @@ async function main() {
     const sixty = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 60 * 60000));
     assert.equal(sixty.finalChargePaise, 25000);
     assert.equal(sixty.overtimeMinutes, 0);
+
+    const completedAt = new Date(start.getTime() + 2 * 60000);
+    const completedBooking = {
+        ...bookingAt(start),
+        bookingStatus: 'COMPLETED',
+        actualWorkCompletedAt: completedAt,
+        activeWorkDurationSeconds: 2 * 60,
+    };
+    const completedBill = calculateWorkBill(completedBooking, new Date(completedAt.getTime() + 2 * 86400000));
+    assert.equal(getActiveDurationSeconds(completedBooking, new Date(completedAt.getTime() + 2 * 86400000)), 2 * 60);
+    assert.equal(completedBill.activeDurationSeconds, 2 * 60);
+    assert.equal(completedBill.activeWorkingMinutes, 2);
+    assert.equal(completedBill.finalChargePaise, 25000);
+    assert.equal(completedBill.overtimeChargePaise, 0);
+
+    const legacyCompletedBooking = {
+        ...bookingAt(start),
+        bookingStatus: 'COMPLETED',
+        completedAt: new Date(start.getTime() + 48 * 60 * 60 * 1000),
+        activeWorkDurationSeconds: 2 * 60,
+    };
+    assert.equal(
+        getActiveDurationSeconds(legacyCompletedBooking, new Date(start.getTime() + 72 * 60 * 60 * 1000)),
+        2 * 60
+    );
+
+    const screenshotBooking = {
+        ...bookingAt(start),
+        pricingSnapshot: { hourlyRatePaise: 10000, baseAmountPaise: 10000 },
+    };
+    const screenshotAt = new Date(start.getTime() + 2845 * 60000);
+    const runawayEstimate = calculateWorkBill(screenshotBooking, screenshotAt);
+    const frozenScreenshotBill = calculateWorkBill({
+        ...screenshotBooking,
+        bookingStatus: 'COMPLETED',
+        actualWorkCompletedAt: new Date(start.getTime() + 2 * 60000),
+    }, screenshotAt);
+    assert.equal(runawayEstimate.activeWorkingMinutes, 2845);
+    assert.equal(runawayEstimate.billableMinutes, 2840);
+    assert.equal(runawayEstimate.overtimeChargePaise, 463334);
+    assert.equal(runawayEstimate.finalChargePaise, 473334);
+    assert.equal(frozenScreenshotBill.activeWorkingMinutes, 2);
+    assert.equal(frozenScreenshotBill.finalChargePaise, 10000);
+
+    const legacyCompletedSnapshot = getFinalBillingSnapshot({
+        bookingStatus: 'COMPLETED',
+        paymentStatus: 'PAID',
+        pricingType: 'HOURLY',
+        durationMinutes: 120,
+        totalAmount: 64900,
+        taxAmount: 9900,
+        baseAmount: 50000,
+        finalBillPaise: 50000,
+        actualWorkStartedAt: start,
+        actualWorkCompletedAt: completedAt,
+        activeWorkDurationSeconds: 120,
+        pricingSnapshot: { hourlyRatePaise: 25000 },
+        overtimeBillBreakdown: {
+            activeDurationSeconds: 120,
+            activeWorkingMinutes: 2,
+            reservedLotDurationMinutes: 120,
+            billableMinutes: 60,
+            baseChargePaise: 50000,
+            overtimeChargePaise: 0,
+            graceMinutes: 5,
+            finalChargePaise: 50000,
+            hourlyRatePaise: 25000,
+        },
+    });
+    assert.equal(legacyCompletedSnapshot.finalTotalPaise, 64900);
+    assert.equal(legacyCompletedSnapshot.additionalAmountDuePaise, 0);
+    assert.equal(legacyCompletedSnapshot.billableDurationMinutes, 60);
+    assert.equal(legacyCompletedSnapshot.additionalChargePaise, 0);
 
     const thirty = calculateWorkBill(bookingAt(start), new Date(start.getTime() + 30 * 60000));
     assert.equal(thirty.billableMinutes, 60);

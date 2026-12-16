@@ -164,7 +164,9 @@ export default function BookingDetailsScreen() {
         if (
           !previous?.actualWorkStartedAt ||
           previous?.workPausedAt ||
-          previous?.actualWorkCompletedAt
+          previous?.actualWorkCompletedAt ||
+          previous?.isFinalized ||
+          previous?.bookingStatus === 'COMPLETED'
         ) return previous;
         return {
           ...previous,
@@ -292,6 +294,24 @@ export default function BookingDetailsScreen() {
   }
 
   const currentStatus = booking.bookingStatus || booking.status || 'PENDING';
+  const finalBillingSnapshot = workStatus?.finalBillingSnapshot || booking.finalBillingSnapshot;
+  const isWorkFinalized = Boolean(
+    finalBillingSnapshot
+    || workStatus?.isFinalized
+    || workStatus?.actualWorkCompletedAt
+    || booking.actualWorkCompletedAt
+    || currentStatus === 'COMPLETED'
+  );
+  const displayedWorkDurationSeconds = isWorkFinalized
+    ? finalBillingSnapshot?.actualDurationSeconds
+      ?? workStatus?.activeDurationSeconds
+      ?? booking.activeWorkDurationSeconds
+    : workStatus?.activeDurationSeconds;
+  const finalTotalPaise = finalBillingSnapshot?.finalTotalPaise
+    ?? workStatus?.finalBillPaise
+    ?? booking.finalBillPaise
+    ?? booking.totalAmount
+    ?? 0;
   const paymentStatus = booking.paymentStatus || 'PENDING';
   const isCashBooking = booking.paymentMethod === 'CASH';
   const paymentMethodLabel = !booking.paymentMethodSelected && !isCashBooking
@@ -365,27 +385,29 @@ export default function BookingDetailsScreen() {
           </View>
         )}
 
-        {workStatus?.actualWorkStartedAt && (
+        {(workStatus?.actualWorkStartedAt || booking.actualWorkStartedAt || finalBillingSnapshot?.actualWorkStartedAt) && (
           <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Live Work Timer</Text>
-            {workStatus.activeDurationSeconds != null ? (
+            <Text style={styles.sectionTitle}>{isWorkFinalized ? 'Work Duration' : 'Live Work Timer'}</Text>
+            {displayedWorkDurationSeconds != null ? (
               <Text style={styles.totalVal}>
-                {Math.floor(workStatus.activeDurationSeconds / 3600)}h {Math.floor((workStatus.activeDurationSeconds % 3600) / 60)}m
+                {Math.floor(displayedWorkDurationSeconds / 3600)}h {Math.floor((displayedWorkDurationSeconds % 3600) / 60)}m
               </Text>
             ) : null}
-            {workStatus.estimate ? (
+            {workStatus?.estimate ? (
               <>
                 <View style={styles.priceRow}><Text style={styles.priceLabel}>Reserved LOT</Text><Text style={styles.priceVal}>{Math.round((workStatus.estimate.reservedLotDurationMinutes || workStatus.estimate.bookedDurationMinutes || 60) / 60 * 100) / 100} hrs</Text></View>
                 <View style={styles.priceRow}><Text style={styles.priceLabel}>Active working time</Text><Text style={styles.priceVal}>{workStatus.estimate.activeWorkingMinutes || 0} min</Text></View>
                 <View style={styles.priceRow}><Text style={styles.priceLabel}>Billable time</Text><Text style={styles.priceVal}>{workStatus.estimate.billableMinutes || 60} min</Text></View>
                 <View style={styles.priceRow}><Text style={styles.priceLabel}>Base charge</Text><Text style={styles.priceVal}>₹{(workStatus.estimate.baseChargePaise / 100).toFixed(2)}</Text></View>
-                <View style={styles.priceRow}><Text style={styles.priceLabel}>Grace period</Text><Text style={styles.priceVal}>5 minutes free</Text></View>
+                <View style={styles.priceRow}><Text style={styles.priceLabel}>Grace period</Text><Text style={styles.priceVal}>{workStatus.estimate.graceMinutes ?? 5} minutes free</Text></View>
                 <View style={styles.priceRow}><Text style={styles.priceLabel}>Additional charge</Text><Text style={styles.priceVal}>₹{(workStatus.estimate.overtimeChargePaise / 100).toFixed(2)}</Text></View>
-                <View style={styles.totalRow}><Text style={styles.totalLabel}>Estimated total</Text><Text style={styles.totalVal}>₹{(workStatus.estimate.finalChargePaise / 100).toFixed(2)}</Text></View>
+                <View style={styles.totalRow}>
+                  <Text style={styles.totalLabel}>{isWorkFinalized ? 'Final total' : 'Estimated total'}</Text>
+                  <Text style={styles.totalVal}>
+                    ₹{((isWorkFinalized ? finalTotalPaise : workStatus.estimate.finalChargePaise) / 100).toFixed(2)}
+                  </Text>
+                </View>
               </>
-            ) : null}
-            {workStatus.actualWorkCompletedAt ? (
-              <Text style={[styles.priceLabel, { marginTop: spacing.sm }]}>Final bill: ₹{((workStatus.estimate?.finalChargePaise || booking.finalBillPaise || 0) / 100).toFixed(2)}</Text>
             ) : null}
           </View>
         )}

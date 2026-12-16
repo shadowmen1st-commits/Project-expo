@@ -8,7 +8,7 @@ test('worker booking actions use responsive wrapping and no fixed OTP width', ()
   const source = fs.readFileSync(sourcePath, 'utf8');
 
   assert.match(source, /useWindowDimensions/);
-  assert.match(source, /isNarrowScreen\s*=\s*viewportWidth\s*<\s*430/);
+  assert.match(source, /isNarrowScreen\s*=\s*viewportWidth\s*<\s*520/);
   assert.match(source, /cardFooterNarrow/);
   assert.match(source, /actionRowWrap/);
   assert.match(source, /otpActionRow/);

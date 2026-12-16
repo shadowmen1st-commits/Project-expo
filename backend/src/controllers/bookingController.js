@@ -44,6 +44,8 @@ import {
     getActiveDurationSeconds,
     calculateWorkBill,
     computeFinalCustomerSettlement,
+    createFinalBillingSnapshot,
+    getFinalBillingSnapshot,
 } from '../services/WorkTimerService.js';
 
 /**
@@ -1840,21 +1842,47 @@ export const getWorkStatus = async (req, res, next) => {
             return res.status(403).json({ success: false, errorCode: 'FORBIDDEN', message: 'Unauthorized access to work timer.' });
         }
         const now = new Date();
-        const activeDurationSeconds = getActiveDurationSeconds(booking, now);
-        let billBooking = booking;
-        if (booking.pricingType === 'HOURLY' && !booking.pricingSnapshot?.hourlyRatePaise) {
-            const profile = await WorkerProfile.findOne({ userId: booking.workerId }).select('hourlyRate');
-            if (profile?.hourlyRate) {
-                billBooking = {
-                    ...booking.toObject(),
-                    pricingSnapshot: {
-                        ...(booking.pricingSnapshot?.toObject ? booking.pricingSnapshot.toObject() : booking.pricingSnapshot),
-                        hourlyRatePaise: Number(profile.hourlyRate),
-                    },
-                };
+        const finalBillingSnapshot = getFinalBillingSnapshot(booking);
+        const isCancelled = ['CANCELLED', 'REJECTED', 'REFUNDED'].includes(booking.bookingStatus);
+        let estimate = null;
+        if (finalBillingSnapshot) {
+            const reservedLotDurationMinutes = Number(finalBillingSnapshot.reservedLotDurationMinutes || booking.durationMinutes || 60);
+            estimate = {
+                reservedLotDurationMinutes,
+                bookedDurationMinutes: reservedLotDurationMinutes,
+                minimumMinutes: 60,
+                graceMinutes: finalBillingSnapshot.gracePeriodMinutes ?? 0,
+                activeDurationSeconds: finalBillingSnapshot.actualDurationSeconds,
+                activeWorkingMinutes: finalBillingSnapshot.activeWorkingMinutes,
+                billableMinutes: finalBillingSnapshot.billableDurationMinutes,
+                overtimeMinutes: Math.max(0, Number(finalBillingSnapshot.activeWorkingMinutes || 0) - 65),
+                lotOvertimeMinutes: Math.max(0, Number(finalBillingSnapshot.activeWorkingMinutes || 0) - reservedLotDurationMinutes),
+                overtimeChargePaise: finalBillingSnapshot.additionalChargePaise,
+                baseChargePaise: finalBillingSnapshot.baseChargePaise,
+                finalChargePaise: finalBillingSnapshot.finalServiceChargePaise
+                    ?? Number(finalBillingSnapshot.baseChargePaise || 0) + Number(finalBillingSnapshot.additionalChargePaise || 0),
+                hourlyRatePaise: finalBillingSnapshot.hourlyRatePaise,
+                calculatedAt: finalBillingSnapshot.calculatedAt,
+            };
+        } else if (!isCancelled) {
+            let billBooking = booking;
+            if (booking.pricingType === 'HOURLY' && !booking.pricingSnapshot?.hourlyRatePaise) {
+                const profile = await WorkerProfile.findOne({ userId: booking.workerId }).select('hourlyRate');
+                if (profile?.hourlyRate) {
+                    billBooking = {
+                        ...booking.toObject(),
+                        pricingSnapshot: {
+                            ...(booking.pricingSnapshot?.toObject ? booking.pricingSnapshot.toObject() : booking.pricingSnapshot),
+                            hourlyRatePaise: Number(profile.hourlyRate),
+                        },
+                    };
+                }
             }
+            estimate = calculateWorkBill(billBooking, now);
         }
-        const bill = calculateWorkBill(billBooking, now);
+        const activeDurationSeconds = finalBillingSnapshot
+            ? Number(finalBillingSnapshot.actualDurationSeconds || 0)
+            : getActiveDurationSeconds(booking, now);
         res.status(200).json({
             success: true,
             serverTime: now,
@@ -1868,7 +1896,10 @@ export const getWorkStatus = async (req, res, next) => {
             workPausedAt: booking.workPausedAt,
             activeDurationSeconds,
             bookedDurationMinutes: Number(booking.durationMinutes || 60),
-            estimate: bill,
+            estimate,
+            finalBillPaise: finalBillingSnapshot?.finalTotalPaise ?? booking.finalBillPaise,
+            finalBillingSnapshot,
+            isFinalized: Boolean(finalBillingSnapshot),
             finalBillStatus: booking.finalBillStatus,
         });
     } catch (error) {
@@ -1922,12 +1953,34 @@ export const completeWork = async (req, res, next) => {
         if (String(current.workerId) !== String(req.user.userId)) {
             return res.status(403).json({ success: false, errorCode: 'BOOKING_WORKER_MISMATCH', message: 'Only the assigned worker can complete this work.' });
         }
+        const existingFinalBillingSnapshot = getFinalBillingSnapshot(current);
+        if (current.bookingStatus === 'COMPLETED') {
+            return res.status(200).json({
+                success: true,
+                duplicate: true,
+                serverTime: now,
+                actualWorkCompletedAt: current.actualWorkCompletedAt || existingFinalBillingSnapshot?.actualWorkCompletedAt,
+                finalBillPaise: existingFinalBillingSnapshot?.finalTotalPaise ?? current.finalBillPaise,
+                finalBillingSnapshot: existingFinalBillingSnapshot,
+                bill: current.overtimeBillBreakdown,
+                booking: toSafeBookingDTO(current),
+            });
+        }
+        if (current.bookingStatus === 'COMPLETION_REQUESTED' && current.actualWorkCompletedAt && current.finalBillPaise != null) {
+            return res.status(200).json({
+                success: true,
+                duplicate: true,
+                serverTime: now,
+                actualWorkCompletedAt: current.actualWorkCompletedAt,
+                finalBillPaise: existingFinalBillingSnapshot?.finalTotalPaise ?? current.finalBillPaise,
+                finalBillingSnapshot: existingFinalBillingSnapshot,
+                bill: current.overtimeBillBreakdown,
+                booking: toSafeBookingDTO(current),
+            });
+        }
         const legacyStart = current.actualWorkStartedAt || (current.bookingStatus === 'STARTED' ? (current.startedAt || now) : null);
         if (!legacyStart) {
             return res.status(409).json({ success: false, errorCode: 'WORK_NOT_STARTED', message: 'Work has not been started.' });
-        }
-        if (current.bookingStatus === 'COMPLETION_REQUESTED' && current.actualWorkCompletedAt && current.finalBillPaise != null) {
-            return res.status(200).json({ success: true, duplicate: true, serverTime: now, actualWorkCompletedAt: current.actualWorkCompletedAt, finalBillPaise: current.finalBillPaise, bill: current.overtimeBillBreakdown, booking: toSafeBookingDTO(current) });
         }
         if (current.bookingStatus !== 'IN_PROGRESS' && current.bookingStatus !== 'STARTED') {
             return res.status(409).json({ success: false, errorCode: 'INVALID_COMPLETION_STATE', message: `Work cannot be completed from ${current.bookingStatus}.` });
@@ -1935,26 +1988,26 @@ export const completeWork = async (req, res, next) => {
         const billBooking = {
             ...current.toObject(),
             actualWorkStartedAt: legacyStart,
+            actualWorkCompletedAt: now,
         };
         let bill = calculateWorkBill(billBooking, now);
         if (bill.hourlyRatePaise === 0 && current.pricingType === 'HOURLY') {
             const profile = await WorkerProfile.findOne({ userId: current.workerId }).select('hourlyRate');
-            if (profile?.hourlyRate) bill.hourlyRatePaise = Number(profile.hourlyRate);
-            bill = calculateWorkBill({
-                ...billBooking,
-                pricingSnapshot: {
+            if (profile?.hourlyRate) {
+                billBooking.pricingSnapshot = {
                     ...(current.pricingSnapshot?.toObject ? current.pricingSnapshot.toObject() : current.pricingSnapshot),
-                    hourlyRatePaise: bill.hourlyRatePaise,
-                },
-            }, now);
-        }
-        if (current.workPausedAt) {
-            bill = calculateWorkBill({
-                ...current.toObject(),
-                workPausedAt: current.workPausedAt,
-            }, now);
+                    hourlyRatePaise: Number(profile.hourlyRate),
+                };
+                bill = calculateWorkBill(billBooking, now);
+            }
         }
         const settlement = computeFinalCustomerSettlement(current, bill);
+        const finalBillingSnapshot = createFinalBillingSnapshot(
+            { ...billBooking, currency: current.currency },
+            bill,
+            settlement,
+            now,
+        );
         const updated = await Booking.findOneAndUpdate(
             { _id: req.params.id, workerId: req.user.userId, bookingStatus: { $in: ['IN_PROGRESS', 'STARTED'] }, actualWorkCompletedAt: null },
             {
@@ -1967,6 +2020,7 @@ export const completeWork = async (req, res, next) => {
                     actualWorkStartedAt: legacyStart,
                     activeWorkDurationSeconds: bill.activeDurationSeconds,
                     finalBillPaise: settlement.finalCustomerTotalPaise,
+                    finalBillingSnapshot,
                     overtimeBillBreakdown: bill,
                     finalBillStatus: 'PENDING',
                     outstandingBalancePaise: settlement.additionalAmountDuePaise,
@@ -1982,13 +2036,13 @@ export const completeWork = async (req, res, next) => {
             resourceType: 'Booking',
             resourceId: updated._id.toString(),
             beforeSnapshot: { bookingStatus: current.bookingStatus },
-            afterSnapshot: { bookingStatus: 'COMPLETION_REQUESTED', actualWorkCompletedAt: now, finalBillPaise: bill.finalChargePaise },
+            afterSnapshot: { bookingStatus: 'COMPLETION_REQUESTED', actualWorkCompletedAt: now, finalBillPaise: settlement.finalCustomerTotalPaise },
             ipAddress: req.ip,
             userAgent: req.get('user-agent'),
         }).save();
         await new Notification({ recipientId: updated.customerId, title: 'Work Completed', message: `The worker completed booking ${updated.bookingNumber}.`, type: 'SUCCESS', bookingId: updated._id }).save();
         await new Notification({ recipientId: updated.customerId, title: 'Final Bill Ready', message: `The final bill for booking ${updated.bookingNumber} is ready for review.`, type: 'INFO', bookingId: updated._id }).save();
-        res.status(200).json({ success: true, serverTime: now, actualWorkCompletedAt: now, finalBillPaise: bill.finalChargePaise, bill, booking: toSafeBookingDTO(updated) });
+        res.status(200).json({ success: true, serverTime: now, actualWorkCompletedAt: now, finalBillPaise: settlement.finalCustomerTotalPaise, finalBillingSnapshot, bill, booking: toSafeBookingDTO(updated) });
     } catch (error) {
         if (error.statusCode) return res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode, message: error.message });
         next(error);
@@ -2175,38 +2229,82 @@ export const requestCompletion = async (req, res, next) => {
             });
         }
         const current = await Booking.findById(id);
-        if (current && current.actualWorkStartedAt == null) {
+        if (!current) {
+            return res.status(404).json({ success: false, errorCode: 'BOOKING_NOT_FOUND', message: 'Booking not found.' });
+        }
+        if (String(current.workerId) !== String(req.user.userId)) {
+            return res.status(403).json({ success: false, errorCode: 'BOOKING_WORKER_MISMATCH', message: 'Only the assigned worker can complete this work.' });
+        }
+        const existingFinalBillingSnapshot = getFinalBillingSnapshot(current);
+        if (
+            ['COMPLETION_REQUESTED', 'COMPLETED'].includes(current.bookingStatus)
+            && current.actualWorkCompletedAt
+            && current.finalBillPaise != null
+        ) {
+            return res.status(200).json({
+                success: true,
+                duplicate: true,
+                booking: toSafeBookingDTO(current),
+                finalBillPaise: existingFinalBillingSnapshot?.finalTotalPaise ?? current.finalBillPaise,
+                finalBillingSnapshot: existingFinalBillingSnapshot,
+            });
+        }
+        if (
+            current.bookingStatus === 'STARTED'
+            && current.actualWorkStartedAt == null
+        ) {
             const legacyStart = current.startedAt || new Date();
             await Booking.updateOne(
-                { _id: id, actualWorkCompletedAt: null },
+                {
+                    _id: id,
+                    workerId: req.user.userId,
+                    bookingStatus: 'STARTED',
+                    actualWorkStartedAt: null,
+                    actualWorkCompletedAt: null,
+                },
                 { $set: { actualWorkStartedAt: legacyStart } }
             );
         }
         const completionNow = new Date();
         const fresh = await Booking.findById(id);
         if (fresh && fresh.bookingStatus === 'STARTED') {
-            const billBooking = fresh.toObject();
+            const billBooking = {
+                ...fresh.toObject(),
+                actualWorkStartedAt: fresh.actualWorkStartedAt || fresh.startedAt || completionNow,
+                actualWorkCompletedAt: completionNow,
+            };
             let bill = calculateWorkBill(billBooking, completionNow);
             if (fresh.pricingType === 'HOURLY' && !bill.hourlyRatePaise) {
                 const profile = await WorkerProfile.findOne({ userId: fresh.workerId }).select('hourlyRate');
                 if (profile?.hourlyRate) {
-                    bill = calculateWorkBill({
-                        ...billBooking,
-                        pricingSnapshot: {
-                            ...(billBooking.pricingSnapshot || {}),
-                            hourlyRatePaise: Number(profile.hourlyRate),
-                        },
-                    }, completionNow);
+                    billBooking.pricingSnapshot = {
+                        ...(billBooking.pricingSnapshot || {}),
+                        hourlyRatePaise: Number(profile.hourlyRate),
+                    };
+                    bill = calculateWorkBill(billBooking, completionNow);
                 }
             }
             const settlement = computeFinalCustomerSettlement(fresh, bill);
+            const finalBillingSnapshot = createFinalBillingSnapshot(
+                { ...billBooking, currency: fresh.currency },
+                bill,
+                settlement,
+                completionNow,
+            );
             await Booking.updateOne(
-                { _id: id, bookingStatus: 'STARTED', actualWorkCompletedAt: null },
+                {
+                    _id: id,
+                    workerId: req.user.userId,
+                    bookingStatus: 'STARTED',
+                    actualWorkCompletedAt: null,
+                },
                 {
                     $set: {
+                        actualWorkStartedAt: billBooking.actualWorkStartedAt,
                         actualWorkCompletedAt: completionNow,
                         activeWorkDurationSeconds: bill.activeDurationSeconds,
                         finalBillPaise: settlement.finalCustomerTotalPaise,
+                        finalBillingSnapshot,
                         overtimeBillBreakdown: bill,
                         finalBillStatus: 'PENDING',
                         outstandingBalancePaise: settlement.additionalAmountDuePaise,

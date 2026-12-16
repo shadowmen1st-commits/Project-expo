@@ -1,5 +1,28 @@
 import { Schema, model } from 'mongoose';
 
+const finalBillingSnapshotSchema = new Schema(
+    {
+        actualWorkStartedAt: Date,
+        actualWorkCompletedAt: Date,
+        actualDurationSeconds: Number,
+        activeWorkingMinutes: Number,
+        reservedLotDurationMinutes: Number,
+        billableDurationMinutes: Number,
+        baseChargePaise: Number,
+        additionalChargePaise: Number,
+        additionalTaxPaise: Number,
+        gracePeriodMinutes: Number,
+        finalServiceChargePaise: Number,
+        initialCustomerTotalPaise: Number,
+        finalTotalPaise: Number,
+        additionalAmountDuePaise: Number,
+        hourlyRatePaise: Number,
+        currency: String,
+        calculatedAt: Date,
+    },
+    { _id: false }
+);
+
 const bookingSchema = new Schema(
     {
         bookingNumber: { type: String, required: true, unique: true, trim: true },
@@ -187,6 +210,7 @@ const bookingSchema = new Schema(
         activeWorkDurationSeconds: { type: Number, default: 0 },
         devSimulatedElapsedSeconds: { type: Number, default: 0 },
         finalBillPaise: { type: Number },
+        finalBillingSnapshot: { type: finalBillingSnapshotSchema, default: undefined },
         outstandingBalancePaise: { type: Number, default: 0 },
         outstandingBalancePaidPaise: { type: Number, default: 0 },
         outstandingPaymentStatus: {

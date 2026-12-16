@@ -17,18 +17,143 @@ export function generateSecureOtp() {
     return String(crypto.randomInt(0, 1000000)).padStart(6, '0');
 }
 
+export function createFinalBillingSnapshot(booking, bill, settlement, completedAt) {
+    return {
+        actualWorkStartedAt: booking.actualWorkStartedAt || null,
+        actualWorkCompletedAt: completedAt,
+        actualDurationSeconds: bill.activeDurationSeconds,
+        activeWorkingMinutes: bill.activeWorkingMinutes,
+        reservedLotDurationMinutes: bill.reservedLotDurationMinutes,
+        billableDurationMinutes: bill.billableMinutes,
+        baseChargePaise: bill.baseChargePaise,
+        additionalChargePaise: settlement.overtimeChargePaise,
+        additionalTaxPaise: settlement.incrementalTaxPaise,
+        gracePeriodMinutes: bill.graceMinutes,
+        finalServiceChargePaise: bill.finalChargePaise,
+        initialCustomerTotalPaise: settlement.initialCustomerTotalPaise,
+        finalTotalPaise: settlement.finalCustomerTotalPaise,
+        additionalAmountDuePaise: settlement.additionalAmountDuePaise,
+        hourlyRatePaise: bill.hourlyRatePaise,
+        currency: booking.currency || 'INR',
+        calculatedAt: completedAt,
+    };
+}
+
+export function getFinalBillingSnapshot(booking) {
+    if (!booking) return null;
+    const stored = booking.finalBillingSnapshot?.toObject
+        ? booking.finalBillingSnapshot.toObject()
+        : booking.finalBillingSnapshot;
+    if (stored) return stored;
+
+    const status = booking.bookingStatus || booking.status;
+    if (['CANCELLED', 'REJECTED'].includes(status)) return null;
+    const isFinalized = Boolean(booking.actualWorkCompletedAt)
+        || status === 'COMPLETED'
+        || (status === 'COMPLETION_REQUESTED' && booking.finalBillPaise != null);
+    if (!isFinalized) return null;
+
+    const breakdown = booking.overtimeBillBreakdown || {};
+    const actualDurationSeconds = Number(
+        breakdown.activeDurationSeconds ?? booking.activeWorkDurationSeconds ?? 0
+    );
+    const totalAmountPaise = Number(booking.totalAmount || 0);
+    const storedFinalBillPaise = Number(booking.finalBillPaise);
+    const overtimeChargePaise = Math.max(0, Number(breakdown.overtimeChargePaise || 0));
+    const hasTax = Number(booking.taxAmount || 0) > 0;
+    const taxRate = Number(booking.pricingSnapshot?.taxPercentage ?? 18) / 100;
+    const incrementalTaxPaise = hasTax && overtimeChargePaise > 0
+        ? Math.round(overtimeChargePaise * taxRate)
+        : 0;
+    const calculatedFinalTotalPaise = totalAmountPaise + overtimeChargePaise + incrementalTaxPaise;
+    const finalTotalPaise = Number.isFinite(storedFinalBillPaise)
+        && storedFinalBillPaise > totalAmountPaise
+        ? storedFinalBillPaise
+        : Math.max(totalAmountPaise, calculatedFinalTotalPaise);
+    const finalizedAt = booking.actualWorkCompletedAt
+        || booking.completionRequestedAt
+        || null;
+    const gracePeriodMinutes = Number(breakdown.graceMinutes ?? (booking.pricingType === 'HOURLY' ? GRACE_MINUTES : 0));
+    const activeWorkingMinutes = Number(
+        breakdown.activeWorkingMinutes ?? Math.ceil(actualDurationSeconds / 60)
+    );
+    const reservedLotDurationMinutes = Number(
+        breakdown.reservedLotDurationMinutes
+            ?? breakdown.bookedDurationMinutes
+            ?? booking.durationMinutes
+            ?? 60
+    );
+    const billableDurationMinutes = Number(
+        breakdown.billableMinutes
+            ?? (booking.pricingType === 'HOURLY'
+                ? (activeWorkingMinutes <= 65 ? 60 : activeWorkingMinutes - gracePeriodMinutes)
+                : reservedLotDurationMinutes)
+    );
+
+    return {
+        actualWorkStartedAt: booking.actualWorkStartedAt || null,
+        actualWorkCompletedAt: booking.actualWorkCompletedAt || finalizedAt,
+        actualDurationSeconds,
+        activeWorkingMinutes,
+        reservedLotDurationMinutes,
+        billableDurationMinutes,
+        baseChargePaise: breakdown.baseChargePaise ?? booking.baseAmount ?? null,
+        additionalChargePaise: breakdown.overtimeChargePaise != null
+            ? overtimeChargePaise
+            : Math.max(0, finalTotalPaise - totalAmountPaise - incrementalTaxPaise),
+        additionalTaxPaise: incrementalTaxPaise,
+        gracePeriodMinutes,
+        finalServiceChargePaise: breakdown.finalChargePaise ?? null,
+        initialCustomerTotalPaise: totalAmountPaise,
+        finalTotalPaise,
+        additionalAmountDuePaise: Number(
+            booking.outstandingBalancePaise
+                ?? (isInitialPaymentSettled(booking.paymentStatus)
+                    ? Math.max(0, finalTotalPaise - totalAmountPaise)
+                    : finalTotalPaise)
+        ),
+        hourlyRatePaise: breakdown.hourlyRatePaise ?? null,
+        currency: booking.currency || 'INR',
+        calculatedAt: breakdown.calculatedAt || finalizedAt,
+    };
+}
+
 export function getActiveDurationSeconds(booking, now = new Date()) {
     if (!booking?.actualWorkStartedAt) return 0;
     const startMs = new Date(booking.actualWorkStartedAt).getTime();
     if (!Number.isFinite(startMs)) return 0;
+    const storedDuration = Number(booking.finalBillingSnapshot?.actualDurationSeconds);
+    if (Number.isFinite(storedDuration) && storedDuration >= 0) {
+        return Math.floor(storedDuration);
+    }
+
+    const status = booking.bookingStatus || booking.status;
+    const fixedEndAt = booking.actualWorkCompletedAt
+        || (status === 'COMPLETION_REQUESTED' ? booking.completionRequestedAt : null)
+        || (status === 'CANCELLED' ? booking.cancelledAt : null);
+    const fixedEndMs = fixedEndAt ? new Date(fixedEndAt).getTime() : null;
+    if (
+        ['COMPLETED', 'COMPLETION_REQUESTED', 'CANCELLED'].includes(status)
+        && (!Number.isFinite(fixedEndMs) || fixedEndMs == null)
+    ) {
+        const persistedSeconds = Number(
+            booking.activeWorkDurationSeconds
+                ?? booking.overtimeBillBreakdown?.activeDurationSeconds
+                ?? 0
+        );
+        return Number.isFinite(persistedSeconds) ? Math.max(0, Math.floor(persistedSeconds)) : 0;
+    }
+    const endMs = Number.isFinite(fixedEndMs) ? fixedEndMs : now.getTime();
+    const endDate = new Date(endMs);
     let excludedMs = 0;
     for (const event of booking.workPauseResumeEvents || []) {
         if (!event?.pausedAt) continue;
         const pausedMs = new Date(event.pausedAt).getTime();
-        if (!Number.isFinite(pausedMs) || pausedMs < startMs) continue;
-        const resumedMs = event.resumedAt
+        if (!Number.isFinite(pausedMs) || pausedMs < startMs || pausedMs > endMs) continue;
+        const rawResumedMs = event.resumedAt
             ? new Date(event.resumedAt).getTime()
-            : (now.getTime() >= pausedMs ? now.getTime() : pausedMs);
+            : endMs;
+        const resumedMs = Math.min(rawResumedMs, endMs);
         if (Number.isFinite(resumedMs) && resumedMs > pausedMs) {
             excludedMs += resumedMs - pausedMs;
         }
@@ -36,10 +161,10 @@ export function getActiveDurationSeconds(booking, now = new Date()) {
     if (booking.workPausedAt) {
         const pausedMs = new Date(booking.workPausedAt).getTime();
         if (Number.isFinite(pausedMs) && pausedMs >= startMs) {
-            excludedMs += Math.max(0, now.getTime() - pausedMs);
+            excludedMs += Math.max(0, endMs - pausedMs);
         }
     }
-    const baseSeconds = Math.max(0, Math.floor((now.getTime() - startMs - excludedMs) / 1000));
+    const baseSeconds = Math.max(0, Math.floor((endDate.getTime() - startMs - excludedMs) / 1000));
     const devOffsetSeconds = process.env.NODE_ENV !== 'production'
         ? Math.max(0, Number(booking.devSimulatedElapsedSeconds || 0))
         : 0;

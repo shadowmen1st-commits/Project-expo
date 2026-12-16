@@ -1,4 +1,5 @@
 import { getCanonicalBookingStatus } from './bookingLifecycle.js';
+import { getFinalBillingSnapshot } from '../services/WorkTimerService.js';
 
 /**
  * Safe DTO transformations to prevent private data leakage
@@ -31,6 +32,7 @@ export const toSafeBookingDTO = (booking) => {
     const b = booking.toObject ? booking.toObject() : booking;
     const bookingId = (b._id || b.id)?.toString();
     const bookingStatus = getCanonicalBookingStatus(b);
+    const finalBillingSnapshot = getFinalBillingSnapshot(b);
 
     const customer = b.customerId && typeof b.customerId === 'object' ? toSafeUserDTO(b.customerId) : b.customerId;
     const worker = b.workerId && typeof b.workerId === 'object' ? toSafeUserDTO(b.workerId) : b.workerId;
@@ -144,7 +146,8 @@ export const toSafeBookingDTO = (booking) => {
         actualWorkCompletedAt: b.actualWorkCompletedAt,
         workPausedAt: b.workPausedAt,
         activeWorkDurationSeconds: b.activeWorkDurationSeconds,
-        finalBillPaise: b.finalBillPaise,
+        finalBillPaise: finalBillingSnapshot?.finalTotalPaise ?? b.finalBillPaise,
+        finalBillingSnapshot,
         overtimeBillBreakdown: b.overtimeBillBreakdown,
         reservedLotDurationMinutes: b.durationMinutes,
         activeWorkingMinutes: b.overtimeBillBreakdown?.activeWorkingMinutes
