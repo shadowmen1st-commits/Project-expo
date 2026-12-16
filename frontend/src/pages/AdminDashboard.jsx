@@ -1159,8 +1159,8 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                             <span className="text-xs font-semibold text-[#44403C] uppercase tracking-wider block">Auditor Decision Board</span>
                                             
                                             <div className="bg-[#FAF6F0] border border-[#E7E0D8] rounded-2xl p-5 space-y-4">
-                                                {user?.role !== 'SUPER_ADMIN' ? (
-                                                    <p className="text-xs text-[#78716C]">Only Super Admin can make final worker verification decisions.</p>
+                                                {user?.role !== 'ADMIN' ? (
+                                                    <p className="text-xs text-[#78716C]">Only Admin can make final worker verification decisions.</p>
                                                 ) : (
                                                     <div className="space-y-4">
                                                 <div>
