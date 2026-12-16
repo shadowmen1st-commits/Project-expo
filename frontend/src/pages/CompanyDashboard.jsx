@@ -22,7 +22,6 @@ import {
     Percent,
     Lock,
     Bell,
-    Wallet,
     Edit3,
     Filter, 
     X, 
@@ -612,10 +611,6 @@ export default function CompanyDashboard() {
                     </div>
 
                     <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-6 font-semibold w-full sm:w-auto border-t sm:border-t-0 border-[#FFF7D6] pt-2 sm:pt-0">
-                        <div className="flex items-center gap-1 text-[#171717] text-xs sm:text-sm">
-                            <span className="text-[#A8A29E] text-[10px] sm:text-xs uppercase font-bold">Wallet:</span>
-                            <span className="font-bold">₹{((wallet?.availableBalancePaise || stats?.walletBalance || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
-                        </div>
                         <div className="flex items-center gap-3">
                             <button onClick={() => setActiveTab('notifications')} className="relative p-1 text-[#78716C] hover:text-[#171717] cursor-pointer">
                                 {notifications.length > 0 && <span className="absolute top-0 right-0 w-2 h-2 bg-orange-600 rounded-full"></span>}
@@ -685,7 +680,7 @@ export default function CompanyDashboard() {
                         </div>
 
                         {/* Stats Grid */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
                             <div className="bg-white border border-[#FEF3C7] p-6 rounded-2xl shadow-sm w-full min-w-0">
                                 <div className="flex justify-between items-start">
                                     <div>
@@ -702,15 +697,6 @@ export default function CompanyDashboard() {
                                         <p className="text-3xl font-black mt-2 text-[#111827]">{stats.workersAssigned}</p>
                                     </div>
                                     <div className="p-3 bg-yellow-50 rounded-xl text-[#EAB308]"><Users className="w-5 h-5" /></div>
-                                </div>
-                            </div>
-                            <div className="bg-white border border-[#FEF3C7] p-6 rounded-2xl shadow-sm w-full min-w-0">
-                                <div className="flex justify-between items-start">
-                                    <div>
-                                        <p className="text-xs text-[#4B5563] uppercase tracking-wider font-semibold">Available Wallet</p>
-                                        <p className="text-3xl font-black mt-2 text-[#111827]">₹{(stats.walletBalance / 100).toFixed(2)}</p>
-                                    </div>
-                                    <div className="p-3 bg-green-50 rounded-xl text-green-600"><Wallet className="w-5 h-5" /></div>
                                 </div>
                             </div>
                             <div className="bg-white border border-[#FEF3C7] p-6 rounded-2xl shadow-sm w-full min-w-0">
@@ -1777,21 +1763,6 @@ export default function CompanyDashboard() {
                             <div>
                                 <h2 className="text-xl font-extrabold">Company Wallet</h2>
                                 <p className="text-xs text-[#4B5563] mt-1">Pre-fund your balance to cover event marshals & escrow charges.</p>
-                            </div>
-
-                            <div className="space-y-3">
-                                <div className="flex justify-between border-b border-[#FEF3C7] pb-2">
-                                    <span className="text-xs text-[#4B5563]">Available Balance:</span>
-                                    <span className="font-black text-[#111827]">₹{((wallet?.availableBalancePaise || 0) / 100).toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between border-b border-[#FEF3C7] pb-2">
-                                    <span className="text-xs text-[#4B5563]">Held in Escrow:</span>
-                                    <span className="font-black text-orange-600">₹{((wallet?.escrowAmountPaise || 0) / 100).toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span className="text-xs text-[#4B5563]">Total Spent:</span>
-                                    <span className="font-black text-blue-600">₹{((wallet?.totalSpentPaise || 0) / 100).toFixed(2)}</span>
-                                </div>
                             </div>
 
                             <form onSubmit={handleDeposit} className="space-y-3">
