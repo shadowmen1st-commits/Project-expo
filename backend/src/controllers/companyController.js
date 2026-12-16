@@ -700,7 +700,18 @@ export const updateApplicationStatus = async (req, res, next) => {
 export const getCompanyWorkers = async (req, res, next) => {
     try {
         const { search, category, status } = req.query;
-        let filter = { role: 'WORKER' };
+        const companyProfiles = await WorkerProfile.find({
+            companyId: req.user.userId,
+            driverType: 'AGENCY',
+            verificationStatus: 'APPROVED',
+        }).select('userId category').lean();
+
+        const companyWorkerIds = companyProfiles.map((p) => p.userId);
+        if (companyWorkerIds.length === 0) {
+            return res.status(200).json({ success: true, workers: [] });
+        }
+
+        let filter = { _id: { $in: companyWorkerIds }, role: 'WORKER' };
 
         if (status) {
             filter.status = status.toUpperCase();

@@ -113,7 +113,7 @@ export default function CompanyDashboard() {
     const fetchData = async () => {
         setLoading(true);
         try {
-            const [meRes, dashRes, jobsRes, appRes, workerRes, assignRes, teamRes, attendRes, walletRes, payRes, repRes, notifRes] = await Promise.all([
+            const results = await Promise.allSettled([
                 axios.get('/company/me'),
                 axios.get('/company/dashboard'),
                 axios.get('/company/jobs'),
@@ -128,18 +128,29 @@ export default function CompanyDashboard() {
                 axios.get('/company/notifications')
             ]);
 
-            setCompanyInfo(meRes.data.profile);
-            setStats(dashRes.data.data);
-            setJobs(jobsRes.data.jobs);
-            setApplications(appRes.data.applications);
-            setWorkers(workerRes.data.workers);
-            setAssignments(assignRes.data.assignments || []);
-            setTeams(teamRes.data.teams);
-            setAttendance(attendRes.data.attendance);
-            setWallet(walletRes.data.wallet);
-            setPayments(payRes.data.payments);
-            setReports(repRes.data.data);
-            setNotifications(notifRes.data.notifications);
+            const [meRes, dashRes, jobsRes, appRes, workerRes, assignRes, teamRes, attendRes, walletRes, payRes, repRes, notifRes] = results;
+
+            if (meRes.status === 'fulfilled') setCompanyInfo(meRes.value.data.profile);
+            if (dashRes.status === 'fulfilled') setStats(dashRes.value.data.data);
+            if (jobsRes.status === 'fulfilled') setJobs(jobsRes.value.data.jobs || []);
+            if (appRes.status === 'fulfilled') setApplications(appRes.value.data.applications || []);
+            if (workerRes.status === 'fulfilled') setWorkers(workerRes.value.data.workers || []);
+            if (assignRes.status === 'fulfilled') setAssignments(assignRes.value.data.assignments || []);
+            if (teamRes.status === 'fulfilled') setTeams(teamRes.value.data.teams || []);
+            if (attendRes.status === 'fulfilled') setAttendance(attendRes.value.data.attendance || []);
+            if (walletRes.status === 'fulfilled') setWallet(walletRes.value.data.wallet);
+            if (payRes.status === 'fulfilled') setPayments(payRes.value.data.payments || []);
+            if (repRes.status === 'fulfilled') setReports(repRes.value.data.data);
+            if (notifRes.status === 'fulfilled') setNotifications(notifRes.value.data.notifications || []);
+
+            const failed = results.filter((r) => r.status === 'rejected');
+            if (failed.length > 0) {
+                const firstErr = failed[0].reason;
+                const msg = firstErr?.response?.data?.message || 'Some dashboard sections could not be loaded.';
+                setError(msg);
+            } else {
+                setError('');
+            }
         } catch (err) {
             console.error('Fetch error:', err);
             setError('Failed to retrieve dashboard data. Please try again.');
@@ -1101,9 +1112,39 @@ export default function CompanyDashboard() {
                     </div>
                 )}
 
-                {/* Workers Tab — Assigned Workforce */}
+                {/* Workers Tab — Company Agency Drivers & Assigned Workforce */}
                 {activeTab === 'workers' && (
-                    <div className="space-y-6">
+                    <div className="space-y-8">
+                        {/* Company Agency Drivers */}
+                        <div className="space-y-4">
+                            <div>
+                                <h2 className="text-2xl font-extrabold text-[#111827]">Company Workers</h2>
+                                <p className="text-sm text-[#4B5563] mt-0.5">
+                                    {workers.length} approved agency worker{workers.length !== 1 ? 's' : ''}
+                                </p>
+                            </div>
+                            {workers.length === 0 ? (
+                                <div className="bg-white border border-[#FEF3C7] rounded-2xl p-8 text-center">
+                                    <p className="text-sm font-semibold text-[#4B5563]">No approved agency workers linked yet.</p>
+                                </div>
+                            ) : (
+                                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                                    {workers.map((w) => (
+                                        <div key={w.id || w._id} className="bg-white border border-[#FEF3C7] rounded-2xl p-4 shadow-sm flex items-center justify-between">
+                                            <div>
+                                                <div className="text-sm font-bold text-[#111827]">{w.name}</div>
+                                                <div className="text-xs text-[#6B7280]">{w.email}</div>
+                                                {w.phone && <div className="text-xs text-[#9CA3AF]">{w.phone}</div>}
+                                            </div>
+                                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-100 text-green-700">
+                                                {w.status || 'ACTIVE'}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
                         {/* Header */}
                         <div className="flex items-center justify-between">
                             <div>
