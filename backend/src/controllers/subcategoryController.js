@@ -49,7 +49,7 @@ export const getActiveSubcategories = async (req, res, next) => {
             status: 'ACTIVE',
             isActive: true,
             deletedAt: null,
-        }).sort({ name: 1 }).select('_id categoryId name description slug');
+        }).sort({ name: 1 }).select('_id categoryId name description slug basePrice pricingType currency minimumDuration');
 
         return res.status(200).json({ success: true, subcategories });
     } catch (error) {
@@ -103,6 +103,10 @@ export const createSubcategory = async (req, res, next) => {
             normalizedName,
             slug: slugify(data.name),
             description: data.description,
+            basePrice: data.basePrice,
+            pricingType: data.pricingType,
+            currency: data.currency,
+            minimumDuration: data.minimumDuration,
             status: data.status,
             isActive: data.status === 'ACTIVE',
         });
@@ -172,6 +176,10 @@ export const updateSubcategory = async (req, res, next) => {
         subcategory.normalizedName = normalizedName;
         subcategory.slug = slugify(name);
         if (data.description !== undefined) subcategory.description = data.description;
+        if (data.basePrice !== undefined) subcategory.basePrice = data.basePrice;
+        if (data.pricingType !== undefined) subcategory.pricingType = data.pricingType;
+        if (data.currency !== undefined) subcategory.currency = data.currency;
+        if (data.minimumDuration !== undefined) subcategory.minimumDuration = data.minimumDuration;
         await subcategory.save();
         return res.status(200).json({ success: true, subcategory });
     } catch (error) {

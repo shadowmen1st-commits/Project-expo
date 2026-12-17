@@ -339,6 +339,9 @@ export default function ServicesScreen() {
                         >
                           <Text style={styles.subChipText} numberOfLines={1}>
                             {sub.name}
+                            {Number(sub.basePrice) > 0
+                              ? ` • ₹${Number(sub.basePrice).toFixed(0)} (${sub.pricingType === 'FIXED' ? 'Fixed' : sub.pricingType === 'DAILY' ? 'Daily' : 'Hourly'})`
+                              : ''}
                           </Text>
                         </TouchableOpacity>
                       ))}

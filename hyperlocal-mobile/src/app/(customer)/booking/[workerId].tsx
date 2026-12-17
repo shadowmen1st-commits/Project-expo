@@ -1202,6 +1202,7 @@ export default function CreateBookingScreen() {
       const quoteRes = await api.post('/pricing/quote', {
         workerId: String(effectiveWorkerId),
         serviceCategoryId: String(effectiveCatId),
+        ...(selectedSubcategoryId ? { subcategoryId: String(selectedSubcategoryId) } : {}),
         workDescription: workDescription.trim() || undefined,
         scheduledStart: startIso,
         scheduledEnd: endIso,
@@ -1243,6 +1244,7 @@ export default function CreateBookingScreen() {
       const payload = {
         workerId: String(effectiveWorkerId),
         serviceCategoryId: String(effectiveCatId),
+        ...(selectedSubcategoryId ? { subcategoryId: String(selectedSubcategoryId) } : {}),
         scheduledStart: quotedStart,
         scheduledEnd: quotedEnd,
         bookingDate: finalDate,
@@ -1533,6 +1535,49 @@ export default function CreateBookingScreen() {
                 setServerPricePreview(null);
               }}
             />
+            {(() => {
+              const activeCat = categories.find((c: any) => String(c._id || c.id) === String(selectedCategoryId));
+              const subs = Array.isArray(activeCat?.subcategories) ? activeCat.subcategories : [];
+              if (subs.length === 0) return null;
+              return (
+                <View style={{ marginTop: 12, gap: 8 }}>
+                  <Text style={[styles.sectionTitle, { fontSize: 13, marginBottom: 4 }]}>Select Subcategory</Text>
+                  {subs.map((sub: any) => {
+                    const subId = String(sub._id || sub.id || '');
+                    const isSelected = Boolean(subId && selectedSubcategoryId === subId);
+                    const unitLabel = sub.pricingType === 'FIXED' ? 'Fixed' : sub.pricingType === 'DAILY' ? 'Daily' : 'Hourly';
+                    return (
+                      <TouchableOpacity
+                        key={subId || sub.name}
+                        activeOpacity={0.75}
+                        onPress={() => {
+                          setSelectedSubcategoryId(subId);
+                          setServerPricePreview(null);
+                        }}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingVertical: 10,
+                          paddingHorizontal: 12,
+                          borderRadius: 12,
+                          borderWidth: 1.5,
+                          borderColor: isSelected ? colors.primary : colors.border,
+                          backgroundColor: isSelected ? '#FFF7ED' : '#FFFFFF',
+                        }}
+                      >
+                        <Text style={{ fontSize: 13, fontWeight: isSelected ? '700' : '500', color: colors.textPrimary, flex: 1, paddingRight: 8 }}>
+                          {sub.name}
+                        </Text>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: isSelected ? colors.primary : colors.textSecondary }}>
+                          {Number(sub.basePrice) > 0 ? `₹${Number(sub.basePrice).toFixed(0)} · ${unitLabel}` : unitLabel}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              );
+            })()}
             {selectedCategoryIsOffered ? (
               <View style={styles.subcategorySection}>
                 <Text style={styles.subcategoryLabel}>This professional can help with:</Text>

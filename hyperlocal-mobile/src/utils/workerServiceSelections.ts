@@ -4,6 +4,10 @@ export type ServiceSubcategoryOption = {
   categoryId: string;
   name: string;
   description?: string;
+  basePrice?: number;
+  pricingType?: 'FIXED' | 'HOURLY' | 'DAILY';
+  currency?: string;
+  minimumDuration?: number;
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -56,6 +60,10 @@ export const parseServiceSubcategories = (
     const id = normalizeServiceId(record?._id ?? record?.id);
     const categoryId = normalizeServiceId(record?.categoryId);
     const name = typeof record?.name === 'string' ? record.name.trim() : '';
+    const basePrice = typeof record?.basePrice === 'number' ? record.basePrice : Number(record?.basePrice) || 0;
+    const pricingType = record?.pricingType === 'FIXED' || record?.pricingType === 'DAILY' ? record.pricingType : 'HOURLY';
+    const currency = typeof record?.currency === 'string' ? record.currency : 'INR';
+    const minimumDuration = typeof record?.minimumDuration === 'number' ? record.minimumDuration : Number(record?.minimumDuration) || 1;
     if (!id || !categoryId || !name) {
       errors.push('The service response contained an invalid subcategory.');
       continue;

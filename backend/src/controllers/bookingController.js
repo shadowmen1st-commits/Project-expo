@@ -77,6 +77,7 @@ export const checkAvailability = async (req, res, next) => {
             pricePreview = await PricingService.calculatePrice({
                 workerId,
                 serviceCategoryId,
+                subcategoryId: req.body?.subcategoryId || null,
                 scheduledStart: schedule.scheduledStart,
                 scheduledEnd: schedule.scheduledEnd,
                 pricingType: pricingType || 'HOURLY',
@@ -621,6 +622,7 @@ export const createBooking = async (req, res, next) => {
             priceDetails = await PricingService.calculatePrice({
                 workerId,
                 serviceCategoryId,
+                subcategoryId: selectedSubcategory?._id || validatedData.subcategoryId || null,
                 scheduledStart: schedule.scheduledStart,
                 scheduledEnd: schedule.scheduledEnd,
                 pricingType,

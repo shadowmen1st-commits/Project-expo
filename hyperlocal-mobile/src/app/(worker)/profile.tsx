@@ -1451,6 +1451,9 @@ export default function WorkerProfileScreen() {
                             />
                             <Text style={[styles.categoryChipText, selected && styles.categoryChipTextSelected]}>
                               {subcategory.name}
+                              {Number(subcategory.basePrice) > 0
+                                ? ` • ₹${Number(subcategory.basePrice).toFixed(0)} (${subcategory.pricingType === 'FIXED' ? 'Fixed' : subcategory.pricingType === 'DAILY' ? 'Daily' : 'Hourly'})`
+                                : ''}
                             </Text>
                           </TouchableOpacity>
                         );

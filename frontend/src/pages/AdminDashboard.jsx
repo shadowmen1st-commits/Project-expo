@@ -90,6 +90,9 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const [subcategoryName, setSubcategoryName] = useState('');
     const [subcategoryDescription, setSubcategoryDescription] = useState('');
     const [subcategoryCategoryId, setSubcategoryCategoryId] = useState('');
+    const [subcategoryBasePrice, setSubcategoryBasePrice] = useState('0');
+    const [subcategoryPricingType, setSubcategoryPricingType] = useState('HOURLY');
+    const [subcategoryMinDuration, setSubcategoryMinDuration] = useState('1');
     const [editingSubcategoryId, setEditingSubcategoryId] = useState('');
     const [managedCategoryId, setManagedCategoryId] = useState('');
 
@@ -343,6 +346,9 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         setSubcategoryName('');
         setSubcategoryDescription('');
         setSubcategoryCategoryId('');
+        setSubcategoryBasePrice('0');
+        setSubcategoryPricingType('HOURLY');
+        setSubcategoryMinDuration('1');
         setEditingSubcategoryId('');
     };
 
@@ -364,6 +370,9 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
             categoryId: subcategoryCategoryId,
             name: subcategoryName.trim(),
             description: subcategoryDescription.trim(),
+            basePrice: Number(subcategoryBasePrice) || 0,
+            pricingType: subcategoryPricingType || 'HOURLY',
+            minimumDuration: Math.max(1, Number(subcategoryMinDuration) || 1),
         };
         try {
             const response = editingSubcategoryId
@@ -385,6 +394,9 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         setSubcategoryName(subcategory.name || '');
         setSubcategoryDescription(subcategory.description || '');
         setSubcategoryCategoryId(subcategory.categoryId?._id || subcategory.categoryId || '');
+        setSubcategoryBasePrice(String(subcategory.basePrice ?? 0));
+        setSubcategoryPricingType(subcategory.pricingType || 'HOURLY');
+        setSubcategoryMinDuration(String(subcategory.minimumDuration ?? 1));
     };
 
     const handleToggleSubcategoryStatus = async (subcategoryId, status) => {
@@ -1397,6 +1409,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                                         <span className={`rounded-full border px-2 py-0.5 text-[9px] font-bold ${status === 'ACTIVE' ? 'border-[#86EFAC] bg-[#F0FDF4] text-[#16A34A]' : status === 'INACTIVE' ? 'border-[#FED7AA] bg-[#FFEDD5] text-[#C2410C]' : 'border-[#FCA5A5] bg-[#FEF2F2] text-[#DC2626]'}`}>{status}</span>
                                                                     </div>
                                                                     <p className="mt-1 text-[11px] text-[#78716C]">Parent category: {categories.find(category => category._id === managedCategoryId)?.name || 'Unavailable category'}</p>
+                                                                    <p className="mt-1 text-[11px] font-semibold text-[#1C1917]">₹{Number(subcategory.basePrice ?? 0).toFixed(0)} · {subcategory.pricingType || 'HOURLY'} · Min {subcategory.minimumDuration ?? 1}</p>
                                                                     {subcategory.description ? <p className="mt-1 text-xs text-[#57534E]">{subcategory.description}</p> : null}
                                                                 </div>
                                                                 <div className="flex items-center gap-2">
@@ -1421,6 +1434,24 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                 <div>
                                                     <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#44403C]">Subcategory Name *</label>
                                                     <input value={subcategoryName} onChange={(event) => setSubcategoryName(event.target.value)} maxLength={120} className="w-full rounded-xl border border-[#E7E0D8] bg-[#FAF6F0] px-3 py-2 text-xs text-[#1C1917] outline-none" required />
+                                                </div>
+                                                <div className="grid grid-cols-3 gap-2">
+                                                    <div>
+                                                        <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#44403C]">Base Price (₹)</label>
+                                                        <input type="number" min="0" step="1" value={subcategoryBasePrice} onChange={(event) => setSubcategoryBasePrice(event.target.value)} className="w-full rounded-xl border border-[#E7E0D8] bg-[#FAF6F0] px-3 py-2 text-xs text-[#1C1917] outline-none" required />
+                                                    </div>
+                                                    <div>
+                                                        <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#44403C]">Pricing Type</label>
+                                                        <select value={subcategoryPricingType} onChange={(event) => setSubcategoryPricingType(event.target.value)} className="w-full rounded-xl border border-[#E7E0D8] bg-[#FAF6F0] px-2 py-2 text-xs text-[#1C1917] outline-none">
+                                                            <option value="HOURLY">HOURLY</option>
+                                                            <option value="FIXED">FIXED</option>
+                                                            <option value="DAILY">DAILY</option>
+                                                        </select>
+                                                    </div>
+                                                    <div>
+                                                        <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#44403C]">Min Duration</label>
+                                                        <input type="number" min="1" step="1" value={subcategoryMinDuration} onChange={(event) => setSubcategoryMinDuration(event.target.value)} className="w-full rounded-xl border border-[#E7E0D8] bg-[#FAF6F0] px-3 py-2 text-xs text-[#1C1917] outline-none" required />
+                                                    </div>
                                                 </div>
                                                 <div>
                                                     <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#44403C]">Description</label>

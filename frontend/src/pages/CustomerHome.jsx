@@ -100,6 +100,30 @@ export const CustomerHome = () => {
     const [pricingType, setPricingType] = useState('HOURLY');
     const [notes, setNotes] = useState('');
     const [selectedBookingCategory, setSelectedBookingCategory] = useState('');
+    const [selectedBookingSubcategory, setSelectedBookingSubcategory] = useState('');
+    const [bookingSubcategories, setBookingSubcategories] = useState([]);
+
+    useEffect(() => {
+        if (!selectedBookingCategory) {
+            setBookingSubcategories([]);
+            setSelectedBookingSubcategory('');
+            return;
+        }
+        let active = true;
+        api.get(`/v1/categories/${selectedBookingCategory}/subcategories`)
+            .then((res) => {
+                if (!active) return;
+                const list = res.data?.subcategories || [];
+                setBookingSubcategories(list);
+                setSelectedBookingSubcategory((prev) => (list.some((s) => s._id === prev) ? prev : (list[0]?._id || '')));
+            })
+            .catch(() => {
+                if (!active) return;
+                setBookingSubcategories([]);
+                setSelectedBookingSubcategory('');
+            });
+        return () => { active = false; };
+    }, [selectedBookingCategory]);
     // Service Address fields & Booking Step
     const [houseNumber, setHouseNumber] = useState('Flat 402, Sunshine Apts');
     const [street, setStreet] = useState('123 Tech Park Road');
@@ -345,6 +369,7 @@ export const CustomerHome = () => {
                         const quoteRes = await api.post('/v1/pricing/quote', {
                             workerId: selectedWorker.workerId,
                             serviceCategoryId: selectedBookingCategory,
+                            ...(selectedBookingSubcategory ? { subcategoryId: selectedBookingSubcategory } : {}),
                             scheduledStart: start.toISOString(),
                             scheduledEnd: end.toISOString(),
                             pricingType,
@@ -477,6 +502,7 @@ export const CustomerHome = () => {
                 const qRes = await api.post('/v1/pricing/quote', {
                     workerId: selectedWorker.workerId,
                     serviceCategoryId: selectedBookingCategory,
+                    ...(selectedBookingSubcategory ? { subcategoryId: selectedBookingSubcategory } : {}),
                     scheduledStart: start.toISOString(),
                     scheduledEnd: end.toISOString(),
                     pricingType,
@@ -504,6 +530,7 @@ export const CustomerHome = () => {
             const payload = {
                 workerId: selectedWorker.workerId,
                 serviceCategoryId: selectedBookingCategory,
+                ...(selectedBookingSubcategory ? { subcategoryId: selectedBookingSubcategory } : {}),
                 addressSnapshot: {
                     houseNumber,
                     street,
@@ -1253,6 +1280,35 @@ export const CustomerHome = () => {
                                             );
                                         })()}
                                     </div>
+
+                                    {bookingSubcategories.length > 0 && (
+                                        <div className="space-y-1.5">
+                                            <label className="block text-[10px] font-bold uppercase tracking-wider text-[#6B7280]">Select Subcategory</label>
+                                            <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                                                {bookingSubcategories.map((sub) => {
+                                                    const isSelected = selectedBookingSubcategory === sub._id;
+                                                    const unitLabel = sub.pricingType === 'FIXED' ? 'Fixed' : sub.pricingType === 'DAILY' ? 'Daily' : 'Hourly';
+                                                    return (
+                                                        <button
+                                                            key={sub._id}
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setSelectedBookingSubcategory(sub._id);
+                                                                setSlotAvailable(null);
+                                                                setActiveQuote(null);
+                                                            }}
+                                                            className={`w-full flex items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition-all cursor-pointer ${isSelected ? 'border-[#F97316] bg-[#FFF7ED] text-[#111827] font-semibold' : 'border-[#FEF3C7] bg-[#FFFDF5] text-[#374151] hover:border-[#FDBA74]'}`}
+                                                        >
+                                                            <span className="truncate pr-2">{sub.name}</span>
+                                                            <span className="shrink-0 font-bold text-[#EA580C]">
+                                                                {Number(sub.basePrice) > 0 ? `₹${Number(sub.basePrice).toFixed(0)} · ${unitLabel}` : unitLabel}
+                                                            </span>
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    )}
 
                                     {/* Service Address Form */}
                                     <div className="pt-2 border-t border-[#FEF3C7] space-y-2">

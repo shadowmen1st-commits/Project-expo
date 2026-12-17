@@ -78,6 +78,7 @@ export const createPriceQuote = async (req, res, next) => {
         const pricingResult = await PricingService.calculatePrice({
             workerId,
             serviceCategoryId,
+            subcategoryId: request.subcategoryId || null,
             scheduledStart: schedule.scheduledStart,
             scheduledEnd: schedule.scheduledEnd,
             pricingType,

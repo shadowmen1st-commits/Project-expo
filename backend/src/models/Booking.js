@@ -82,7 +82,12 @@ const bookingSchema = new Schema(
         pricingSnapshot: {
             pricingVersion: { type: Number, default: 1 },
             currency: { type: String, default: 'INR' },
-            pricingType: { type: String, enum: ['HOURLY', 'DAILY'] },
+            pricingType: { type: String, enum: ['FIXED', 'HOURLY', 'DAILY'] },
+            categoryId: { type: Schema.Types.ObjectId, ref: 'ServiceCategory' },
+            subcategoryId: { type: Schema.Types.ObjectId, ref: 'ServiceSubcategory' },
+            subcategoryName: { type: String, trim: true },
+            basePricePaise: { type: Number, min: 0 },
+            quantity: { type: Number, min: 1 },
             rateSource: { type: String, default: 'WORKER_PROFILE' },
             hourlyRatePaise: Number,
             dailyRatePaise: Number,

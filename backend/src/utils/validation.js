@@ -84,7 +84,7 @@ export const availabilityCheckSchema = z.object({
     serviceCategoryId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid category ID').optional(),
     scheduledStart: z.string().refine((val) => !isNaN(Date.parse(val)), 'Invalid start date'),
     scheduledEnd: z.string().refine((val) => !isNaN(Date.parse(val)), 'Invalid end date'),
-    pricingType: z.enum(['HOURLY', 'DAILY']).optional().default('HOURLY'),
+    pricingType: z.enum(['FIXED', 'HOURLY', 'DAILY']).optional().default('HOURLY'),
     bookingType: z.enum(['INSTANT', 'SCHEDULED']).optional().default('SCHEDULED'),
     serviceLocation: serviceLocationSchema.optional(),
 }).superRefine((data, context) => {
@@ -125,7 +125,7 @@ export const bookingCreateSchema = z.object({
     scheduledEnd: z.string().refine((val) => !isNaN(Date.parse(val)), 'Invalid end date'),
     bookingDate: z.string().optional(),
     bookingTime: z.string().optional(),
-    pricingType: z.enum(['HOURLY', 'DAILY']).optional().default('HOURLY'),
+    pricingType: z.enum(['FIXED', 'HOURLY', 'DAILY']).optional().default('HOURLY'),
     bookingType: z.enum(['INSTANT', 'SCHEDULED']).optional().default('SCHEDULED'),
     paymentMethod: z.enum(['ONLINE', 'RAZORPAY', 'CASH']).transform((method) => method === 'RAZORPAY' ? 'ONLINE' : method).optional().default('ONLINE'),
     customerNotes: z.string().optional(),
@@ -227,6 +227,10 @@ const subcategoryFields = {
 
 export const subcategoryCreateSchema = z.object({
     ...subcategoryFields,
+    basePrice: z.coerce.number().min(0).default(0),
+    pricingType: z.enum(['FIXED', 'HOURLY', 'DAILY']).default('HOURLY'),
+    currency: z.string().trim().toUpperCase().default('INR'),
+    minimumDuration: z.coerce.number().int().min(1).default(1),
     status: z.enum(['ACTIVE', 'INACTIVE']).default('ACTIVE'),
 });
 
@@ -234,6 +238,10 @@ export const subcategoryUpdateSchema = z.object({
     name: subcategoryFields.name.optional(),
     description: subcategoryFields.description.optional(),
     categoryId: subcategoryFields.categoryId.optional(),
+    basePrice: z.coerce.number().min(0).optional(),
+    pricingType: z.enum(['FIXED', 'HOURLY', 'DAILY']).optional(),
+    currency: z.string().trim().toUpperCase().optional(),
+    minimumDuration: z.coerce.number().int().min(1).optional(),
 });
 
 export const commissionRuleCreateSchema = z.object({

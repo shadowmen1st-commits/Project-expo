@@ -1,5 +1,6 @@
 import WorkerProfile from '../models/WorkerProfile.js';
 import ServiceCategory from '../models/ServiceCategory.js';
+import ServiceSubcategory from '../models/ServiceSubcategory.js';
 import PlatformPricingConfig from '../models/PlatformPricingConfig.js';
 import Coupon from '../models/Coupon.js';
 import SurgeRule from '../models/SurgeRule.js';
@@ -17,6 +18,7 @@ export class PricingService {
     static async calculatePrice({
         workerId,
         serviceCategoryId,
+        subcategoryId = null,
         scheduledStart,
         scheduledEnd,
         pricingType = 'HOURLY',
@@ -67,6 +69,28 @@ export class PricingService {
             throw error;
         }
 
+        // 2b. Fetch Subcategory details if provided
+        let subcategory = null;
+        if (subcategoryId) {
+            subcategory = await ServiceSubcategory.findOne({
+                _id: subcategoryId,
+                categoryId: serviceCategoryId,
+                status: 'ACTIVE',
+                isActive: true,
+                deletedAt: null,
+            });
+            if (!subcategory) {
+                const error = new Error('Selected subcategory is invalid or unavailable for this category.');
+                error.statusCode = 400;
+                error.errorCode = 'INVALID_SUBCATEGORY';
+                throw error;
+            }
+        }
+
+        const useSubcategoryPricing = Boolean(subcategory && Number(subcategory.basePrice) > 0);
+        const effectivePricingType = useSubcategoryPricing ? (subcategory.pricingType || pricingType) : pricingType;
+        const subcategoryBasePricePaise = useSubcategoryPricing ? Math.round(Number(subcategory.basePrice) * 100) : 0;
+
         // 3. Fetch Platform Pricing Config (or fallback defaults)
         let config = await PlatformPricingConfig.findOne();
         if (!config) {
@@ -88,15 +112,29 @@ export class PricingService {
         let rawServiceAmountPaise = 0;
         let durationUnits = 0;
 
-        if (pricingType === 'HOURLY') {
-            if (!workerProfile.hourlyRate || workerProfile.hourlyRate <= 0) {
+        if (effectivePricingType === 'FIXED') {
+            if (!useSubcategoryPricing) {
+                const error = new Error('Fixed pricing requires a configured subcategory base price.');
+                error.statusCode = 400;
+                error.errorCode = 'PRICING_TYPE_NOT_SUPPORTED';
+                throw error;
+            }
+            durationUnits = 1;
+            rawServiceAmountPaise = subcategoryBasePricePaise;
+        } else if (effectivePricingType === 'HOURLY') {
+            const unitRatePaise = useSubcategoryPricing ? subcategoryBasePricePaise : workerProfile.hourlyRate;
+            if (!unitRatePaise || unitRatePaise <= 0) {
                 const error = new Error('Worker hourly rate is not configured.');
                 error.statusCode = 400;
                 error.errorCode = 'WORKER_RATE_NOT_CONFIGURED';
                 throw error;
             }
             const hours = Math.ceil(durationMinutes / 60);
-            const minHours = Math.max(category.minimumBookingDuration || 1, workerProfile.minimumBookingDuration || 1);
+            const minHours = Math.max(
+                useSubcategoryPricing ? (subcategory.minimumDuration || 1) : 1,
+                category.minimumBookingDuration || 1,
+                workerProfile.minimumBookingDuration || 1
+            );
 
             if (hours < minHours) {
                 const error = new Error(`Minimum booking duration is ${minHours} hour(s).`);
@@ -105,19 +143,27 @@ export class PricingService {
                 throw error;
             }
             durationUnits = hours;
-            rawServiceAmountPaise = durationUnits * workerProfile.hourlyRate;
-        } else if (pricingType === 'DAILY') {
-            if (!workerProfile.dailyRate || workerProfile.dailyRate <= 0) {
+            rawServiceAmountPaise = durationUnits * unitRatePaise;
+        } else if (effectivePricingType === 'DAILY') {
+            const unitRatePaise = useSubcategoryPricing ? subcategoryBasePricePaise : workerProfile.dailyRate;
+            if (!unitRatePaise || unitRatePaise <= 0) {
                 const error = new Error('Worker daily rate is not configured.');
                 error.statusCode = 400;
                 error.errorCode = 'WORKER_RATE_NOT_CONFIGURED';
                 throw error;
             }
             const days = Math.max(1, Math.ceil(durationMinutes / (60 * 24)));
+            const minDays = useSubcategoryPricing ? Math.max(subcategory.minimumDuration || 1, 1) : 1;
+            if (days < minDays) {
+                const error = new Error(`Minimum booking duration is ${minDays} day(s).`);
+                error.statusCode = 400;
+                error.errorCode = 'MINIMUM_BOOKING_DURATION_NOT_MET';
+                throw error;
+            }
             durationUnits = days;
-            rawServiceAmountPaise = durationUnits * workerProfile.dailyRate;
+            rawServiceAmountPaise = durationUnits * unitRatePaise;
         } else {
-            const error = new Error(`Pricing type ${pricingType} is not supported.`);
+            const error = new Error(`Pricing type ${effectivePricingType} is not supported.`);
             error.statusCode = 400;
             error.errorCode = 'PRICING_TYPE_NOT_SUPPORTED';
             throw error;
@@ -233,13 +279,18 @@ export class PricingService {
         // 13. Construct Immutable Pricing Snapshot
         const pricingSnapshot = {
             pricingVersion: 1,
-            currency: config.currency || 'INR',
-            pricingType,
-            rateSource: 'WORKER_PROFILE',
-            hourlyRatePaise: workerProfile.hourlyRate,
-            dailyRatePaise: workerProfile.dailyRate,
+            currency: (useSubcategoryPricing ? subcategory.currency : config.currency) || 'INR',
+            pricingType: effectivePricingType,
+            categoryId: category._id,
+            subcategoryId: subcategory ? subcategory._id : null,
+            subcategoryName: subcategory ? subcategory.name : null,
+            basePricePaise: useSubcategoryPricing ? subcategoryBasePricePaise : null,
+            quantity: durationUnits,
+            rateSource: useSubcategoryPricing ? 'SUBCATEGORY' : 'WORKER_PROFILE',
+            hourlyRatePaise: useSubcategoryPricing && effectivePricingType === 'HOURLY' ? subcategoryBasePricePaise : workerProfile.hourlyRate,
+            dailyRatePaise: useSubcategoryPricing && effectivePricingType === 'DAILY' ? subcategoryBasePricePaise : workerProfile.dailyRate,
             durationMinutes,
-            durationDays: pricingType === 'DAILY' ? durationUnits : 0,
+            durationDays: effectivePricingType === 'DAILY' ? durationUnits : 0,
             rawServiceAmountPaise,
             minimumChargeAdjustmentPaise,
             baseAmountPaise,
