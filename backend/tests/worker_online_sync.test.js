@@ -151,6 +151,47 @@ const run = async () => {
             assert.equal(res.status, 409, JSON.stringify(res.body));
         });
 
+        await test('CUSTOMER_CENTERED mode allows Prayagraj customer within 40km and rejects 41km+', async () => {
+            const prevMode = process.env.SERVICE_AREA_MODE;
+            process.env.SERVICE_AREA_MODE = 'CUSTOMER_CENTERED';
+            try {
+                await WorkerProfile.updateOne(
+                    { userId: worker._id },
+                    { $set: { location: { type: 'Point', coordinates: [81.8463, 25.4358] }, serviceRadiusKm: 40, isOnline: true } }
+                );
+                const okRes = await request(app)
+                    .post('/api/v1/bookings/availability/check')
+                    .set(customerAuth)
+                    .send({
+                        workerId: String(worker._id),
+                        serviceCategoryId: String(cat._id),
+                        bookingType: 'INSTANT',
+                        pricingType: 'HOURLY',
+                        scheduledStart: start.toISOString(),
+                        scheduledEnd: end.toISOString(),
+                        serviceLocation: { latitude: 25.4358, longitude: 81.8463, city: 'Prayagraj', state: 'Uttar Pradesh', postalCode: '211001' },
+                    });
+                assert.equal(okRes.status, 200, JSON.stringify(okRes.body));
+
+                const farRes = await request(app)
+                    .post('/api/v1/bookings/availability/check')
+                    .set(customerAuth)
+                    .send({
+                        workerId: String(worker._id),
+                        serviceCategoryId: String(cat._id),
+                        bookingType: 'INSTANT',
+                        pricingType: 'HOURLY',
+                        scheduledStart: start.toISOString(),
+                        scheduledEnd: end.toISOString(),
+                        serviceLocation: { latitude: 25.8050, longitude: 81.8463, city: 'Prayagraj', state: 'Uttar Pradesh', postalCode: '211001' },
+                    });
+                assert.equal(farRes.status, 409, JSON.stringify(farRes.body));
+            } finally {
+                if (prevMode === undefined) delete process.env.SERVICE_AREA_MODE;
+                else process.env.SERVICE_AREA_MODE = prevMode;
+            }
+        });
+
         console.log(`WORKER_ONLINE_SYNC_TESTS_EXECUTED=${executed} PASSED=${passed} FAILED=${executed - passed}`);
     } finally {
         await stopTestEnvironment();

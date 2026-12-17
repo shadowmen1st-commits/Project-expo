@@ -41,6 +41,11 @@ export const calculateDistanceKm = (lat1, lng1, lat2, lng2) => {
     return EARTH_RADIUS_KM * c;
 };
 
+export const getServiceAreaMode = () =>
+    String(process.env.SERVICE_AREA_MODE || 'FIXED_CENTER').trim().toUpperCase() === 'CUSTOMER_CENTERED'
+        ? 'CUSTOMER_CENTERED'
+        : 'FIXED_CENTER';
+
 export const checkPlatformServiceArea = (latitude, longitude) => {
     if (!isValidLatLng(latitude, longitude)) {
         return {
@@ -49,6 +54,16 @@ export const checkPlatformServiceArea = (latitude, longitude) => {
             distanceKm: null,
             radiusKm: PLATFORM_SERVICE_AREA.radiusKm,
             reason: 'INVALID_COORDINATES',
+        };
+    }
+
+    if (getServiceAreaMode() === 'CUSTOMER_CENTERED') {
+        return {
+            valid: true,
+            serviceable: true,
+            distanceKm: 0,
+            radiusKm: PLATFORM_SERVICE_AREA.radiusKm,
+            mode: 'CUSTOMER_CENTERED',
         };
     }
 
