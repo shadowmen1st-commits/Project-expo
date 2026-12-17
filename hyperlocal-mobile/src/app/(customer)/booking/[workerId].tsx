@@ -511,6 +511,8 @@ export default function CreateBookingScreen() {
   const selectedCategoryName = selectedServiceCategory?.name || '';
   const selectedCategoryIsOffered = Boolean(selectedServiceCategory);
 
+  const offeredSubcategoryKey = offeredSubcategoryIds.join(',');
+
   useEffect(() => {
     if (categoryLoading) return;
     if (!selectedCategoryId || !selectedCategoryIsOffered) {
@@ -553,7 +555,7 @@ export default function CreateBookingScreen() {
       active = false;
       subcategoryRequestRef.current += 1;
     };
-  }, [categoryLoading, selectedCategoryId, selectedCategoryIsOffered, offeredSubcategoryIds]);
+  }, [categoryLoading, selectedCategoryId, selectedCategoryIsOffered, offeredSubcategoryKey]);
 
   const instantBookingDuration = Math.max(instantDuration, minimumBookingHours);
   const instantTimezone = String(worker?.timezone || 'Asia/Kolkata');
@@ -1536,13 +1538,11 @@ export default function CreateBookingScreen() {
               }}
             />
             {(() => {
-              const activeCat = categories.find((c: any) => String(c._id || c.id) === String(selectedCategoryId));
-              const subs = Array.isArray(activeCat?.subcategories) ? activeCat.subcategories : [];
-              if (subs.length === 0) return null;
+              if (subcategories.length === 0) return null;
               return (
                 <View style={{ marginTop: 12, gap: 8 }}>
                   <Text style={[styles.sectionTitle, { fontSize: 13, marginBottom: 4 }]}>Select Subcategory</Text>
-                  {subs.map((sub: any) => {
+                  {subcategories.map((sub: any) => {
                     const subId = String(sub._id || sub.id || '');
                     const isSelected = Boolean(subId && selectedSubcategoryId === subId);
                     const unitLabel = sub.pricingType === 'FIXED' ? 'Fixed' : sub.pricingType === 'DAILY' ? 'Daily' : 'Hourly';

@@ -126,6 +126,7 @@ const run = async () => {
 
         const basePayload = (subcategoryId, hours = 1, dayOffset = 1) => {
             const start = new Date(Date.now() + dayOffset * 24 * 60 * 60 * 1000);
+            start.setUTCHours(4, 30, 0, 0); // 10:00 IST
             const end = new Date(start.getTime() + hours * 60 * 60 * 1000);
             return {
                 workerId: String(worker._id),
