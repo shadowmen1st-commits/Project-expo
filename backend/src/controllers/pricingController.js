@@ -11,9 +11,10 @@ import { z } from 'zod';
 const priceQuoteRequestSchema = z.object({
     workerId: z.string().regex(/^[0-9a-fA-F]{24}$/),
     serviceCategoryId: z.string().regex(/^[0-9a-fA-F]{24}$/),
+    subcategoryId: z.string().regex(/^[0-9a-fA-F]{24}$/).optional(),
     scheduledStart: z.string().datetime(),
     scheduledEnd: z.string().datetime(),
-    pricingType: z.enum(['HOURLY', 'DAILY']).default('HOURLY'),
+    pricingType: z.enum(['FIXED', 'HOURLY', 'DAILY']).default('HOURLY'),
     bookingType: z.enum(['INSTANT', 'SCHEDULED']).default('SCHEDULED'),
     couponCode: z.string().optional(),
     serviceLocation: z.object({
