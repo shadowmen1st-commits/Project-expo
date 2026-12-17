@@ -799,3 +799,23 @@ export const getWorkerAssignments = async (req, res, next) => {
         next(error);
     }
 };
+
+export const updateWorkerOnlineStatus = async (req, res, next) => {
+    try {
+        const { isOnline } = req.body || {};
+        if (typeof isOnline !== 'boolean') {
+            return res.status(400).json({ success: false, errorCode: 'INVALID_ONLINE_STATUS', message: 'isOnline must be a boolean.' });
+        }
+        const updated = await WorkerProfile.findOneAndUpdate(
+            { userId: req.user.userId },
+            { $set: { isOnline } },
+            { new: true }
+        );
+        if (!updated) {
+            return res.status(404).json({ success: false, errorCode: 'WORKER_PROFILE_NOT_FOUND', message: 'Worker profile not found.' });
+        }
+        return res.status(200).json({ success: true, isOnline: Boolean(updated.isOnline) });
+    } catch (error) {
+        next(error);
+    }
+};

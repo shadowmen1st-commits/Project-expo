@@ -298,7 +298,15 @@ export default function WorkerDashboard() {
           </View>
           <Switch
             value={isAvailable}
-            onValueChange={value => { if (isFullyVerified) setIsAvailable(value); }}
+            onValueChange={async (value) => {
+              if (!isFullyVerified) return;
+              try {
+                const res = await api.patch('/worker/online-status', { isOnline: value });
+                setIsAvailable(Boolean(res.data?.isOnline ?? value));
+              } catch (err: any) {
+                console.warn('[WORKER_ONLINE_TOGGLE_ERROR]', err?.response?.data?.message || err?.message);
+              }
+            }}
             disabled={!isFullyVerified}
             trackColor={{ false: '#CBD5E1', true: '#FED7AA' }}
             thumbColor={isAvailable ? '#EA580C' : '#F1F5F9'}

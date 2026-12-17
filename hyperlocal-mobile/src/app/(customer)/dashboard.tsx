@@ -721,7 +721,8 @@ const styles = StyleSheet.create({
   },
   heroSubtitle: {
     fontSize: 12,
-    color: '#1E293B',
+    color: '#343434',
+    fontWeight: '600',
     lineHeight: 17,
     marginTop: 2,
   },

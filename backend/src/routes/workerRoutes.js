@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { submitOnboarding, updateLocation, searchWorkers, getWorkerProfile, getWorkerServiceCategories, getWorkerAvailableJobs, applyForJob, getWorkerApplications, getWorkerAssignments } from '../controllers/workerController.js';
+import { submitOnboarding, updateLocation, searchWorkers, getWorkerProfile, getWorkerServiceCategories, getWorkerAvailableJobs, applyForJob, getWorkerApplications, getWorkerAssignments, updateWorkerOnlineStatus } from '../controllers/workerController.js';
 import { authMiddleware } from '../middleware/auth.js';
 import { requirePermission, requireRole } from '../middleware/rbac.js';
 import { createWorkerPayoutAccount, listWorkerPayoutAccounts, getWorkerPayoutAccount, setDefaultWorkerPayoutAccount, validateWorkerPayoutAccount, disableWorkerPayoutAccount, createWorkerPayout, listWorkerPayouts, getWorkerPayout } from '../controllers/payoutController.js';
@@ -20,6 +20,7 @@ router.get('/:workerId/rating-summary', summary);
 // Authenticated routes
 router.post('/onboarding', authMiddleware, requireWorkerOrCompanyRole, submitOnboarding);
 router.post('/location', authMiddleware, requireWorkerRole, updateLocation);
+router.patch('/online-status', authMiddleware, requireWorkerRole, updateWorkerOnlineStatus);
 router.post('/profile-photo', authMiddleware, requireWorkerRole, upload.single('file'), uploadProfilePhoto);
 router.delete('/profile-photo', authMiddleware, requireWorkerRole, deleteProfilePhoto);
 router.get('/jobs', authMiddleware, requireWorkerRole, getWorkerAvailableJobs);
