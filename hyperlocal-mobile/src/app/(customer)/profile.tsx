@@ -95,16 +95,17 @@ export default function CustomerProfileScreen() {
       const formData = new FormData();
       const filename = asset.uri.split('/').pop() || 'profile.jpg';
       const match = /\.(\w+)$/.exec(filename);
-      const type = match ? `image/${match[1]}` : 'image/jpeg';
+      const ext = match ? match[1].toLowerCase() : 'jpeg';
+      const type = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
 
       formData.append('photo', {
         uri: Platform.OS === 'android' ? asset.uri : asset.uri.replace('file://', ''),
         name: filename,
-        type: type,
+        type,
       } as any);
 
       const res = await api.post('/auth/profile/photo', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
+        transformRequest: (data) => data,
       });
 
       const newPhotoUrl = res.data?.profileImage || res.data?.photoUrl || res.data?.user?.profileImage;

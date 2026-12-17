@@ -13,181 +13,198 @@ export const CLIENT_SERVICE_CATEGORIES = [
         icon: 'business',
         sortOrder: 1,
         price: 399,
-        durationHours: 2,
+        durationHours: 1,
         minimumBookingDuration: 1,
         subcategories: [
-            { name: 'MC Office Works', slug: 'mc-office-works', description: 'Municipal corporation paperwork and queue assistance.' },
-            { name: 'Document Deposit at Government Offices', slug: 'document-deposit-gov', description: 'Submitting forms and documents at government counters.' },
-            { name: 'RTO Office Works', slug: 'rto-office-works', description: 'RTO registration, license, and counter assistance.' },
-            { name: 'Electricity Bill Office Works', slug: 'electricity-bill-office-works', description: 'Electricity board office visits and bill inquiries.' },
-            { name: 'Banking Works', slug: 'banking-works', description: 'Bank branch queue, passbook, and form assistance.' },
-            { name: 'Other Government Office Works', slug: 'other-government-office-works', description: 'General government office errands and follow-ups.' },
+            { name: 'MCD Office Assistance', slug: 'mcd-office-assistance', description: 'Municipal corporation paperwork and queue assistance.' },
+            { name: 'Document Submission at Government Offices', slug: 'document-submission-gov', description: 'Submitting forms and documents at government counters.' },
+            { name: 'RTO Office Assistance', slug: 'rto-office-assistance', description: 'RTO registration, license, and counter assistance.' },
+            { name: 'Electricity Bill Office Assistance', slug: 'electricity-bill-office-assistance', description: 'Electricity board office visits and bill inquiries.' },
+            { name: 'Banking Assistance', slug: 'banking-assistance', description: 'Bank branch queue, passbook, and form assistance.' },
+            { name: 'Other Government Office Assistance', slug: 'other-government-office-assistance', description: 'General government office errands and follow-ups.' },
         ],
     },
     {
-        name: 'Personal Works',
-        slug: 'personal-works',
+        name: 'Personal Assistance',
+        slug: 'personal-assistance',
         description: 'Trusted companions for walks, shopping, temple visits, and travel.',
         icon: 'walk',
         sortOrder: 2,
         price: 350,
-        durationHours: 2,
+        durationHours: 1,
         minimumBookingDuration: 1,
         subcategories: [
-            { name: 'Morning Walk Personal Assistance', slug: 'morning-walk-assistance', description: 'Friendly companion for safe morning walks.' },
-            { name: 'Shopping Personal Assistance', slug: 'shopping-personal-assistance', description: 'Helping carry bags and assist during shopping trips.' },
+            { name: 'Morning Walk Companion', slug: 'morning-walk-companion', description: 'Friendly companion for safe morning walks.' },
+            { name: 'Shopping Assistance', slug: 'shopping-assistance', description: 'Helping carry bags and assist during shopping trips.' },
             { name: 'Temple Visit Assistance', slug: 'temple-visit-assistance', description: 'Respectful assistance for temple visits and darshan.' },
-            { name: 'Guide Assistance', slug: 'guide-assistance', description: 'Local city guidance and route accompaniment.' },
-            { name: 'Market Visit with Loved Ones', slug: 'market-visit-loved-ones', description: 'Accompanying family members on local market visits.' },
-            { name: 'Male/Female Assistant for Traveling to Another City with Loved Ones', slug: 'intercity-travel-assistant', description: 'Dedicated travel companion for intercity trips with family.' },
+            { name: 'Personal Guide Assistance', slug: 'personal-guide-assistance', description: 'Local city guidance and route accompaniment.' },
+            { name: 'Market Visit Companion with Family or Loved Ones', slug: 'market-visit-companion', description: 'Accompanying family members on local market visits.' },
+            { name: 'Male/Female Companion for Intercity Travel with Family or Loved Ones', slug: 'intercity-travel-companion', description: 'Dedicated travel companion for intercity trips with family.' },
         ],
     },
     {
-        name: 'Medical Works',
-        slug: 'medical-works',
-        description: 'Non-medical hospital queue, billing, pharmacy, and report collection help.',
+        name: 'Medical Assistance',
+        slug: 'medical-assistance',
+        description: 'Non-clinical hospital queue, billing, medicine, and report assistance.',
         icon: 'medkit',
         sortOrder: 3,
-        price: 399,
-        durationHours: 2,
+        price: 450,
+        durationHours: 1,
         minimumBookingDuration: 1,
         subcategories: [
-            { name: 'Hospital Line / Queue Assistance', slug: 'hospital-queue-assistance', description: 'Standing in OPD/registration queues and coordinating.' },
-            { name: 'Hospital Billing Assistance', slug: 'hospital-billing-assistance', description: 'Help with hospital billing counters and paperwork.' },
-            { name: 'Other Hospital-Related Assistance', slug: 'other-hospital-assistance', description: 'General non-clinical hospital coordination support.' },
-            { name: 'Medicine Search Assistance', slug: 'medicine-search-assistance', description: 'Locating and picking up prescribed medicines from pharmacies.' },
-            { name: 'Medical Report Collection', slug: 'medical-report-collection', description: 'Collecting lab and diagnostic reports on your behalf.' },
-            { name: 'Home Emergency Assistance when the customer is unavailable', slug: 'home-emergency-assistance', description: 'Immediate non-medical home check-in and family coordination.' },
+            { name: 'Hospital Queue Assistance', slug: 'hospital-queue-assistance', description: 'Waiting in OPD/registration queues at hospitals.' },
+            { name: 'Hospital Billing Assistance', slug: 'hospital-billing-assistance', description: 'Assisting with hospital billing counters and paperwork.' },
+            { name: 'Hospital Visit and Other Assistance', slug: 'hospital-visit-assistance', description: 'General non-clinical accompaniment during hospital visits.' },
+            { name: 'Medicine Search and Collection', slug: 'medicine-search-collection', description: 'Locating and picking up prescribed medicines.' },
+            { name: 'Medical Report Collection', slug: 'medical-report-collection', description: 'Collecting lab and diagnostic reports.' },
+            { name: 'Emergency Assistance at Home', slug: 'emergency-assistance-home', description: 'Coordinating urgent non-clinical support at home (call 112 for medical emergencies).' },
         ],
     },
     {
-        name: 'Care & Compassion Works',
-        slug: 'care-compassion-works',
-        description: 'Elderly care, day/night look-after, drivers, and household care support.',
+        name: 'Care & Compassion',
+        slug: 'care-and-compassion',
+        description: 'Elderly care, school drop/pickup, drivers, and home care support.',
         icon: 'heart',
         sortOrder: 4,
-        price: 450,
-        durationHours: 4,
+        price: 499,
+        durationHours: 1,
         minimumBookingDuration: 1,
         subcategories: [
-            { name: 'Elderly Care for Family Members', slug: 'elderly-care-family', description: 'Compassionate daily support and companionship for seniors.' },
-            { name: 'Look-After Assistance — Day or Night', slug: 'look-after-day-night', description: 'Attentive day or night care assistance at home.' },
-            { name: 'Children Drop & Pickup', slug: 'children-drop-pickup', description: 'Safe school and activity drop-off and pickup accompaniment.' },
-            { name: 'Personal Car Driver', slug: 'personal-car-driver', description: 'Experienced driver for personal car trips.' },
-            { name: 'Truck Driver', slug: 'truck-driver', description: 'Licensed commercial truck driver for goods transport.' },
-            { name: 'House Care Worker — for Hours, Weeks or Months', slug: 'house-care-worker', description: 'Flexible house care support for short or extended stays.' },
-            { name: 'Drain Cleaner', slug: 'drain-cleaner', description: 'Drain unblocking and household drainage cleaning.' },
-            { name: 'Dish Washer', slug: 'dish-washer', description: 'Kitchen utensil washing and dish cleaning assistance.' },
+            { name: 'Elderly Care Assistance', slug: 'elderly-care-assistance', description: 'Compassionate daily assistance for senior citizens.' },
+            { name: 'Full-Time Elderly Care', slug: 'full-time-elderly-care', description: 'Extended full-time elderly care support.' },
+            { name: 'Children School Drop & Pickup', slug: 'children-school-drop-pickup', description: 'Safe school drop-off and pickup accompaniment.' },
+            { name: 'Instant Car Driver', slug: 'instant-car-driver', description: 'On-demand personal car driver.' },
+            { name: 'Truck Driver', slug: 'truck-driver', description: 'Licensed commercial truck driver.' },
+            { name: 'House Care – Male/Female', slug: 'house-care-male-female', description: 'Reliable male or female house care assistance.' },
+            { name: 'House Care by Hours', slug: 'house-care-hours', description: 'Flexible hourly house care support.' },
+            { name: 'House Care by Weeks', slug: 'house-care-weeks', description: 'Weekly house care support.' },
+            { name: 'House Care by Months', slug: 'house-care-months', description: 'Monthly house care support.' },
+            { name: 'Drain Cleaning', slug: 'drain-cleaning', description: 'Household drain cleaning and maintenance.' },
+            { name: 'Dishwashing', slug: 'dishwashing', description: 'Kitchen dishwashing and cleanup.' },
         ],
     },
     {
-        name: 'Event Works / Entertainment',
-        slug: 'event-works-entertainment',
-        description: 'Celebration decorations, private house party chefs, and bartenders.',
+        name: 'Events & Entertainment',
+        slug: 'events-and-entertainment',
+        description: 'Celebration decorations and private house party staffing.',
         icon: 'sparkles',
         sortOrder: 5,
-        price: 799,
-        durationHours: 4,
-        minimumBookingDuration: 2,
+        price: 599,
+        durationHours: 1,
+        minimumBookingDuration: 1,
         subcategories: [
-            { name: 'Marriage Anniversary Decoration', slug: 'marriage-anniversary-decoration', description: 'Custom floral and lighting decor for anniversaries.' },
-            { name: 'Birthday Decoration', slug: 'birthday-decoration', description: 'Balloon, backdrop, and themed birthday decorations.' },
-            { name: 'Retirement Celebration Decoration', slug: 'retirement-celebration-decoration', description: 'Elegant celebration setup for retirement milestones.' },
-            { name: 'Promotion Celebration Decoration', slug: 'promotion-celebration-decoration', description: 'Festive home/office decor for career celebrations.' },
-            { name: 'Family Get-Together Decoration', slug: 'family-get-together-decoration', description: 'Warm setup for family reunions and gatherings.' },
-            { name: 'Private House Party Chef', slug: 'private-house-party-chef', description: 'Experienced chef for home parties and family dinners.' },
-            { name: 'Private House Party Bartender', slug: 'private-house-party-bartender', description: 'Professional bartender for mocktails and house events.' },
+            { name: 'Marriage Anniversary Decoration', slug: 'marriage-anniversary-decoration', description: 'Home decoration for marriage anniversaries.' },
+            { name: 'Birthday Decoration', slug: 'birthday-decoration', description: 'Balloon and theme decoration for birthdays.' },
+            { name: 'Retirement Celebration Decoration', slug: 'retirement-celebration-decoration', description: 'Decoration for retirement celebrations.' },
+            { name: 'Promotion Celebration Decoration', slug: 'promotion-celebration-decoration', description: 'Decoration for promotion celebrations.' },
+            { name: 'Family Get-Together Decoration', slug: 'family-get-together-decoration', description: 'Decoration for family gatherings.' },
+            { name: 'Private House Party – Chef', slug: 'private-house-party-chef', description: 'Private chef for house parties.' },
+            { name: 'Private House Party – Bartender', slug: 'private-house-party-bartender', description: 'Private bartender for house parties.' },
         ],
     },
     {
-        name: 'Other Services',
-        slug: 'other-services',
-        description: 'Friendly indoor and outdoor games companions for all ages.',
+        name: 'Games & Companionship',
+        slug: 'games-and-companionship',
+        description: 'Indoor and outdoor games companions.',
         icon: 'game-controller',
         sortOrder: 6,
-        price: 350,
-        durationHours: 2,
+        price: 299,
+        durationHours: 1,
         minimumBookingDuration: 1,
         subcategories: [
-            { name: 'Indoor Games Companion — Carrom, Ludo, etc.', slug: 'indoor-games-companion', description: 'Engaging companion for board and indoor games.' },
-            { name: 'Outdoor Games Companion — Cricket, Badminton, etc.', slug: 'outdoor-games-companion', description: 'Active partner for cricket, badminton, and outdoor sports.' },
+            { name: 'Indoor Games Companion', slug: 'indoor-games-companion', description: 'Friendly companion for indoor games.' },
+            { name: 'Carrom Companion', slug: 'carrom-companion', description: 'Carrom partner and companion.' },
+            { name: 'Ludo Companion', slug: 'ludo-companion', description: 'Ludo partner and companion.' },
+            { name: 'Other Indoor Games', slug: 'other-indoor-games', description: 'Companion for chess, cards, and other indoor games.' },
+            { name: 'Outdoor Games Companion', slug: 'outdoor-games-companion', description: 'Friendly companion for outdoor sports.' },
+            { name: 'Cricket Companion', slug: 'cricket-companion', description: 'Cricket practice and match companion.' },
+            { name: 'Badminton Companion', slug: 'badminton-companion', description: 'Badminton partner and companion.' },
+            { name: 'Other Outdoor Games', slug: 'other-outdoor-games', description: 'Companion for other outdoor games.' },
+        ],
+    },
+    {
+        name: 'Emergency & Safety',
+        slug: 'emergency-and-safety',
+        description: 'Lawful coordination and assistance with official emergency services (call 112 for immediate emergencies).',
+        icon: 'shield-checkmark',
+        sortOrder: 7,
+        price: 499,
+        durationHours: 1,
+        minimumBookingDuration: 1,
+        subcategories: [
+            { name: 'Ambulance Assistance', slug: 'ambulance-assistance', description: 'Lawful coordination with local ambulance services (call 112 in emergencies).' },
+            { name: 'Police Assistance', slug: 'police-assistance', description: 'Lawful coordination and accompaniment to official police services (call 112 in emergencies).' },
+            { name: 'Fire Emergency Assistance', slug: 'fire-emergency-assistance', description: 'Lawful coordination with official fire services (call 112 in emergencies).' },
+            { name: 'Women Safety Assistance', slug: 'women-safety-assistance', description: 'Safe accompaniment and lawful coordination with official emergency services (112).' },
         ],
     },
 ];
 
-/**
- * Idempotently upserts the 6 client service categories and their subcategories
- * without deleting existing categories or creating duplicates.
- */
 export async function seedClientCategories() {
-    const results = [];
+    const activeSlugs = CLIENT_SERVICE_CATEGORIES.map((c) => c.slug);
+    await ServiceCategory.updateMany(
+        { slug: { $nin: activeSlugs } },
+        { $set: { isActive: false } }
+    );
+
+    const activeSubSlugs = [];
     for (const cat of CLIENT_SERVICE_CATEGORIES) {
-        const doc = await ServiceCategory.findOneAndUpdate(
+        const categoryDoc = await ServiceCategory.findOneAndUpdate(
             { slug: cat.slug },
             {
                 $set: {
                     name: cat.name,
+                    slug: cat.slug,
                     description: cat.description,
                     icon: cat.icon,
                     sortOrder: cat.sortOrder,
                     price: cat.price,
                     durationHours: cat.durationHours,
                     minimumBookingDuration: cat.minimumBookingDuration,
-                    subcategories: cat.subcategories,
-                    status: 'ACTIVE',
                     isActive: true,
-                    deletedAt: null,
-                },
-                $setOnInsert: {
-                    slug: cat.slug,
-                    defaultCommission: 10,
                 },
             },
-            { upsert: true, new: true, setDefaultsOnInsert: true }
+            { upsert: true, new: true }
         );
-        for (const subcategory of cat.subcategories) {
-            const name = subcategory.name.trim().replace(/\s+/g, ' ');
-            await ServiceSubcategory.updateOne(
-                { categoryId: doc._id, normalizedName: name.toLowerCase() },
+
+        for (let i = 0; i < cat.subcategories.length; i += 1) {
+            const sub = cat.subcategories[i];
+            activeSubSlugs.push(sub.slug);
+            await ServiceSubcategory.findOneAndUpdate(
+                { slug: sub.slug },
                 {
-                    $setOnInsert: {
-                        categoryId: doc._id,
-                        name,
-                        normalizedName: name.toLowerCase(),
-                        slug: subcategory.slug,
-                        description: subcategory.description,
-                        status: 'ACTIVE',
+                    $set: {
+                        categoryId: categoryDoc._id,
+                        name: sub.name,
+                        normalizedName: sub.name.trim().toLowerCase(),
+                        slug: sub.slug,
+                        description: sub.description,
+                        sortOrder: i + 1,
                         isActive: true,
-                        deletedAt: null,
                     },
                 },
-                { upsert: true }
+                { upsert: true, new: true }
             );
         }
-        results.push({ slug: doc.slug, id: String(doc._id), subcategoriesCount: doc.subcategories?.length || 0 });
     }
-    return results;
+
+    await ServiceSubcategory.updateMany(
+        { slug: { $nin: activeSubSlugs } },
+        { $set: { isActive: false } }
+    );
 }
 
-// Run directly when invoked via CLI
-const isDirectRun = process.argv[1] && process.argv[1].endsWith('seedClientCategories.js');
-if (isDirectRun) {
-    const mongoUri = process.env.MONGO_URI || process.env.MONGODB_URI;
-    const dbName = process.env.MONGODB_DB_NAME || undefined;
-    if (!mongoUri) {
-        console.error('Missing MONGO_URI or MONGODB_URI in environment.');
-        process.exit(1);
-    }
-    mongoose
-        .connect(mongoUri, dbName ? { dbName } : {})
+if (process.argv[1]?.endsWith('seedClientCategories.js')) {
+    const uri = process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/shadowmen_dev';
+    mongoose.connect(uri)
         .then(async () => {
-            const seeded = await seedClientCategories();
-            console.log('Seeded client service categories:', JSON.stringify(seeded, null, 2));
+            await seedClientCategories();
+            console.log('SHADOWMEN categories & subcategories seeded.');
             await mongoose.disconnect();
-            process.exit(0);
         })
-        .catch((err) => {
-            console.error('Seed failed:', err);
+        .catch(async (err) => {
+            console.error('Seed failed:', err.message);
+            await mongoose.disconnect().catch(() => {});
             process.exit(1);
         });
 }
