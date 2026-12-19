@@ -773,7 +773,9 @@ export default function CreateBookingScreen() {
 
       setCheckingAvailability(true);
       setAvailabilityWarning('');
-      setServerPricePreview(null);
+      if (!selectedSubcategoryId) {
+        setServerPricePreview(null);
+      }
 
       try {
         const { slots: fetchedSlots, unavailableReason } = await fetchThreeHourSlotsForDate(
@@ -794,7 +796,9 @@ export default function CreateBookingScreen() {
         const priceSlot = currentSlotObj?.available && currentSlotObj.pricePreview
           ? currentSlotObj
           : fetchedSlots.find((s) => s.available && s.pricePreview);
-        setServerPricePreview(priceSlot?.pricePreview || null);
+        if (!selectedSubcategoryId) {
+          setServerPricePreview(priceSlot?.pricePreview || null);
+        }
 
         const serviceAreaRejection = fetchedSlots.find(
           (slot) => slot.reasonCode === 'WORKER_OUT_OF_SERVICE_AREA'
@@ -887,7 +891,9 @@ export default function CreateBookingScreen() {
         const priceSlot = selectedSlot?.available
           ? selectedSlot
           : availableSlots.find((slot) => slot.pricePreview);
-        setServerPricePreview(priceSlot?.pricePreview || null);
+        if (!selectedSubcategoryId) {
+          setServerPricePreview(priceSlot?.pricePreview || null);
+        }
 
         if (selectedSlot && !selectedSlot.available) {
           setStartTime('');
@@ -1117,6 +1123,7 @@ export default function CreateBookingScreen() {
     }
 
     const requestId = ++quoteRequestRef.current;
+    setServerPricePreview(null);
     const payload = {
       workerId: String(effectiveWorkerId),
       serviceCategoryId: String(selectedCategoryId),
@@ -1980,7 +1987,9 @@ export default function CreateBookingScreen() {
                           setStartTime(slot.time);
                           setInstantAvailable(true);
                           setInstantAvailabilityMsg(`Available at ${slotLabel}.`);
-                          setServerPricePreview(slot.pricePreview || null);
+                          if (!selectedSubcategoryId) {
+                            setServerPricePreview(slot.pricePreview || null);
+                          }
                           setErrorMsg('');
                         }}
                         activeOpacity={0.7}
@@ -2162,7 +2171,9 @@ export default function CreateBookingScreen() {
                         ]}
                         onPress={() => {
                           setStartTime(slot.time);
-                          setServerPricePreview(slot.pricePreview || null);
+                          if (!selectedSubcategoryId) {
+                            setServerPricePreview(slot.pricePreview || null);
+                          }
                           setErrorMsg('');
                           setAvailabilityWarning('');
                         }}
@@ -2548,7 +2559,9 @@ export default function CreateBookingScreen() {
                       ]}
                       onPress={() => {
                         setStartTime(slot.time);
-                        setServerPricePreview(slot.pricePreview || null);
+                        if (!selectedSubcategoryId) {
+                          setServerPricePreview(slot.pricePreview || null);
+                        }
                         setErrorMsg('');
                         setAvailabilityWarning('');
                         setShowTimeModal(false);
