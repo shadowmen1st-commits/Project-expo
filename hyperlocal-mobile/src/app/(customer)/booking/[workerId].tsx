@@ -69,6 +69,10 @@ type BookingSubcategory = {
   categoryId?: string;
   name: string;
   description?: string;
+  basePrice?: number;
+  pricingType?: 'FIXED' | 'HOURLY' | 'DAILY';
+  currency?: string;
+  minimumDuration?: number;
 };
 
 type AvailabilityServiceLocation = {
@@ -637,8 +641,19 @@ export default function CreateBookingScreen() {
             bookingType: targetBookingType,
             ...serviceLocation,
             ...(effectiveCatId && isValidObjectId(effectiveCatId) ? { serviceCategoryId: String(effectiveCatId) } : {}),
+            ...(selectedSubcategoryId && isValidObjectId(selectedSubcategoryId) ? { subcategoryId: String(selectedSubcategoryId) } : {}),
           },
         });
+        if (__DEV__) {
+          const slotsList = Array.isArray(res.data?.slots) ? res.data.slots : [];
+          console.log('[DEV_SLOTS_RESPONSE]', {
+            status: res.status,
+            slotsCount: slotsList.length,
+            availableCount: slotsList.filter((s: any) => s?.available || s?.status === 'AVAILABLE').length,
+            unavailableReason: res.data?.unavailableReason || null,
+            firstSlotReason: slotsList.find((s: any) => !s?.available && s?.reason)?.reason || null,
+          });
+        }
         return {
           slots: Array.isArray(res.data?.slots) ? res.data.slots : [],
           unavailableReason: res.data?.unavailableReason || null,
@@ -995,6 +1010,187 @@ export default function CreateBookingScreen() {
     selectedCategoryIsOffered,
     checkInstantAvailability,
     checkSlotAvailability,
+  ]);
+
+  const quoteRequestRef = useRef(0);
+  const quoteFetchKeyRef = useRef('');
+
+  useEffect(() => {
+    if (__DEV__) {
+      console.log('[DEV_QUOTE_EFFECT_START]', {
+        loadingWorker,
+        canonicalParamId,
+        loadedWorkerKey,
+        selectedCategoryId,
+        selectedSubcategoryId,
+        selectedCategoryIsOffered,
+        bookingMode,
+        activeInstantDate,
+        activeInstantDuration,
+        activeScheduledDate,
+        activeScheduledDuration,
+        startTime,
+        selectedLat,
+        selectedLng,
+      });
+    }
+
+    if (loadingWorker || !canonicalParamId || !loadedWorkerKey) {
+      if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'worker_loading_or_route_not_loaded');
+      return;
+    }
+    if (!selectedCategoryId || !isValidObjectId(selectedCategoryId) || !selectedCategoryIsOffered) {
+      if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'category_missing_or_not_offered');
+      return;
+    }
+    const effectiveWorkerId = getSelectedWorkerId();
+    if (!effectiveWorkerId || !isValidObjectId(effectiveWorkerId)) {
+      if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'invalid_worker_id', effectiveWorkerId);
+      return;
+    }
+    const serviceLocation = getAvailabilityServiceLocation(locationSnapshotRef.current);
+    if (!isValidCoordinate(serviceLocation.latitude, serviceLocation.longitude)) {
+      if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'invalid_service_location_coords', serviceLocation);
+      return;
+    }
+    if (subcategories.length > 0 && (!selectedSubcategoryId || !isValidObjectId(selectedSubcategoryId))) {
+      if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'subcategory_required_not_selected');
+      return;
+    }
+
+    const activeDate = bookingMode === 'INSTANT' ? activeInstantDate : activeScheduledDate;
+    const activeDuration = bookingMode === 'INSTANT' ? activeInstantDuration : (activeScheduledDuration || 1);
+    if (!activeDate || !activeDuration) {
+      if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'missing_date_or_duration', { activeDate, activeDuration });
+      return;
+    }
+
+    const targetStartTime = startTime || (bookingMode === 'INSTANT' ? '' : '10:00');
+    const selectedSub = subcategories.find(
+      (item) => String(item._id || item.id) === String(selectedSubcategoryId)
+    );
+    const effectivePricingType =
+      selectedSub?.pricingType === 'FIXED' || selectedSub?.pricingType === 'DAILY'
+        ? selectedSub.pricingType
+        : 'HOURLY';
+
+    const locKey = buildAvailabilityLocationKey({
+      latitude: serviceLocation.latitude ?? null,
+      longitude: serviceLocation.longitude ?? null,
+      city: serviceLocation.city || '',
+      state: serviceLocation.state || '',
+      postalCode: serviceLocation.postalCode || '',
+    });
+    const quoteKey = [
+      effectiveWorkerId,
+      selectedCategoryId,
+      selectedSubcategoryId || '',
+      bookingMode,
+      activeDate,
+      targetStartTime,
+      activeDuration,
+      effectivePricingType,
+      locKey,
+    ].join('|');
+
+    if (quoteFetchKeyRef.current === quoteKey) {
+      if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'duplicate_quote_key');
+      return;
+    }
+    quoteFetchKeyRef.current = quoteKey;
+
+    const tzOffset = '+05:30';
+    let startIso: string;
+    let endIso: string;
+    if (bookingMode === 'INSTANT' && !targetStartTime) {
+      const now = new Date();
+      startIso = now.toISOString();
+      endIso = new Date(now.getTime() + activeDuration * 60 * 60 * 1000).toISOString();
+    } else {
+      const parsedStart = new Date(`${activeDate}T${targetStartTime}:00${tzOffset}`);
+      if (Number.isNaN(parsedStart.getTime())) {
+        if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'invalid_start_date', { activeDate, targetStartTime });
+        return;
+      }
+      startIso = parsedStart.toISOString();
+      endIso = new Date(parsedStart.getTime() + activeDuration * 60 * 60 * 1000).toISOString();
+    }
+
+    const requestId = ++quoteRequestRef.current;
+    const payload = {
+      workerId: String(effectiveWorkerId),
+      serviceCategoryId: String(selectedCategoryId),
+      ...(selectedSubcategoryId && isValidObjectId(selectedSubcategoryId)
+        ? { subcategoryId: String(selectedSubcategoryId) }
+        : {}),
+      scheduledStart: startIso,
+      scheduledEnd: endIso,
+      pricingType: effectivePricingType,
+      bookingType: bookingMode,
+      serviceLocation,
+    };
+
+    if (__DEV__) {
+      console.log('[DEV_QUOTE_REQUEST]', { baseURL: api.defaults.baseURL, source: 'effect', payload });
+    }
+
+    api
+      .post('/pricing/quote', payload)
+      .then((res) => {
+        if (requestId !== quoteRequestRef.current) {
+          if (__DEV__) console.log('[DEV_QUOTE_STALE_IGNORED]', { requestId, current: quoteRequestRef.current });
+          return;
+        }
+        const quote = res.data;
+        if (__DEV__) {
+          console.log('[DEV_QUOTE_RESPONSE]', { status: res.status, quote });
+        }
+        const quotedTotalPaise = Number(quote?.breakdown?.totalAmountPaise);
+        if (quote?.success && Number.isSafeInteger(quotedTotalPaise) && quotedTotalPaise >= 0) {
+          setServerPricePreview({
+            baseAmount: Number(quote.breakdown.baseAmountPaise),
+            platformFee: Number(quote.breakdown.platformFeePaise),
+            taxAmount: Number(quote.breakdown.taxAmountPaise),
+            discountAmount: Number(quote.breakdown.discountAmountPaise || 0),
+            totalAmount: quotedTotalPaise,
+          });
+        }
+      })
+      .catch((err: any) => {
+        if (requestId !== quoteRequestRef.current) return;
+        if (__DEV__) {
+          console.log('[DEV_QUOTE_ERROR]', {
+            status: err?.response?.status ?? null,
+            data: err?.response?.data ?? err?.message ?? 'Unknown error',
+          });
+        }
+        setServerPricePreview(null);
+      })
+      .finally(() => {
+        if (__DEV__ && requestId === quoteRequestRef.current) {
+          console.log('[DEV_QUOTE_FINALLY]', { requestId });
+        }
+      });
+  }, [
+    loadingWorker,
+    canonicalParamId,
+    loadedWorkerKey,
+    selectedCategoryId,
+    selectedSubcategoryId,
+    selectedCategoryIsOffered,
+    subcategories,
+    bookingMode,
+    activeInstantDate,
+    activeInstantDuration,
+    activeScheduledDate,
+    activeScheduledDuration,
+    startTime,
+    selectedLat,
+    selectedLng,
+    city,
+    serviceState,
+    pincode,
+    getSelectedWorkerId,
   ]);
 
   const handleDateChange = (newDate: string) => {
