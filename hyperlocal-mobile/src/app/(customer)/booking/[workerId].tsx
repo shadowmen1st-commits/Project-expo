@@ -1113,7 +1113,10 @@ export default function CreateBookingScreen() {
       startIso = now.toISOString();
       endIso = new Date(now.getTime() + activeDuration * 60 * 60 * 1000).toISOString();
     } else {
-      const parsedStart = new Date(`${activeDate}T${targetStartTime}:00${tzOffset}`);
+      const parsedDirect = targetStartTime.includes('T') ? new Date(targetStartTime) : null;
+      const parsedStart = parsedDirect && !Number.isNaN(parsedDirect.getTime())
+        ? parsedDirect
+        : new Date(`${activeDate}T${targetStartTime.length === 5 ? `${targetStartTime}:00` : targetStartTime}${tzOffset}`);
       if (Number.isNaN(parsedStart.getTime())) {
         if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'invalid_start_date', { activeDate, targetStartTime });
         return;
@@ -1746,8 +1749,8 @@ export default function CreateBookingScreen() {
           {/* Validation Error Banner */}
           {errorMsg ? (
             <View style={styles.errorBanner}>
-              <Ionicons name="alert-circle" size={20} color="#EF4444" />
-              <Text style={styles.errorText}>{errorMsg}</Text>
+              <Ionicons name="alert-circle" size={16} color="#EF4444" />
+              <Text style={styles.errorText} numberOfLines={2} ellipsizeMode="tail">{errorMsg}</Text>
             </View>
           ) : null}
 
@@ -2873,18 +2876,22 @@ const styles = StyleSheet.create({
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
+    alignSelf: 'center',
+    maxWidth: '90%',
     backgroundColor: '#FEF2F2',
     borderWidth: 1,
     borderColor: '#FCA5A5',
-    padding: spacing.md,
-    borderRadius: radius.md,
-    marginBottom: spacing.lg,
-    gap: spacing.sm,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    marginBottom: 10,
+    gap: 6,
   },
   errorText: {
-    fontSize: typography.sizes.xs,
+    fontSize: 12,
+    lineHeight: 16,
     color: '#B91C1C',
-    flex: 1,
+    flexShrink: 1,
     fontWeight: typography.weights.medium,
   },
   section: {
