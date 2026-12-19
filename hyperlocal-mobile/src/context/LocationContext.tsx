@@ -11,6 +11,21 @@ import {
 } from '../utils/locationDetection';
 export { isValidCoordinate } from '../utils/locationDetection';
 
+export type LocationSelectionType = 'CURRENT_LOCATION' | 'SAVED_ADDRESS' | 'MANUAL';
+
+export interface ManualLocationInput {
+  latitude: number;
+  longitude: number;
+  city?: string | null;
+  district?: string | null;
+  state?: string | null;
+  postalCode?: string | null;
+  street?: string | null;
+  formattedAddress?: string | null;
+  displayName?: string | null;
+  selectionType?: 'SAVED_ADDRESS' | 'MANUAL';
+}
+
 export interface LocationState {
   latitude: number | null;
   longitude: number | null;
@@ -22,12 +37,14 @@ export interface LocationState {
   street: string | null;
   formattedAddress: string | null;
   displayName: string;
+  selectionType: LocationSelectionType;
   accuracy: number | null;
   loading: boolean;
   error: string | null;
   permissionStatus: Location.PermissionStatus | null;
   updatedAt: number | null;
   refreshLocation: (forceHighAccuracy?: boolean) => Promise<DetectedLocation | null>;
+  setManualLocation: (location: ManualLocationInput) => void;
   openSettings: () => Promise<void>;
 }
 
@@ -57,6 +74,8 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [street, setStreet] = useState<string | null>(null);
   const [formattedAddress, setFormattedAddress] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string>('Detecting location...');
+  const [selectionType, setSelectionType] = useState<LocationSelectionType>('CURRENT_LOCATION');
+  const selectionTypeRef = useRef<LocationSelectionType>('CURRENT_LOCATION');
   const [accuracy, setAccuracy] = useState<number | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -282,8 +301,8 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       if (nextState === 'active') {
         const elapsed = Date.now() - Math.max(lastFetchedRef.current, lastAttemptedRef.current);
-        // Refresh if older than 45 seconds
-        if (elapsed > 45000) {
+        // Refresh if older than 45 seconds and user hasn't picked a manual service location
+        if (elapsed > 45000 && selectionTypeRef.current === 'CURRENT_LOCATION') {
           void fetchRealLocation(false, false);
         }
       }
@@ -296,10 +315,30 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const refreshLocation = useCallback(
     async (forceHighAccuracy = true) => {
+      selectionTypeRef.current = 'CURRENT_LOCATION';
+      setSelectionType('CURRENT_LOCATION');
       return fetchRealLocation(forceHighAccuracy, true);
     },
     [fetchRealLocation]
   );
+
+  const setManualLocation = useCallback((loc: ManualLocationInput) => {
+    const nextType: LocationSelectionType = loc.selectionType || 'MANUAL';
+    selectionTypeRef.current = nextType;
+    setSelectionType(nextType);
+    setLatitude(loc.latitude);
+    setLongitude(loc.longitude);
+    setCity(loc.city ?? null);
+    setDistrict(loc.district ?? null);
+    setState(loc.state ?? null);
+    setPostalCode(loc.postalCode ?? null);
+    setStreet(loc.street ?? null);
+    setFormattedAddress(loc.formattedAddress ?? null);
+    setDisplayName(loc.displayName || [loc.city, loc.state].filter(Boolean).join(', ') || loc.formattedAddress || 'Selected Location');
+    setError(null);
+    setLoading(false);
+    setUpdatedAt(Date.now());
+  }, []);
 
   return (
     <LocationContext.Provider
@@ -314,12 +353,14 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         street,
         formattedAddress,
         displayName,
+        selectionType,
         accuracy,
         loading,
         error,
         permissionStatus,
         updatedAt,
         refreshLocation,
+        setManualLocation,
         openSettings,
       }}
     >

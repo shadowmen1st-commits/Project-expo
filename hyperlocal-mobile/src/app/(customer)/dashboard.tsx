@@ -15,6 +15,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { useLocationContext } from '../../context/LocationContext';
+import { LocationPickerModal, type CustomerAddressData } from '../../components/LocationPickerModal';
 import { WorkerSwipeStack } from '../../components/WorkerSwipeStack';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import api from '../../config/api';
@@ -33,9 +34,12 @@ export default function CustomerDashboard() {
     loading: locationLoading,
     error: locationError,
     refreshLocation,
+    setManualLocation,
     latitude,
     longitude,
   } = useLocationContext();
+
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
 
   const [workers, setWorkers] = useState<any[]>([]);
   const [_shortlistedWorkers, setShortlistedWorkers] = useState<any[]>([]);
@@ -158,7 +162,7 @@ export default function CustomerDashboard() {
         <View style={styles.headerLeft}>
           <TouchableOpacity
             style={styles.locationPill}
-            onPress={() => refreshLocation(true)}
+            onPress={() => setShowLocationPicker(true)}
             activeOpacity={0.75}
           >
             {locationLoading ? (
@@ -439,6 +443,31 @@ export default function CustomerDashboard() {
           )}
         </View>
       </ScrollView>
+
+      <LocationPickerModal
+        visible={showLocationPicker}
+        onClose={() => setShowLocationPicker(false)}
+        onConfirm={(address: CustomerAddressData) => {
+          setShowLocationPicker(false);
+          if (address.source === 'GPS') {
+            void refreshLocation(true);
+            return;
+          }
+          if (typeof address.latitude === 'number' && typeof address.longitude === 'number') {
+            setManualLocation({
+              latitude: address.latitude,
+              longitude: address.longitude,
+              city: address.city,
+              state: address.state,
+              postalCode: address.pincode,
+              street: address.street,
+              formattedAddress: address.formattedAddress,
+              displayName: [address.street || address.landmark, address.city].filter(Boolean).join(', ') || address.city || address.formattedAddress,
+              selectionType: 'MANUAL',
+            });
+          }
+        }}
+      />
     </View>
   );
 }
