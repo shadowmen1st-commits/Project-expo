@@ -83,7 +83,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const [catName, setCatName] = useState('');
     const [catDesc, setCatDesc] = useState('');
     const [catIcon] = useState('Zap');
-    const [catCommission, setCatCommission] = useState(10);
+    const [catCommission, setCatCommission] = useState(25);
     const [catPrice, setCatPrice] = useState(499);
     const [catDuration, setCatDuration] = useState(2);
     const [catStatus, setCatStatus] = useState('ACTIVE');
@@ -98,7 +98,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
 
     const [ruleScope, setRuleScope] = useState('GLOBAL');
     const [ruleName, setRuleName] = useState('');
-    const [rulePercent, setRulePercent] = useState(10);
+    const [rulePercent, setRulePercent] = useState(25);
     const [rulePriority, setRulePriority] = useState(4);
     const [ruleCatId, setRuleCatId] = useState('');
     const [ruleWorkerId, setRuleWorkerId] = useState('');
@@ -543,7 +543,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
         }
     };
 
-    const handleRunLivePreview = async (sampleAmounts = [500, 1000, 2500, previewCustomRupees]) => {
+    const handleRunLivePreview = async (sampleAmounts = [100, 500, 1000, 2500, previewCustomRupees]) => {
         try {
             const res = await api.post('/v1/pricing/admin/commission-rules/preview', {
                 percentageBps: Math.round(Number(rulePercent) * 100),
@@ -1045,7 +1045,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                                     <span>Uploaded {doc.uploadedAt ? new Date(doc.uploadedAt).toLocaleDateString() : 'date unavailable'}</span>
                                                                     {doc.documentNumberLast4 && <span>Last 4: •••• {doc.documentNumberLast4}</span>}
                                                                     {doc.issueDate && <span>Issued: {new Date(doc.issueDate).toLocaleDateString()}</span>}
-                                                                    {doc.expiryDate && <span>Expires: {new Date(doc.expiryDate).toLocaleDateString()}</span>}
+                                                                    {doc.expiryDate && doc.documentType !== 'AADHAAR' && doc.documentType !== 'PAN' && <span>Expires: {new Date(doc.expiryDate).toLocaleDateString()}</span>}
                                                                     {doc.issuingAuthority && <span>Issuer: {doc.issuingAuthority}</span>}
                                                                     {doc.scanStatus && <span>Scan: {doc.scanStatus.replaceAll('_', ' ')}</span>}
                                                                     {doc.fileSize && <span>Front file: {Math.ceil(doc.fileSize / 1024)} KB</span>}
@@ -1606,7 +1606,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                     <div className="flex items-center gap-3">
                                         <label className="text-xs font-semibold text-[#44403C]">Custom Sample Amount (₹):</label>
                                         <input type="number" value={previewCustomRupees} onChange={(e) => setPreviewCustomRupees(Number(e.target.value))} className="bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-1.5 px-3 text-xs w-32 outline-none"/>
-                                        <button onClick={() => handleRunLivePreview([500, 1000, 2500, previewCustomRupees])} className="btn-primary-gradient text-xs font-bold py-1.5 px-3 rounded-xl cursor-pointer">
+                                        <button onClick={() => handleRunLivePreview([100, 500, 1000, 2500, previewCustomRupees])} className="btn-primary-gradient text-xs font-bold py-1.5 px-3 rounded-xl cursor-pointer">
                                             Recalculate
                                         </button>
                                     </div>

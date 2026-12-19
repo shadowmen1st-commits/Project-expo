@@ -373,7 +373,7 @@ export default function CustomerDashboard() {
               </View>
               <View style={styles.heroCardPill}>
                 <Ionicons name="flash" size={11} color="#F59E0B" />
-                <Text style={styles.heroCardPillText}>30 Mins</Text>
+                <Text style={styles.heroCardPillText}>50–60 Mins</Text>
               </View>
             </TouchableOpacity>
 

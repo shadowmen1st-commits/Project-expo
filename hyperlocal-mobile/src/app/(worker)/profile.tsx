@@ -911,10 +911,11 @@ export default function WorkerProfileScreen() {
       Alert.alert('Invalid PAN number', msg);
       return;
     }
+    const isPermanentIdentityDoc = target.documentType === 'AADHAAR' || target.documentType === 'PAN';
     const dateValidation = validateKycDocumentDates({
       documentType: target.documentType,
       issueDate: input.issueDate,
-      expiryDate: input.expiryDate,
+      expiryDate: isPermanentIdentityDoc ? '' : input.expiryDate,
       hasSavedIssueDate: Boolean(document?.issueDate),
       requireIssueDateOnMissing: true,
     });
@@ -942,7 +943,7 @@ export default function WorkerProfileScreen() {
       formData.append('documentType', target.documentType);
       if (input.number.trim()) formData.append('documentNumber', input.number.trim());
       if (input.issueDate) formData.append('issueDate', input.issueDate);
-      if (input.expiryDate) formData.append('expiryDate', input.expiryDate);
+      if (input.expiryDate && !isPermanentIdentityDoc) formData.append('expiryDate', input.expiryDate);
       if (input.vehicleCategories) formData.append('vehicleCategories', input.vehicleCategories);
 
       const endpoint = document
@@ -1723,13 +1724,15 @@ export default function WorkerProfileScreen() {
                     </View>
                   </View>
                 )}
-                <View style={styles.field}>
-                  <Text style={styles.fieldLabel}>Expiry date (optional)</Text>
-                  <TextInput value={cardInput.expiryDate} editable={!lockedForReview} onChangeText={value => updateDocumentInput(card.type, 'expiryDate', value)} placeholder="YYYY-MM-DD" style={styles.input} />
-                  {cardDateValidation.expiryDateError && (
-                    <Text style={styles.uploadErrorText}>{cardDateValidation.expiryDateError}</Text>
-                  )}
-                </View>
+                {card.type !== 'AADHAAR' && card.type !== 'PAN' && (
+                  <View style={styles.field}>
+                    <Text style={styles.fieldLabel}>Expiry date (optional)</Text>
+                    <TextInput value={cardInput.expiryDate} editable={!lockedForReview} onChangeText={value => updateDocumentInput(card.type, 'expiryDate', value)} placeholder="YYYY-MM-DD" style={styles.input} />
+                    {cardDateValidation.expiryDateError && (
+                      <Text style={styles.uploadErrorText}>{cardDateValidation.expiryDateError}</Text>
+                    )}
+                  </View>
+                )}
                 {card.type === 'POLICE_VERIFICATION' && (
                   <View style={styles.field}>
                     <Text style={styles.fieldLabel}>Issue date</Text>
@@ -1741,7 +1744,7 @@ export default function WorkerProfileScreen() {
                 )}
                 {doc && cardMetadataDirty && (
                   <View style={styles.field}>
-                    {cardDatesDirty && <Text style={styles.helperText}>Saved server expiry: {savedExpiryText || 'Not set'} · Edited expiry: {inputExpiryText || 'Not set'}</Text>}
+                    {cardDatesDirty && card.type !== 'AADHAAR' && card.type !== 'PAN' && <Text style={styles.helperText}>Saved server expiry: {savedExpiryText || 'Not set'} · Edited expiry: {inputExpiryText || 'Not set'}</Text>}
                     <Text style={styles.helperText}>Changes are not saved until you save them. They will also be saved before verification submission.</Text>
                     <TouchableOpacity
                       style={[styles.uploadButton, (savingDates || submitting || Boolean(savingDocumentDates)) && styles.disabledButton]}

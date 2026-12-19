@@ -838,6 +838,7 @@ export default function CreateBookingScreen() {
     [
       getSelectedWorkerId,
       selectedCategoryId,
+      selectedSubcategoryId,
       selectedCategoryIsOffered,
       selectedLat,
       selectedLng,
@@ -942,6 +943,7 @@ export default function CreateBookingScreen() {
     [
       getSelectedWorkerId,
       selectedCategoryId,
+      selectedSubcategoryId,
       selectedCategoryIsOffered,
       selectedLat,
       selectedLng,
@@ -1060,6 +1062,7 @@ export default function CreateBookingScreen() {
       return;
     }
     if (subcategories.length > 0 && (!selectedSubcategoryId || !isValidObjectId(selectedSubcategoryId))) {
+      setServerPricePreview(null);
       if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'subcategory_required_not_selected');
       return;
     }
@@ -1105,24 +1108,23 @@ export default function CreateBookingScreen() {
     }
     quoteFetchKeyRef.current = quoteKey;
 
-    const tzOffset = '+05:30';
     let startIso: string;
     let endIso: string;
-    if (bookingMode === 'INSTANT' && !targetStartTime) {
+    const matchedSlot = startTime ? slotAvailabilities.find((s) => s.time === startTime) : undefined;
+    if (matchedSlot?.startIso) {
+      startIso = matchedSlot.startIso;
+      endIso = matchedSlot.lotEndIso || calculateScheduledEndIso(startIso, activeDuration);
+    } else if (bookingMode === 'INSTANT' && !targetStartTime) {
       const now = new Date();
       startIso = now.toISOString();
       endIso = new Date(now.getTime() + activeDuration * 60 * 60 * 1000).toISOString();
     } else {
-      const parsedDirect = targetStartTime.includes('T') ? new Date(targetStartTime) : null;
-      const parsedStart = parsedDirect && !Number.isNaN(parsedDirect.getTime())
-        ? parsedDirect
-        : new Date(`${activeDate}T${targetStartTime.length === 5 ? `${targetStartTime}:00` : targetStartTime}${tzOffset}`);
-      if (Number.isNaN(parsedStart.getTime())) {
+      startIso = formatToISTIsoString(activeDate, targetStartTime);
+      if (!startIso || Number.isNaN(new Date(startIso).getTime())) {
         if (__DEV__) console.log('[DEV_QUOTE_SKIP]', 'invalid_start_date', { activeDate, targetStartTime });
         return;
       }
-      startIso = parsedStart.toISOString();
-      endIso = new Date(parsedStart.getTime() + activeDuration * 60 * 60 * 1000).toISOString();
+      endIso = calculateScheduledEndIso(startIso, activeDuration);
     }
 
     const requestId = ++quoteRequestRef.current;
@@ -1690,9 +1692,11 @@ export default function CreateBookingScreen() {
                 <Text style={styles.ratingText}>{(normalized?.rating || 4.8).toFixed(1)}</Text>
                 <Text style={styles.dot}>•</Text>
                 <Text style={styles.rateText}>
-                  {Number.isSafeInteger(Number(previewSnapshot.hourlyRatePaise))
-                    ? `₹${(Number(previewSnapshot.hourlyRatePaise) / 100).toFixed(2)}/hr`
-                    : 'Rate confirmed with server'}
+                  {subcategories.length > 0 && !selectedSubcategoryId
+                    ? 'Select service for pricing'
+                    : hasServerPrice
+                      ? 'Rate confirmed with server'
+                      : 'Select service for pricing'}
                 </Text>
               </View>
             </View>
@@ -2376,41 +2380,49 @@ export default function CreateBookingScreen() {
           <View style={styles.pricingCard}>
             <Text style={styles.pricingCardTitle}>Payment & Price Summary</Text>
 
-            <View style={styles.priceRow}>
-              <Text style={styles.priceLabel}>
-                Base Service ({bookingMode === 'INSTANT' ? instantBookingDuration : duration} hrs)
+            {subcategories.length > 0 && !selectedSubcategoryId ? (
+              <Text style={[styles.priceHint, { marginTop: 4, textAlign: 'left' }]}>
+                Select a subcategory to view pricing
               </Text>
-              <Text style={styles.priceValue}>{hasServerPrice ? `₹${basePrice?.toFixed(2)}` : 'Calculating...'}</Text>
-            </View>
-
-            <View style={styles.priceRow}>
-              <Text style={styles.priceLabel}>Platform & Safety Fee</Text>
-              <Text style={styles.priceValue}>{hasServerPrice ? `₹${platformFee?.toFixed(2)}` : '—'}</Text>
-            </View>
-
-            {hasServerPrice && taxAmount! > 0 ? (
-              <View style={styles.priceRow}>
-                <Text style={styles.priceLabel}>Taxes</Text>
-                <Text style={styles.priceValue}>₹{taxAmount?.toFixed(2)}</Text>
-              </View>
-            ) : null}
-
-            {hasServerPrice && discountAmount! > 0 ? (
-              <View style={styles.priceRow}>
-                <Text style={styles.priceLabel}>Discount</Text>
-                <Text style={[styles.priceValue, { color: '#16A34A' }]}>-₹{discountAmount?.toFixed(2)}</Text>
-              </View>
-            ) : null}
-
-            <View style={styles.priceDivider} />
-
-            <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>Total Payable</Text>
-              <Text style={styles.totalValue}>{hasServerPrice ? `₹${estimatedTotal?.toFixed(2)}` : '—'}</Text>
-            </View>
-                  <Text style={styles.priceHint}>
-                    Choose Online Payment or Pay After Service on the next step.
+            ) : (
+              <>
+                <View style={styles.priceRow}>
+                  <Text style={styles.priceLabel}>
+                    Base Service ({bookingMode === 'INSTANT' ? instantBookingDuration : duration} hrs)
                   </Text>
+                  <Text style={styles.priceValue}>{hasServerPrice ? `₹${basePrice?.toFixed(2)}` : 'Calculating...'}</Text>
+                </View>
+
+                <View style={styles.priceRow}>
+                  <Text style={styles.priceLabel}>Platform & Safety Fee</Text>
+                  <Text style={styles.priceValue}>{hasServerPrice ? `₹${platformFee?.toFixed(2)}` : '—'}</Text>
+                </View>
+
+                {hasServerPrice && taxAmount! > 0 ? (
+                  <View style={styles.priceRow}>
+                    <Text style={styles.priceLabel}>Taxes</Text>
+                    <Text style={styles.priceValue}>₹{taxAmount?.toFixed(2)}</Text>
+                  </View>
+                ) : null}
+
+                {hasServerPrice && discountAmount! > 0 ? (
+                  <View style={styles.priceRow}>
+                    <Text style={styles.priceLabel}>Discount</Text>
+                    <Text style={[styles.priceValue, { color: '#16A34A' }]}>-₹{discountAmount?.toFixed(2)}</Text>
+                  </View>
+                ) : null}
+
+                <View style={styles.priceDivider} />
+
+                <View style={styles.totalRow}>
+                  <Text style={styles.totalLabel}>Total Payable</Text>
+                  <Text style={styles.totalValue}>{hasServerPrice ? `₹${estimatedTotal?.toFixed(2)}` : '—'}</Text>
+                </View>
+                <Text style={styles.priceHint}>
+                  Choose Online Payment or Pay After Service on the next step.
+                </Text>
+              </>
+            )}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -2419,7 +2431,9 @@ export default function CreateBookingScreen() {
       <View style={styles.footerBar}>
         <View style={styles.footerPriceColumn}>
           <Text style={styles.footerPriceLabel}>Total Amount</Text>
-          <Text style={styles.footerPriceValue}>{hasServerPrice ? `₹${estimatedTotal?.toFixed(2)}` : '—'}</Text>
+          <Text style={styles.footerPriceValue}>
+            {(subcategories.length > 0 && !selectedSubcategoryId) || !hasServerPrice ? '—' : `₹${estimatedTotal?.toFixed(2)}`}
+          </Text>
         </View>
 
         <AppButton
@@ -2443,6 +2457,7 @@ export default function CreateBookingScreen() {
             !selectedCategoryIsOffered ||
             (isValidCoordinate(selectedLat, selectedLng) && !checkPlatformServiceArea(selectedLat, selectedLng).serviceable) ||
             !isLoadedWorkerForRoute ||
+            (subcategories.length > 0 && !selectedSubcategoryId) ||
             !hasServerPrice ||
             (bookingMode === 'SCHEDULED' && checkingAvailability) ||
             (bookingMode === 'INSTANT' && (

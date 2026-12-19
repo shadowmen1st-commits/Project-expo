@@ -600,11 +600,13 @@ export default function WorkerBookingsScreen() {
                         <Text style={styles.detailText}>₹{formatInrFromPaise(amountBreakdown.customerTotalPaise)}</Text>
                         {commissionPaise > 0 ? (
                           <>
-                            <Text style={styles.earningLabel}>Platform Commission</Text>
-                            <Text style={styles.detailText}>₹{commissionVal}</Text>
+                            <Text style={styles.earningLabel}>
+                              Company Commission ({Number.isFinite(Number(item.pricingSnapshot?.commissionPercentageBps)) ? `${(Number(item.pricingSnapshot.commissionPercentageBps) / 100).toFixed(0)}%` : '25%'})
+                            </Text>
+                            <Text style={styles.detailText}>- ₹{commissionVal}</Text>
                           </>
                         ) : null}
-                        <Text style={styles.earningLabel}>Worker Payout</Text>
+                        <Text style={styles.earningLabel}>Your Net Earning</Text>
                         <Text style={styles.priceText}>
                           {isCustomWork && !workerPayoutPaise ? 'Open Quote' : `₹${workerPayoutVal}`}
                         </Text>

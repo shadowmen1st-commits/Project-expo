@@ -55,7 +55,7 @@ export class CommissionResolverService {
                 ruleName: 'Default System Fallback Rule',
                 scope: 'GLOBAL_FALLBACK',
                 calculationType: 'PERCENTAGE',
-                percentageBps: 1000, // 10%
+                percentageBps: 2500, // 25%
                 fixedAmountPaise: 0,
                 minimumCommissionPaise: 0,
                 maximumCommissionPaise: null,
@@ -129,7 +129,7 @@ export class CommissionResolverService {
             ruleName: rule.name,
             scope: rule.scope,
             calculationType: rule.calculationType || 'PERCENTAGE',
-            percentageBps: rule.percentageBps ?? 1000,
+            percentageBps: rule.percentageBps ?? 2500,
             fixedAmountPaise: rule.fixedAmountPaise || 0,
             minimumCommissionPaise: rule.minimumCommissionPaise || 0,
             maximumCommissionPaise: rule.maximumCommissionPaise || null,
