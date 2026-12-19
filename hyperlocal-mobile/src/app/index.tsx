@@ -30,8 +30,12 @@ export default function IndexScreen() {
     <View style={styles.container}>
       <View style={styles.content}>
         <BrandLogo size="xl" showWordmark={false} style={{ marginBottom: spacing.md }} />
-        <Text style={styles.logoText}>SHADOWMEN</Text>
-        <Text style={styles.tagline}>Services & Field Marketplace</Text>
+        <Text style={[styles.logoText, { color: '#F7941D' }]}>SHADOWMEN</Text>
+        <View style={{ marginTop: 6, paddingHorizontal: 24 }}>
+          <Text style={{ fontSize: 11, lineHeight: 16, fontWeight: '600', letterSpacing: 0.4, textAlign: 'center', color: '#334155', flexShrink: 1 }}>
+            SHADOWMEN ASSURES YOUR AVAILABILITY EVERYWHERE ANYTIME
+          </Text>
+        </View>
         <ActivityIndicator size="large" color={colors.primaryDark} style={styles.spinner} />
       </View>
     </View>
@@ -60,7 +64,7 @@ const styles = StyleSheet.create({
   logoText: {
     fontSize: 32,
     fontWeight: typography.weights.bold,
-    color: colors.accent,
+    color: '#F7941D',
     letterSpacing: -0.5,
   },
   tagline: {

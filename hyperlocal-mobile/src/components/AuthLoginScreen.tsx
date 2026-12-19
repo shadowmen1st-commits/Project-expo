@@ -126,13 +126,13 @@ export function AuthLoginScreen({ requiredRole }: { requiredRole?: LoginRole }) 
           >
             <View style={styles.headerCurveAccent} pointerEvents="none" />
             <BrandLogo size="xl" showWordmark={false} style={styles.brandLogoCenter} />
-            <Text style={styles.brandTitle}>
-              SHADOW<Text style={styles.brandTitleAccent}>MEN</Text>
+            <Text style={[styles.brandTitle, { color: '#F7941D' }]}>
+              SHADOWMEN
             </Text>
-            <View style={styles.taglineRow}>
-              <View style={styles.taglineLine} />
-              <Text style={styles.tagline}>Your Trusted Service Partner</Text>
-              <View style={styles.taglineLine} />
+            <View style={[styles.taglineRow, { paddingHorizontal: 16 }]}>
+              <Text style={{ fontSize: 11, lineHeight: 16, fontWeight: '600', letterSpacing: 0.4, textAlign: 'center', color: '#E2E8F0', flexShrink: 1 }}>
+                SHADOWMEN ASSURES YOUR AVAILABILITY EVERYWHERE ANYTIME
+              </Text>
             </View>
           </View>
 

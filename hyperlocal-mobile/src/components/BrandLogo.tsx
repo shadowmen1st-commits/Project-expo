@@ -51,8 +51,8 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       </LinearGradient>
 
       {showWordmark && (
-        <Text style={[styles.wordmark, { fontSize: s.text, color: dark ? '#FFFFFF' : '#0B192C' }]}>
-          SHADOW<Text style={styles.wordmarkAccent}>MEN</Text>
+        <Text style={[styles.wordmark, { fontSize: s.text, color: '#F7941D' }]}>
+          SHADOWMEN
         </Text>
       )}
     </View>
