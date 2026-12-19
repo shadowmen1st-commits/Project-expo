@@ -1474,8 +1474,20 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
 
                                     <div className="space-y-3">
                                         {sectionDataLoading ? <AdminSectionFallback /> : commissionRules.length === 0 ? (
-                                            <div className="bg-white border border-[#E7E0D8] rounded-2xl p-6 text-center text-[#78716C] text-xs shadow-sm">
-                                                No active commission rules configured. Using system fallback default.
+                                            <div className="bg-white border border-[#E7E0D8] rounded-2xl p-5 flex items-center justify-between shadow-sm">
+                                                <div>
+                                                    <div className="flex items-center gap-2">
+                                                        <h3 className="font-bold text-[#1C1917] text-sm">Company Commission</h3>
+                                                        <span className="bg-[#FAF6F0] text-[#78716C] text-[9px] font-bold px-2 py-0.5 rounded-full border border-[#E7E0D8]">
+                                                            Scope: GLOBAL
+                                                        </span>
+                                                    </div>
+                                                    <p className="text-[#78716C] text-xs mt-1">Company receives 25% of eligible worker service earnings (system default).</p>
+                                                </div>
+                                                <div className="text-right">
+                                                    <span className="text-xl font-black text-[#1C1917]">25.0%</span>
+                                                    <span className="block text-[10px] text-[#A8A29E]">Company Cut</span>
+                                                </div>
                                             </div>
                                         ) : (
                                             commissionRules.map((rule) => (

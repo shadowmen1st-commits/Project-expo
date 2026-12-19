@@ -601,7 +601,9 @@ export default function WorkerBookingsScreen() {
                         {commissionPaise > 0 ? (
                           <>
                             <Text style={styles.earningLabel}>
-                              Company Commission ({Number.isFinite(Number(item.pricingSnapshot?.commissionPercentageBps)) ? `${(Number(item.pricingSnapshot.commissionPercentageBps) / 100).toFixed(0)}%` : '25%'})
+                              {Number.isFinite(Number(item.pricingSnapshot?.commissionPercentageBps))
+                                ? `Company Commission (${(Number(item.pricingSnapshot.commissionPercentageBps) / 100).toFixed(0)}%)`
+                                : 'Company Commission'}
                             </Text>
                             <Text style={styles.detailText}>- ₹{commissionVal}</Text>
                           </>
