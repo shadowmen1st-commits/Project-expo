@@ -2422,33 +2422,6 @@ export default function CreateBookingScreen() {
           <Text style={styles.footerPriceValue}>{hasServerPrice ? `₹${estimatedTotal?.toFixed(2)}` : '—'}</Text>
         </View>
 
-        {__DEV__ && (() => {
-          const reasons: string[] = [];
-          if (submitting) reasons.push('Submitting');
-          if (loadingWorker) reasons.push('Loading worker');
-          if (categoryLoading) reasons.push('Loading categories');
-          if (categories.length === 0) reasons.push('No categories');
-          if (!selectedCategoryIsOffered) reasons.push('Selected category not offered');
-          if (isValidCoordinate(selectedLat, selectedLng) && !checkPlatformServiceArea(selectedLat, selectedLng).serviceable) {
-            reasons.push('Location outside service area');
-          }
-          if (!isLoadedWorkerForRoute) reasons.push('Worker route mismatch');
-          if (!hasServerPrice) reasons.push('Server price quote not loaded');
-          if (bookingMode === 'SCHEDULED' && checkingAvailability) reasons.push('Checking scheduled availability');
-          if (bookingMode === 'INSTANT') {
-            if (checkingInstantAvailability) reasons.push('Checking instant availability');
-            if (instantAvailable !== true) reasons.push('Instant availability not confirmed');
-            if (!selectedInstantSlot?.available || selectedInstantSlot.status !== 'AVAILABLE') {
-              reasons.push('No available instant slot selected');
-            }
-          }
-          if (reasons.length === 0) return null;
-          return (
-            <Text style={{ fontSize: 11, color: '#B91C1C', marginBottom: 6, textAlign: 'center' }}>
-              Booking blocked: {reasons.join(' • ')}
-            </Text>
-          );
-        })()}
         <AppButton
           title={
             submitting
@@ -2676,34 +2649,7 @@ export default function CreateBookingScreen() {
               </Text>
             </View>
 
-            {__DEV__ && (() => {
-          const reasons: string[] = [];
-          if (submitting) reasons.push('Submitting');
-          if (loadingWorker) reasons.push('Loading worker');
-          if (categoryLoading) reasons.push('Loading categories');
-          if (categories.length === 0) reasons.push('No categories');
-          if (!selectedCategoryIsOffered) reasons.push('Selected category not offered');
-          if (isValidCoordinate(selectedLat, selectedLng) && !checkPlatformServiceArea(selectedLat, selectedLng).serviceable) {
-            reasons.push('Location outside service area');
-          }
-          if (!isLoadedWorkerForRoute) reasons.push('Worker route mismatch');
-          if (!hasServerPrice) reasons.push('Server price quote not loaded');
-          if (bookingMode === 'SCHEDULED' && checkingAvailability) reasons.push('Checking scheduled availability');
-          if (bookingMode === 'INSTANT') {
-            if (checkingInstantAvailability) reasons.push('Checking instant availability');
-            if (instantAvailable !== true) reasons.push('Instant availability not confirmed');
-            if (!selectedInstantSlot?.available || selectedInstantSlot.status !== 'AVAILABLE') {
-              reasons.push('No available instant slot selected');
-            }
-          }
-          if (reasons.length === 0) return null;
-          return (
-            <Text style={{ fontSize: 11, color: '#B91C1C', marginBottom: 6, textAlign: 'center' }}>
-              Booking blocked: {reasons.join(' • ')}
-            </Text>
-          );
-        })()}
-        <AppButton
+            <AppButton
               title={instantConfirmedBooking?.paymentMethod === 'CASH' ? 'View Booking' : 'Proceed to Payment'}
               variant="primary"
               icon={instantConfirmedBooking?.paymentMethod === 'CASH' ? 'briefcase-outline' : 'card-outline'}
