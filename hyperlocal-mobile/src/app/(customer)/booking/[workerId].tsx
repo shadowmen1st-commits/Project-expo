@@ -618,6 +618,16 @@ export default function CreateBookingScreen() {
       targetBookingType: 'INSTANT' | 'SCHEDULED' = 'SCHEDULED'
     ): Promise<{ slots: SlotAvailability[]; unavailableReason: string | null }> => {
       try {
+        if (__DEV__) {
+          console.log('[DEV_SLOTS_REQUEST]', {
+            baseURL: api.defaults.baseURL,
+            workerId: String(effectiveWorkerId),
+            date: targetDate,
+            bookingType: targetBookingType,
+            serviceCategoryId: effectiveCatId,
+            serviceLocation,
+          });
+        }
         const res = await api.get('/bookings/availability/slots', {
           params: {
             workerId: String(effectiveWorkerId),
@@ -937,7 +947,7 @@ export default function CreateBookingScreen() {
     if (!selectedCategoryIsOffered) return;
     if (bookingMode === 'INSTANT') {
       if (!activeInstantDuration) return;
-      const fetchKey = `${activeInstantDate}|${activeInstantDuration}|${selectedCategoryId || ''}|instant`;
+      const fetchKey = `${activeInstantDate}|${activeInstantDuration}|${selectedCategoryId || ''}|${selectedSubcategoryId || ''}|instant`;
       const fetchKeyWithLocation = `${fetchKey}|${buildAvailabilityLocationKey({
         latitude: selectedLat,
         longitude: selectedLng,
@@ -949,7 +959,7 @@ export default function CreateBookingScreen() {
       instantFetchKeyRef.current = fetchKeyWithLocation;
       void checkInstantAvailability(activeInstantDuration);
     } else if (activeScheduledDate) {
-      const fetchKey = `${activeScheduledDate}|${activeScheduledDuration}|${selectedCategoryId || ''}|scheduled`;
+      const fetchKey = `${activeScheduledDate}|${activeScheduledDuration}|${selectedCategoryId || ''}|${selectedSubcategoryId || ''}|scheduled`;
       const fetchKeyWithLocation = `${fetchKey}|${buildAvailabilityLocationKey({
         latitude: selectedLat,
         longitude: selectedLng,
@@ -976,6 +986,7 @@ export default function CreateBookingScreen() {
     canonicalParamId,
     loadedWorkerKey,
     selectedCategoryId,
+    selectedSubcategoryId,
     selectedLat,
     selectedLng,
     city,
@@ -1033,6 +1044,18 @@ export default function CreateBookingScreen() {
       String(worker?._id || '') === canonicalParamId);
 
   const handleConfirmBooking = async () => {
+    if (__DEV__) {
+      console.log('[BOOK_NOW_PRESSED]', {
+        bookingMode,
+        selectedCategoryId,
+        selectedSubcategoryId,
+        hasServerPrice,
+        instantAvailable,
+        selectedInstantSlotAvailable: selectedInstantSlot?.available,
+        selectedLat,
+        selectedLng,
+      });
+    }
     if (submitting || isProcessingRef.current) return;
     if (loadingWorker || !isLoadedWorkerForRoute) {
       setErrorMsg('Worker details are still loading. Please wait and try again.');
@@ -1201,7 +1224,7 @@ export default function CreateBookingScreen() {
       },
     });
     try {
-      const quoteRes = await api.post('/pricing/quote', {
+      const quotePayload = {
         workerId: String(effectiveWorkerId),
         serviceCategoryId: String(effectiveCatId),
         ...(selectedSubcategoryId ? { subcategoryId: String(selectedSubcategoryId) } : {}),
@@ -1218,7 +1241,14 @@ export default function CreateBookingScreen() {
           state: effectiveState,
           postalCode: effectivePincode,
         },
-      });
+      };
+      if (__DEV__) {
+        console.log('[DEV_QUOTE_REQUEST]', { baseURL: api.defaults.baseURL, quotePayload });
+      }
+      const quoteRes = await api.post('/pricing/quote', quotePayload);
+      if (__DEV__) {
+        console.log('[DEV_QUOTE_RESPONSE]', quoteRes.data);
+      }
       const quote = quoteRes.data;
       const quotedTotalPaise = Number(quote?.breakdown?.totalAmountPaise);
       if (!quote?.success || !quote?.quoteId || !Number.isSafeInteger(quotedTotalPaise) || quotedTotalPaise < 0) {
@@ -2182,6 +2212,33 @@ export default function CreateBookingScreen() {
           <Text style={styles.footerPriceValue}>{hasServerPrice ? `₹${estimatedTotal?.toFixed(2)}` : '—'}</Text>
         </View>
 
+        {__DEV__ && (() => {
+          const reasons: string[] = [];
+          if (submitting) reasons.push('Submitting');
+          if (loadingWorker) reasons.push('Loading worker');
+          if (categoryLoading) reasons.push('Loading categories');
+          if (categories.length === 0) reasons.push('No categories');
+          if (!selectedCategoryIsOffered) reasons.push('Selected category not offered');
+          if (isValidCoordinate(selectedLat, selectedLng) && !checkPlatformServiceArea(selectedLat, selectedLng).serviceable) {
+            reasons.push('Location outside service area');
+          }
+          if (!isLoadedWorkerForRoute) reasons.push('Worker route mismatch');
+          if (!hasServerPrice) reasons.push('Server price quote not loaded');
+          if (bookingMode === 'SCHEDULED' && checkingAvailability) reasons.push('Checking scheduled availability');
+          if (bookingMode === 'INSTANT') {
+            if (checkingInstantAvailability) reasons.push('Checking instant availability');
+            if (instantAvailable !== true) reasons.push('Instant availability not confirmed');
+            if (!selectedInstantSlot?.available || selectedInstantSlot.status !== 'AVAILABLE') {
+              reasons.push('No available instant slot selected');
+            }
+          }
+          if (reasons.length === 0) return null;
+          return (
+            <Text style={{ fontSize: 11, color: '#B91C1C', marginBottom: 6, textAlign: 'center' }}>
+              Booking blocked: {reasons.join(' • ')}
+            </Text>
+          );
+        })()}
         <AppButton
           title={
             submitting
@@ -2407,7 +2464,34 @@ export default function CreateBookingScreen() {
               </Text>
             </View>
 
-            <AppButton
+            {__DEV__ && (() => {
+          const reasons: string[] = [];
+          if (submitting) reasons.push('Submitting');
+          if (loadingWorker) reasons.push('Loading worker');
+          if (categoryLoading) reasons.push('Loading categories');
+          if (categories.length === 0) reasons.push('No categories');
+          if (!selectedCategoryIsOffered) reasons.push('Selected category not offered');
+          if (isValidCoordinate(selectedLat, selectedLng) && !checkPlatformServiceArea(selectedLat, selectedLng).serviceable) {
+            reasons.push('Location outside service area');
+          }
+          if (!isLoadedWorkerForRoute) reasons.push('Worker route mismatch');
+          if (!hasServerPrice) reasons.push('Server price quote not loaded');
+          if (bookingMode === 'SCHEDULED' && checkingAvailability) reasons.push('Checking scheduled availability');
+          if (bookingMode === 'INSTANT') {
+            if (checkingInstantAvailability) reasons.push('Checking instant availability');
+            if (instantAvailable !== true) reasons.push('Instant availability not confirmed');
+            if (!selectedInstantSlot?.available || selectedInstantSlot.status !== 'AVAILABLE') {
+              reasons.push('No available instant slot selected');
+            }
+          }
+          if (reasons.length === 0) return null;
+          return (
+            <Text style={{ fontSize: 11, color: '#B91C1C', marginBottom: 6, textAlign: 'center' }}>
+              Booking blocked: {reasons.join(' • ')}
+            </Text>
+          );
+        })()}
+        <AppButton
               title={instantConfirmedBooking?.paymentMethod === 'CASH' ? 'View Booking' : 'Proceed to Payment'}
               variant="primary"
               icon={instantConfirmedBooking?.paymentMethod === 'CASH' ? 'briefcase-outline' : 'card-outline'}

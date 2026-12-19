@@ -1285,12 +1285,6 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                     <span className="bg-[#FEFCE8] text-[#EAB308] px-2 py-0.5 rounded-full border border-[#FEF08A]">
                                                         Commission: {cat.defaultCommission}%
                                                     </span>
-                                                    <span className="bg-[#FAF6F0] text-[#1C1917] px-2 py-0.5 rounded-full border border-[#E7E0D8]">
-                                                        Price: ₹{cat.price || 499}
-                                                    </span>
-                                                    <span className="bg-[#FAF6F0] text-[#1C1917] px-2 py-0.5 rounded-full border border-[#E7E0D8]">
-                                                        Duration: {cat.durationHours || 2} hrs
-                                                    </span>
                                                 </div>
                                             </div>
 
@@ -1349,16 +1343,6 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                     <div>
                                         <label className="block text-[10px] font-semibold text-[#44403C] uppercase tracking-wider mb-1">Description *</label>
                                         <textarea rows={2} value={catDesc} onChange={(e) => setCatDesc(e.target.value)} placeholder="Full description of service scope..." className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-[#1C1917] text-xs outline-none resize-none" required/>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <div>
-                                            <label className="block text-[10px] font-semibold text-[#44403C] uppercase tracking-wider mb-1">Price (₹)</label>
-                                            <input type="number" value={catPrice} onChange={(e) => setCatPrice(Number(e.target.value))} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-[#1C1917] text-xs outline-none"/>
-                                        </div>
-                                        <div>
-                                            <label className="block text-[10px] font-semibold text-[#44403C] uppercase tracking-wider mb-1">Duration (Hrs)</label>
-                                            <input type="number" value={catDuration} onChange={(e) => setCatDuration(Number(e.target.value))} className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-[#1C1917] text-xs outline-none"/>
-                                        </div>
                                     </div>
                                     <div className="grid grid-cols-2 gap-2">
                                         <div>

@@ -239,9 +239,9 @@ export default function WorkerDetailScreen() {
       {/* Fixed Bottom Booking Action Bar */}
       <View style={styles.bottomBar}>
         <View style={styles.priceColumn}>
-          <Text style={styles.bottomPriceLabel}>Standard Rate</Text>
-          <Text style={styles.bottomPriceValue}>
-            ₹{normalized.hourlyRate} <Text style={styles.unitText}>/ hr</Text>
+          <Text style={styles.bottomPriceLabel}>Service Pricing</Text>
+          <Text style={[styles.bottomPriceValue, { fontSize: 13 }]}>
+            By selected subcategory
           </Text>
         </View>
 

@@ -45,6 +45,12 @@ export function calculateServiceDistanceKm(
   return EARTH_RADIUS_KM * c;
 }
 
+export function getServiceAreaMode(): 'CUSTOMER_CENTERED' | 'FIXED_CENTER' {
+  return String(process.env.EXPO_PUBLIC_SERVICE_AREA_MODE || 'FIXED_CENTER').trim().toUpperCase() === 'CUSTOMER_CENTERED'
+    ? 'CUSTOMER_CENTERED'
+    : 'FIXED_CENTER';
+}
+
 export function checkPlatformServiceArea(latitude: unknown, longitude: unknown) {
   if (!isValidServiceCoordinate(latitude, longitude)) {
     return {
@@ -54,6 +60,17 @@ export function checkPlatformServiceArea(latitude: unknown, longitude: unknown) 
       radiusKm: PLATFORM_SERVICE_AREA.radiusKm,
       statusLabel: 'OUT OF SERVICE AREA' as const,
       message: `Service is currently available only within ${PLATFORM_SERVICE_AREA.radiusKm} km of ${PLATFORM_SERVICE_AREA.name}, ${PLATFORM_SERVICE_AREA.state}.`,
+    };
+  }
+
+  if (getServiceAreaMode() === 'CUSTOMER_CENTERED') {
+    return {
+      valid: true,
+      serviceable: true,
+      distanceKm: 0,
+      radiusKm: PLATFORM_SERVICE_AREA.radiusKm,
+      statusLabel: 'IN SERVICE AREA' as const,
+      message: '',
     };
   }
 
