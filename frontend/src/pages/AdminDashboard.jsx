@@ -1473,7 +1473,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                     </div>
 
                                     <div className="space-y-3">
-                                        {sectionDataLoading ? <AdminSectionFallback /> : commissionRules.length === 0 ? (
+                                        {sectionDataLoading ? <AdminSectionFallback /> : commissionRules.filter((r) => r.isActive !== false && r.status === 'ACTIVE' && r.scope === 'GLOBAL').length === 0 ? (
                                             <div className="bg-white border border-[#E7E0D8] rounded-2xl p-5 flex items-center justify-between shadow-sm">
                                                 <div>
                                                     <div className="flex items-center gap-2">
@@ -1490,7 +1490,9 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                 </div>
                                             </div>
                                         ) : (
-                                            commissionRules.map((rule) => (
+                                            commissionRules
+                                                .filter((r) => r.isActive !== false && r.status === 'ACTIVE' && r.scope === 'GLOBAL')
+                                                .map((rule) => (
                                                 <div key={rule._id} className="bg-white border border-[#E7E0D8] rounded-2xl p-5 flex items-center justify-between shadow-sm">
                                                     <div>
                                                         <div className="flex items-center gap-2">
