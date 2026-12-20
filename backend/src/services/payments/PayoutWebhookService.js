@@ -33,7 +33,7 @@ export class PayoutWebhookService {
         if (!target) { await WebhookEvent.findByIdAndUpdate(event._id, { processingStatus: 'IGNORED', processedAt: new Date() }); return { accepted: true, ignored: true, eventId: event._id }; }
         const payout = await WorkerPayout.findOne({ providerPayoutId });
         if (!payout) { await WebhookEvent.findByIdAndUpdate(event._id, { processingStatus: 'IGNORED', processedAt: new Date() }); return { accepted: true, reason: 'UNKNOWN_PAYOUT', eventId: event._id }; }
-        const result = await PayoutStateService.transition(payout, target, { requestId, actorId: payout.workerId, providerVerified: true, providerPayoutId, amountPaise: entity.amount, currency: entity.currency || 'INR', providerStatus: statusName, providerCancellable: target === 'CANCELLED', failureReason: entity.failure_reason || entity.error_description });
+        const result = await PayoutStateService.transition(payout, target, { requestId, actorId: payout.workerId, providerVerified: true, providerPayoutId, utr: entity.utr || entity.reference_id || providerPayoutId, transferReference: entity.utr || entity.reference_id || providerPayoutId, amountPaise: entity.amount, currency: entity.currency || 'INR', providerStatus: statusName, providerCancellable: target === 'CANCELLED', failureReason: entity.failure_reason || entity.error_description });
         await WebhookEvent.findByIdAndUpdate(event._id, { processingStatus: result.success ? 'PROCESSED' : 'FAILED', processedAt: new Date(), errorCode: result.success ? undefined : result.reason, errorMessageSafe: result.success ? undefined : 'Payout event could not be applied.' });
         return { accepted: true, eventId: event._id, payout, result };
     }

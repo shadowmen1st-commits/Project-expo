@@ -19,6 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
 import {
   formatPaiseAsInr,
+  formatPayoutDisplayStatus,
   normalizeCollectionResponse,
   normalizeLedgerHistory,
   normalizeWalletDetailsResponse,
@@ -465,20 +466,36 @@ export default function WorkerEarningsScreen() {
 
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Payout History</Text>
-          {payouts.length > 0 ? payouts.map((payout: any) => (
-            <View key={payout.id || payout._id} style={styles.txRow}>
-              <View style={styles.txIconContainer}>
-                <Ionicons name="wallet-outline" size={18} color="#EA580C" />
+          {payouts.length > 0 ? payouts.map((payout: any) => {
+            const displayLabel = formatPayoutDisplayStatus(payout);
+            const transferRef = payout.utr || payout.transferReference;
+            const statusColor = displayLabel === 'Paid'
+              ? '#16A34A'
+              : ['Failed', 'Rejected', 'Reversed', 'Cancelled'].includes(displayLabel)
+                ? '#DC2626'
+                : displayLabel.startsWith('Processed')
+                  ? '#B45309'
+                  : '#2563EB';
+            return (
+              <View key={payout.id || payout._id} style={styles.txRow}>
+                <View style={styles.txIconContainer}>
+                  <Ionicons name="wallet-outline" size={18} color="#EA580C" />
+                </View>
+                <View style={{ flex: 1, marginLeft: 12 }}>
+                  <Text style={styles.txTitle}>{payout.payoutNumber || 'Payout'}</Text>
+                  <Text style={[styles.txDate, { color: statusColor, fontWeight: '700' }]}>
+                    {displayLabel} • {payout.requestedAt ? new Date(payout.requestedAt).toLocaleDateString() : 'Recent'}
+                  </Text>
+                  {transferRef ? (
+                    <Text style={styles.txDate}>UTR / Ref: {transferRef}</Text>
+                  ) : null}
+                </View>
+                <Text style={styles.txAmount}>
+                  {formatPaiseAsInr(payout.amountPaise ?? payout.amount ?? 0)}
+                </Text>
               </View>
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={styles.txTitle}>{payout.payoutNumber || 'Payout'}</Text>
-                <Text style={styles.txDate}>{payout.status || 'UNKNOWN'} • {payout.requestedAt ? new Date(payout.requestedAt).toLocaleDateString() : 'Recent'}</Text>
-              </View>
-              <Text style={styles.txAmount}>
-                {formatPaiseAsInr(payout.amountPaise ?? payout.amount ?? 0)}
-              </Text>
-            </View>
-          )) : (
+            );
+          }) : (
             <View style={styles.emptyHistory}>
               <Text style={styles.emptyHistoryText}>No payout requests yet</Text>
             </View>

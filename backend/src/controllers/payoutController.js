@@ -11,12 +11,47 @@ import Notification from '../models/Notification.js';
 import WorkerProfile from '../models/WorkerProfile.js';
 import { isWorkerFullyVerified } from '../utils/workerVerificationStages.js';
 
+const getStandardizedPayoutDisplayStatus = (payout) => {
+    const status = String(payout?.status || '').toUpperCase();
+    const transferConfirmed = Boolean(
+        payout?.transferConfirmed ||
+        (status === 'PROCESSED' && (
+            (payout?.paymentMethod === 'PROVIDER' && payout?.providerPayoutId) ||
+            payout?.utr ||
+            payout?.transferReference
+        ))
+    );
+    if (status === 'PROCESSED') {
+        return transferConfirmed ? 'Paid' : 'Processed – Awaiting Payment Confirmation';
+    }
+    if (status === 'REQUESTED' || status === 'UNDER_REVIEW') return 'Requested';
+    if (status === 'APPROVED' || status === 'RESERVING' || status === 'RESERVED') return 'Approved';
+    if (['PROVIDER_SUBMITTED', 'QUEUED', 'PENDING', 'PROCESSING'].includes(status)) return 'Processing';
+    if (status === 'FAILED') return 'Failed';
+    if (status === 'REVERSED') return 'Reversed';
+    if (status === 'CANCELLED') return 'Cancelled';
+    if (status === 'REJECTED') return 'Rejected';
+    if (status === 'MANUAL_REVIEW') return 'Manual Review';
+    return status || 'Unknown';
+};
+
 const toSafePayoutDto = (value) => {
     const payout = value?.toObject ? value.toObject() : value;
     if (!payout) return payout;
     const { ledgerReservationTransactionId, ledgerProcessedTransactionId, ledgerFailureReleaseTransactionId, ledgerReversalTransactionId, ledgerCancellationTransactionId, requestFingerprint, providerIdempotencyKey, metadata, ...safe } = payout;
     safe.amount = safe.amountPaise;
     safe.userId = safe.workerId;
+    safe.utr = safe.utr || safe.transferReference || null;
+    safe.transferReference = safe.transferReference || safe.utr || null;
+    safe.transferConfirmed = Boolean(
+        safe.transferConfirmed ||
+        (safe.status === 'PROCESSED' && (
+            (safe.paymentMethod === 'PROVIDER' && safe.providerPayoutId) ||
+            safe.utr ||
+            safe.transferReference
+        ))
+    );
+    safe.displayStatus = getStandardizedPayoutDisplayStatus(safe);
     return safe;
 };
 
@@ -244,7 +279,7 @@ export const approveAdminPayout = async (req, res, next) => {
     try {
         const payout = await PayoutStateService.transition({ _id: req.params.id }, 'APPROVED', { actorId: req.user.userId, requestId: req.requestId });
         if (!payout.success) return res.status(409).json({ success: false, errorCode: 'PAYOUT_STATE_CONFLICT', message: 'Payout cannot be approved from its current state.', data: payout });
-        res.status(200).json({ success: true, data: payout.payout });
+        res.status(200).json({ success: true, data: toSafePayoutDto(payout.payout) });
     } catch (error) { next(error); }
 };
 
@@ -255,7 +290,7 @@ export const rejectAdminPayout = async (req, res, next) => {
             return res.status(400).json({ success: false, errorCode: 'REJECTION_REASON_REQUIRED', message: 'Rejection reason (at least 3 characters) is required.' });
         }
         const payout = await PayoutStateService.transition({ _id: req.params.id }, 'REJECTED', { actorId: req.user.userId, requestId: req.requestId, reason });
-        res.status(200).json({ success: true, data: payout.payout });
+        res.status(200).json({ success: true, data: toSafePayoutDto(payout.payout) });
     } catch (error) { next(error); }
 };
 
@@ -293,6 +328,9 @@ export const markAdminPayoutPaid = async (req, res, next) => {
         if (payoutRecord.status !== 'RESERVED') {
             return res.status(409).json({ success: false, errorCode: 'PAYOUT_NOT_RESERVABLE', message: 'Payout must be approved and reserved before manual payment.' });
         }
+        const rawUtr = typeof req.body?.utr === 'string' ? req.body.utr.trim() : '';
+        const rawTransferRef = typeof req.body?.transferReference === 'string' ? req.body.transferReference.trim() : '';
+        const transferReference = rawTransferRef || rawUtr || undefined;
         const payout = await PayoutStateService.transition(
             { _id: req.params.id },
             'PROCESSED',
@@ -305,13 +343,15 @@ export const markAdminPayoutPaid = async (req, res, next) => {
                 currency: payoutRecord.currency,
                 processedAt,
                 paymentDate: processedAt,
+                utr: transferReference,
+                transferReference,
                 proofUrl: typeof req.body?.proofUrl === 'string' ? req.body.proofUrl.trim() : undefined,
             }
         );
         if (!payout.success) {
             return res.status(409).json({ success: false, errorCode: payout.reason === 'ALREADY_PROCESSED' ? 'PAYOUT_ALREADY_PROCESSED' : 'PAYOUT_STATE_CONFLICT', message: payout.reason === 'ALREADY_PROCESSED' ? 'This payout has already been processed.' : 'Payout cannot be marked paid from its current state.' });
         }
-        res.status(200).json({ success: true, data: payout.payout });
+        res.status(200).json({ success: true, data: toSafePayoutDto(payout.payout) });
     } catch (error) { next(error); }
 };
 
@@ -326,7 +366,7 @@ export const processAdminPayout = async (req, res, next) => {
 export const cancelAdminPayout = async (req, res, next) => {
     try {
         const payout = await PayoutStateService.transition({ _id: req.params.id }, 'CANCELLED', { actorId: req.user.userId, requestId: req.requestId });
-        res.status(200).json({ success: true, data: payout.payout });
+        res.status(200).json({ success: true, data: toSafePayoutDto(payout.payout) });
     } catch (error) { next(error); }
 };
 

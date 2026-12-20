@@ -79,6 +79,34 @@ export function formatPaiseAsInr(paise) {
   return `${sign}₹${groupedWhole}.${fraction}`;
 }
 
+export function formatPayoutDisplayStatus(payout) {
+  if (!payout || typeof payout !== 'object') return 'Unknown';
+  if (typeof payout.displayStatus === 'string' && payout.displayStatus.trim()) {
+    return payout.displayStatus.trim();
+  }
+  const status = String(payout.status || '').toUpperCase();
+  const transferConfirmed = Boolean(
+    payout.transferConfirmed ||
+    (status === 'PROCESSED' && (
+      (payout.paymentMethod === 'PROVIDER' && payout.providerPayoutId) ||
+      payout.utr ||
+      payout.transferReference
+    ))
+  );
+  if (status === 'PROCESSED') {
+    return transferConfirmed ? 'Paid' : 'Processed – Awaiting Payment Confirmation';
+  }
+  if (status === 'REQUESTED' || status === 'UNDER_REVIEW') return 'Requested';
+  if (status === 'APPROVED' || status === 'RESERVING' || status === 'RESERVED') return 'Approved';
+  if (['PROVIDER_SUBMITTED', 'QUEUED', 'PENDING', 'PROCESSING'].includes(status)) return 'Processing';
+  if (status === 'FAILED') return 'Failed';
+  if (status === 'REVERSED') return 'Reversed';
+  if (status === 'CANCELLED') return 'Cancelled';
+  if (status === 'REJECTED') return 'Rejected';
+  if (status === 'MANUAL_REVIEW') return 'Manual Review';
+  return status || 'Unknown';
+}
+
 export function normalizeLedgerHistory(payload) {
   const history = Array.isArray(payload)
     ? payload

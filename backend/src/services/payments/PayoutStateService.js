@@ -26,13 +26,27 @@ export class PayoutStateService {
                 if (targetStatus === 'PROCESSED') {
                     if (!requestMeta.manual) {
                         if (!current.providerPayoutId || requestMeta.providerPayoutId !== current.providerPayoutId || requestMeta.amountPaise !== current.amountPaise || requestMeta.currency !== current.currency) { response = { success: false, reason: 'PROVIDER_FACT_MISMATCH', payout: current }; return; }
+                        const confirmedRef = String(requestMeta.utr || requestMeta.transferReference || current.providerPayoutId || '').trim();
+                        update.transferConfirmed = true;
+                        update.transferConfirmedAt = requestMeta.processedAt || new Date();
+                        if (confirmedRef) {
+                            update.utr = confirmedRef;
+                            update.transferReference = confirmedRef;
+                        }
                     } else {
                         if (requestMeta.amountPaise !== current.amountPaise || requestMeta.currency !== current.currency) { response = { success: false, reason: 'PROVIDER_FACT_MISMATCH', payout: current }; return; }
+                        const manualRef = String(requestMeta.utr || requestMeta.transferReference || '').trim();
                         update.providerIdempotencyKey = `PAYOUT_MANUAL:${current._id}`;
                         update.processedAt = requestMeta.processedAt || new Date();
                         update.processedBy = requestMeta.actorId;
                         update.paymentMethod = 'MANUAL';
-                        update.metadata = { ...(current.metadata || {}), manualPayment: true, paymentMethod: 'MANUAL', paymentDate: requestMeta.paymentDate, processedBy: String(requestMeta.actorId || '') };
+                        update.transferConfirmed = Boolean(manualRef);
+                        if (manualRef) {
+                            update.utr = manualRef;
+                            update.transferReference = manualRef;
+                            update.transferConfirmedAt = update.processedAt;
+                        }
+                        update.metadata = { ...(current.metadata || {}), manualPayment: true, paymentMethod: 'MANUAL', paymentDate: requestMeta.paymentDate, processedBy: String(requestMeta.actorId || ''), ...(manualRef ? { transferReference: manualRef } : {}) };
                     }
                     const processedReference = requestMeta.manual ? `MANUAL:${current._id}` : current.providerPayoutId;
                     ledger = await this._post(current, session, 'WORKER_PAYOUT_RELEASE', `PAYOUT_PROCESSED:${processedReference}`, 'WORKER_PAYOUT_RESERVED', 'PAYMENT_GATEWAY_CLEARING', current.ledgerProcessedTransactionId);
