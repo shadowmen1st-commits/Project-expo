@@ -50,6 +50,29 @@ export default function BookingDetailsScreen() {
   const [workStatus, setWorkStatus] = useState<any>(null);
 
   const isProcessingPaymentRef = useRef(false);
+  const isFetchingOtpRef = useRef(false);
+
+  const saveOtpState = useCallback(async (otp: string, expiresAt: string) => {
+    if (!/^\d{6}$/.test(otp) || !expiresAt) return;
+    setStartOtp(otp);
+    setOtpExpiresAt(expiresAt);
+    if (rawId) {
+      await storage.setItem(
+        `WORK_START_OTP:${rawId}`,
+        JSON.stringify({ otp, expiresAt })
+      );
+    }
+  }, [rawId]);
+
+  const retrieveExistingStartOtp = useCallback(async (): Promise<boolean> => {
+    if (!rawId) return false;
+    const otpRes = await api.get(`/bookings/${rawId}/start-otp`);
+    if (/^\d{6}$/.test(otpRes.data?.otp || '') && otpRes.data?.expiresAt) {
+      await saveOtpState(otpRes.data.otp, otpRes.data.expiresAt);
+      return true;
+    }
+    return false;
+  }, [rawId, saveOtpState]);
 
   const fetchDetails = useCallback(async (isSilent = false) => {
     if (!rawId) return;
@@ -60,6 +83,13 @@ export default function BookingDetailsScreen() {
       setBooking(b);
 
       const otpCacheKey = `WORK_START_OTP:${rawId}`;
+      if (!b.startOtpEligible || b.actualWorkStartedAt || b.startOtpVerified) {
+        setStartOtp('');
+        setOtpExpiresAt(null);
+        await storage.removeItem(otpCacheKey);
+        return;
+      }
+
       const cachedOtp = await storage.getItem(otpCacheKey);
       let validCachedOtp = false;
       if (cachedOtp) {
@@ -83,23 +113,35 @@ export default function BookingDetailsScreen() {
 
       if (
         !validCachedOtp &&
+        !isFetchingOtpRef.current &&
         b.startOtpEligible &&
-        !b.actualWorkStartedAt
+        !b.actualWorkStartedAt &&
+        !b.startOtpVerified
       ) {
+        isFetchingOtpRef.current = true;
         try {
-          const otpRes = await api.post(`/bookings/${rawId}/start-otp/generate`);
-          if (/^\d{6}$/.test(otpRes.data?.otp || '') && otpRes.data?.expiresAt) {
-            setStartOtp(otpRes.data.otp);
-            setOtpExpiresAt(otpRes.data.expiresAt);
-            await storage.setItem(
-              otpCacheKey,
-              JSON.stringify({ otp: otpRes.data.otp, expiresAt: otpRes.data.expiresAt })
-            );
+          await retrieveExistingStartOtp();
+        } catch (getOtpErr: any) {
+          const status = getOtpErr?.response?.status;
+          const errorCode = getOtpErr?.response?.data?.errorCode;
+          if (status === 404 || status === 410 || errorCode === 'OTP_NOT_FOUND' || errorCode === 'OTP_EXPIRED') {
+            try {
+              const otpRes = await api.post(`/bookings/${rawId}/start-otp/generate`);
+              if (/^\d{6}$/.test(otpRes.data?.otp || '') && otpRes.data?.expiresAt) {
+                await saveOtpState(otpRes.data.otp, otpRes.data.expiresAt);
+              }
+            } catch (genErr: any) {
+              if (genErr?.response?.data?.errorCode === 'OTP_ALREADY_ACTIVE') {
+                await retrieveExistingStartOtp().catch(() => false);
+              } else if (genErr?.response?.status !== 404) {
+                console.warn('[START_OTP_AUTO_REVEAL]', genErr?.response?.data || genErr?.message);
+              }
+            }
+          } else if (status !== 404) {
+            console.warn('[START_OTP_AUTO_RETRIEVE]', getOtpErr?.response?.data || getOtpErr?.message);
           }
-        } catch (otpErr: any) {
-          if (otpErr?.response?.status !== 404) {
-            console.warn('[START_OTP_AUTO_REVEAL]', otpErr?.response?.data || otpErr?.message);
-          }
+        } finally {
+          isFetchingOtpRef.current = false;
         }
       }
     } catch (err: any) {
@@ -108,7 +150,7 @@ export default function BookingDetailsScreen() {
       if (!isSilent) setLoading(false);
       setRefreshing(false);
     }
-  }, [rawId]);
+  }, [rawId, retrieveExistingStartOtp, saveOtpState]);
 
   useEffect(() => {
     if (rawId) fetchDetails();
@@ -182,20 +224,26 @@ export default function BookingDetailsScreen() {
   }, [rawId]);
 
   const generateStartOtp = async () => {
+    if (generatingOtp || isFetchingOtpRef.current || !rawId) return;
+    isFetchingOtpRef.current = true;
     setGeneratingOtp(true);
     setPaymentError('');
     try {
       const response = await api.post(`/bookings/${rawId}/start-otp/generate`);
-      setStartOtp(response.data.otp);
-      setOtpExpiresAt(response.data.expiresAt);
-      await storage.setItem(
-        `WORK_START_OTP:${rawId}`,
-        JSON.stringify({ otp: response.data.otp, expiresAt: response.data.expiresAt })
-      );
+      await saveOtpState(response.data.otp, response.data.expiresAt);
       Alert.alert('Your Work Start OTP', response.data.otp);
     } catch (err: any) {
+      if (err?.response?.data?.errorCode === 'OTP_ALREADY_ACTIVE') {
+        try {
+          const retrieved = await retrieveExistingStartOtp();
+          if (retrieved) return;
+        } catch {
+          // Fall through to informative message below if retrieval is unavailable.
+        }
+      }
       setPaymentError(err.response?.data?.message || 'Unable to generate start OTP.');
     } finally {
+      isFetchingOtpRef.current = false;
       setGeneratingOtp(false);
     }
   };
@@ -368,7 +416,11 @@ export default function BookingDetailsScreen() {
         {booking.startOtpEligible && !booking.actualWorkStartedAt && (
           <View style={styles.card}>
             <Text style={styles.sectionTitle}>Customer Work Start OTP</Text>
-            {startOtp ? (
+            {booking.startOtpVerified ? (
+              <Text style={[styles.priceLabel, { textAlign: 'center', color: '#16A34A', fontWeight: '700' }]}>
+                Start OTP verified by professional. Work can begin now.
+              </Text>
+            ) : startOtp && (!otpExpiresAt || new Date(otpExpiresAt).getTime() > Date.now()) ? (
               <>
                 <Text style={{ fontSize: 32, fontWeight: '800', letterSpacing: 8, textAlign: 'center', color: colors.primaryDark }}>{startOtp}</Text>
                 {otpExpiresAt ? <Text style={[styles.priceLabel, { textAlign: 'center' }]}>Expires {new Date(otpExpiresAt).toLocaleString()}</Text> : null}
@@ -379,6 +431,7 @@ export default function BookingDetailsScreen() {
                 variant="primary"
                 icon="key-outline"
                 loading={generatingOtp}
+                disabled={generatingOtp}
                 onPress={generateStartOtp}
               />
             )}

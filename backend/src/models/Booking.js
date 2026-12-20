@@ -197,6 +197,7 @@ const bookingSchema = new Schema(
 
         // Customer OTP and work-timer state (OTP fields are write-only and never returned by DTOs)
         startOtpHash: { type: String, select: false },
+        startOtpEncrypted: { type: String, select: false },
         startOtpExpiresAt: { type: Date },
         startOtpGeneratedAt: { type: Date, select: false },
         startOtpAttempts: { type: Number, default: 0, select: false },

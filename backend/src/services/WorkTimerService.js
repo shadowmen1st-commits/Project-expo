@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import Booking from '../models/Booking.js';
 import WorkerProfile from '../models/WorkerProfile.js';
 import { isInitialPaymentSettled } from '../utils/bookingSettlement.js';
+import { encryptText, decryptText } from '../utils/crypto.js';
 
 const OTP_TTL_SECONDS = Number(process.env.WORK_START_OTP_TTL_SECONDS || 600);
 const OTP_MAX_ATTEMPTS = Number(process.env.WORK_START_OTP_MAX_ATTEMPTS || 5);
@@ -299,6 +300,7 @@ export async function generateOtpForBooking(booking) {
         {
             $set: {
                 startOtpHash: secureOtpHash(otp),
+                startOtpEncrypted: encryptText(otp),
                 startOtpExpiresAt: expiresAt,
                 startOtpGeneratedAt: now,
                 startOtpAttempts: 0,
@@ -324,6 +326,67 @@ export async function generateOtpForBooking(booking) {
         throw error;
     }
     return { otp, expiresAt, validitySeconds: Math.max(60, OTP_TTL_SECONDS) };
+}
+
+export async function getActiveOtpForCustomer(bookingId, customerId) {
+    const booking = await Booking.findById(bookingId)
+        .select('+startOtpHash +startOtpEncrypted +startOtpExpiresAt +startOtpVerifiedAt +startOtpUsedAt')
+        .lean();
+    if (!booking) {
+        const error = new Error('Booking not found.');
+        error.statusCode = 404;
+        error.errorCode = 'BOOKING_NOT_FOUND';
+        throw error;
+    }
+    if (String(booking.customerId) !== String(customerId)) {
+        const error = new Error('Only the customer can retrieve the start OTP.');
+        error.statusCode = 403;
+        error.errorCode = 'FORBIDDEN';
+        throw error;
+    }
+    if (!['CONFIRMED', 'ACCEPTED', 'WORKER_EN_ROUTE'].includes(booking.bookingStatus)) {
+        const error = new Error('OTP is not available for the current booking status.');
+        error.statusCode = 409;
+        error.errorCode = 'OTP_NOT_ELIGIBLE';
+        throw error;
+    }
+    if (booking.actualWorkStartedAt || booking.startOtpUsedAt) {
+        const error = new Error('Work has already started.');
+        error.statusCode = 409;
+        error.errorCode = 'WORK_ALREADY_STARTED';
+        throw error;
+    }
+    if (booking.startOtpVerifiedAt) {
+        const error = new Error('This booking OTP has already been verified.');
+        error.statusCode = 409;
+        error.errorCode = 'OTP_ALREADY_VERIFIED';
+        throw error;
+    }
+    const nowMs = Date.now();
+    if (!booking.startOtpHash || !booking.startOtpExpiresAt) {
+        const error = new Error('No active start OTP exists.');
+        error.statusCode = 404;
+        error.errorCode = 'OTP_NOT_FOUND';
+        throw error;
+    }
+    if (new Date(booking.startOtpExpiresAt).getTime() <= nowMs) {
+        const error = new Error('The start OTP has expired.');
+        error.statusCode = 410;
+        error.errorCode = 'OTP_EXPIRED';
+        throw error;
+    }
+    if (!booking.startOtpEncrypted) {
+        const error = new Error('Active start OTP cannot be retrieved; wait for it to expire.');
+        error.statusCode = 409;
+        error.errorCode = 'OTP_RETRIEVAL_UNAVAILABLE';
+        throw error;
+    }
+    const otp = decryptText(booking.startOtpEncrypted);
+    return {
+        otp,
+        expiresAt: booking.startOtpExpiresAt,
+        alreadyActive: true,
+    };
 }
 
 export function otpConfig() {
@@ -427,7 +490,15 @@ export async function verifyOtpForBooking(bookingId, workerId, customerId, otp) 
             startOtpExpiresAt: { $gt: now },
             bookingStatus: 'WORKER_EN_ROUTE',
         },
-        { $set: { startOtpVerifiedAt: now, startOtpVerifiedBy: workerId, startOtpAttempts: 0, startOtpLockedUntil: null } },
+        {
+            $set: {
+                startOtpVerifiedAt: now,
+                startOtpVerifiedBy: workerId,
+                startOtpAttempts: 0,
+                startOtpLockedUntil: null,
+                startOtpEncrypted: null,
+            },
+        },
         { new: true }
     );
     if (!verified) {

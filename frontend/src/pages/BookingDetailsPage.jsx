@@ -59,13 +59,33 @@ export const BookingDetailsPage = () => {
         if (
             bookingData.startOtpEligible &&
             !bookingData.actualWorkStartedAt &&
+            !bookingData.startOtpVerified &&
             user?.role === 'CUSTOMER'
         ) {
-            if (bookingData.startOtpExpiresAt && new Date(bookingData.startOtpExpiresAt).getTime() > Date.now()) {
-                setOtpExpiresAt(bookingData.startOtpExpiresAt);
-                return;
-            }
             setGeneratingOtp(true);
+            try {
+                const existingRes = await api.get(`/bookings/${id}/start-otp`);
+                if (/^\d{6}$/.test(existingRes.data?.otp || '') && existingRes.data?.expiresAt) {
+                    setStartOtp(existingRes.data.otp);
+                    setOtpExpiresAt(existingRes.data.expiresAt);
+                    sessionStorage.setItem(cacheKey, JSON.stringify({
+                        otp: existingRes.data.otp,
+                        expiresAt: existingRes.data.expiresAt,
+                    }));
+                    return;
+                }
+            } catch (getErr) {
+                const status = getErr?.response?.status;
+                const errorCode = getErr?.response?.data?.errorCode;
+                if (status !== 404 && status !== 410 && errorCode !== 'OTP_NOT_FOUND' && errorCode !== 'OTP_EXPIRED') {
+                    if (bookingData.startOtpExpiresAt && new Date(bookingData.startOtpExpiresAt).getTime() > Date.now()) {
+                        setOtpExpiresAt(bookingData.startOtpExpiresAt);
+                    }
+                    setGeneratingOtp(false);
+                    return;
+                }
+            }
+
             try {
                 const otpRes = await api.post(`/bookings/${id}/start-otp/generate`);
                 if (/^\d{6}$/.test(otpRes.data?.otp || '') && otpRes.data?.expiresAt) {
@@ -78,6 +98,20 @@ export const BookingDetailsPage = () => {
                 }
             } catch (otpErr) {
                 if (otpErr?.response?.data?.errorCode === 'OTP_ALREADY_ACTIVE') {
+                    try {
+                        const fallbackRes = await api.get(`/bookings/${id}/start-otp`);
+                        if (/^\d{6}$/.test(fallbackRes.data?.otp || '') && fallbackRes.data?.expiresAt) {
+                            setStartOtp(fallbackRes.data.otp);
+                            setOtpExpiresAt(fallbackRes.data.expiresAt);
+                            sessionStorage.setItem(cacheKey, JSON.stringify({
+                                otp: fallbackRes.data.otp,
+                                expiresAt: fallbackRes.data.expiresAt,
+                            }));
+                            return;
+                        }
+                    } catch {
+                        // Fall back to expiresAt display below.
+                    }
                     if (otpErr.response.data.expiresAt) {
                         setOtpExpiresAt(otpErr.response.data.expiresAt);
                     }
@@ -330,6 +364,7 @@ export const BookingDetailsPage = () => {
                                     disabled={generatingOtp}
                                     onClick={async () => {
                                         setGeneratingOtp(true);
+                                        setError('');
                                         try {
                                             const otpRes = await api.post(`/bookings/${id}/start-otp/generate`);
                                             if (/^\d{6}$/.test(otpRes.data?.otp || '') && otpRes.data?.expiresAt) {
@@ -341,8 +376,24 @@ export const BookingDetailsPage = () => {
                                                 }));
                                             }
                                         } catch (otpErr) {
-                                            if (otpErr?.response?.data?.errorCode === 'OTP_ALREADY_ACTIVE' && otpErr.response.data.expiresAt) {
-                                                setOtpExpiresAt(otpErr.response.data.expiresAt);
+                                            if (otpErr?.response?.data?.errorCode === 'OTP_ALREADY_ACTIVE') {
+                                                try {
+                                                    const existingRes = await api.get(`/bookings/${id}/start-otp`);
+                                                    if (/^\d{6}$/.test(existingRes.data?.otp || '') && existingRes.data?.expiresAt) {
+                                                        setStartOtp(existingRes.data.otp);
+                                                        setOtpExpiresAt(existingRes.data.expiresAt);
+                                                        sessionStorage.setItem(`WORK_START_OTP:${id}`, JSON.stringify({
+                                                            otp: existingRes.data.otp,
+                                                            expiresAt: existingRes.data.expiresAt,
+                                                        }));
+                                                        return;
+                                                    }
+                                                } catch {
+                                                    // Fall through to error/expiresAt handling.
+                                                }
+                                                if (otpErr.response.data.expiresAt) {
+                                                    setOtpExpiresAt(otpErr.response.data.expiresAt);
+                                                }
                                             }
                                             setError(otpErr?.response?.data?.message || 'Unable to generate work start OTP.');
                                         } finally {

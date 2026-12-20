@@ -28,6 +28,7 @@ import {
     getAdminBookings,
     getAdminBookingDetails,
     getAdminLiveTracking,
+    getStartOtp,
     generateStartOtp,
     verifyStartOtp,
     startWork,
@@ -85,6 +86,7 @@ router.get('/details/:id', getBookingDetails);
 router.post('/:id/accept', requireRole('WORKER'), acceptBooking);
 router.post('/:id/reject', requireRole('WORKER'), rejectBooking);
 router.post('/:id/en-route', requireRole('WORKER'), markEnRoute);
+router.get('/:id/start-otp', requireRole('CUSTOMER'), getStartOtp);
 router.post('/:id/start-otp/generate', requireRole('CUSTOMER'), generateStartOtp);
 router.post('/:id/start-otp/verify', otpVerificationLimiter, requireRole('WORKER'), verifyStartOtp);
 router.get('/:id/work-status', getWorkStatus);
