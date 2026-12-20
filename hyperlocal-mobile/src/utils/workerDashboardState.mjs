@@ -42,6 +42,12 @@ export function normalizeWalletDetailsResponse(payload) {
       outstandingCommission: Number(balances.outstandingCommission ?? 0),
       totalCommissionDeducted: Number(balances.totalCommissionDeducted ?? 0),
     },
+    payoutPolicy: inner.payoutPolicy && typeof inner.payoutPolicy === 'object' ? {
+      available: Boolean(inner.payoutPolicy.available),
+      minimumPayoutPaise: Number(inner.payoutPolicy.minimumPayoutPaise ?? 0),
+      maximumPayoutPaise: Number(inner.payoutPolicy.maximumPayoutPaise ?? 0),
+      supportedModes: Array.isArray(inner.payoutPolicy.supportedModes) ? inner.payoutPolicy.supportedModes : [],
+    } : null,
     history: Array.isArray(inner.history) ? inner.history.filter(Boolean) : [],
   };
 }

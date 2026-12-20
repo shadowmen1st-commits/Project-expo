@@ -1,5 +1,6 @@
 import WorkerWallet from '../models/WorkerWallet.js';
 import WorkerEarning from '../models/WorkerEarning.js';
+import PayoutPolicy from '../models/PayoutPolicy.js';
 import LedgerEntry from '../models/LedgerEntry.js';
 import LedgerTransaction from '../models/LedgerTransaction.js';
 import Notification from '../models/Notification.js';
@@ -36,6 +37,17 @@ export const getWalletDetails = async (req, res, next) => {
             createdAt: e.createdAt,
         }));
 
+        const now = new Date();
+        const activePolicy = await PayoutPolicy.findOne({
+            isActive: true,
+            effectiveFrom: { $lte: now },
+            $or: [
+                { effectiveUntil: null },
+                { effectiveUntil: { $exists: false } },
+                { effectiveUntil: { $gte: now } },
+            ],
+        }).sort({ effectiveFrom: -1 }).lean();
+
         res.status(200).json({
             success: true,
             balances: {
@@ -46,6 +58,17 @@ export const getWalletDetails = async (req, res, next) => {
                 totalWithdrawn: wallet?.totalWithdrawnPaise || 0,
                 outstandingCommission: wallet?.outstandingCommissionPaise || 0,
                 totalCommissionDeducted: wallet?.totalCommissionDeductedPaise || 0,
+            },
+            payoutPolicy: activePolicy ? {
+                available: true,
+                minimumPayoutPaise: activePolicy.minimumPayoutPaise,
+                maximumPayoutPaise: activePolicy.maximumPayoutPaise,
+                supportedModes: activePolicy.supportedModes || ['IMPS', 'UPI'],
+            } : {
+                available: false,
+                minimumPayoutPaise: 0,
+                maximumPayoutPaise: 0,
+                supportedModes: [],
             },
             history,
         });

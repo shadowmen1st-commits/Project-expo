@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,7 @@ import {
   Modal
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import Header from '../../components/Header';
 import Button from '../../components/Button';
 import { Ionicons } from '@expo/vector-icons';
@@ -25,6 +25,7 @@ import {
 } from '../../utils/workerDashboardState.mjs';
 
 export default function WorkerEarningsScreen() {
+  const router = useRouter();
   const [wallet, setWallet] = useState<any>(null);
   const [completedBookings, setCompletedBookings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -35,6 +36,24 @@ export default function WorkerEarningsScreen() {
   const [payoutFormVisible, setPayoutFormVisible] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [payoutActionError, setPayoutActionError] = useState('');
+  const [payoutActionSuccess, setPayoutActionSuccess] = useState('');
+  const [modalError, setModalError] = useState('');
+
+  const [addAccountVisible, setAddAccountVisible] = useState(false);
+  const [accountType, setAccountType] = useState<'VPA' | 'BANK_ACCOUNT'>('VPA');
+  const [beneficiaryName, setBeneficiaryName] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [vpa, setVpa] = useState('');
+  const [bankName, setBankName] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [ifsc, setIfsc] = useState('');
+  const [addingAccount, setAddingAccount] = useState(false);
+  const [accountModalError, setAccountModalError] = useState('');
+
+  const isSubmittingPayoutRef = useRef(false);
+  const isSubmittingAccountRef = useRef(false);
+  const payoutIdempotencyKeyRef = useRef<string | null>(null);
 
   const fetchWalletData = useCallback(async () => {
     try {
@@ -84,47 +103,144 @@ export default function WorkerEarningsScreen() {
   };
 
   const handleWithdraw = async () => {
+    setPayoutActionError('');
+    setPayoutActionSuccess('');
+    setModalError('');
     const availablePaise = wallet?.balances?.available || 0;
     const outstandingPaise = wallet?.balances?.outstandingCommission || 0;
+    const minPayoutPaise = wallet?.payoutPolicy?.available ? Number(wallet.payoutPolicy.minimumPayoutPaise || 0) : 0;
 
     if (outstandingPaise > 0) {
-      Alert.alert(
-        'Outstanding Company Commission',
-        `You have ₹${(outstandingPaise / 100).toFixed(2)} in outstanding company commission from cash bookings. It will be automatically recovered from your upcoming wallet credits before payout.`
-      );
+      const msg = `You have ₹${(outstandingPaise / 100).toFixed(2)} in outstanding company commission from cash bookings. It will be recovered automatically from upcoming wallet credits before payout.`;
+      setPayoutActionError(msg);
+      Alert.alert('Outstanding Company Commission', msg);
       return;
     }
 
     if (availablePaise <= 0) {
-      Alert.alert('Insufficient Balance', 'You currently do not have any available balance to withdraw. Complete bookings to earn balance.');
+      const msg = 'You currently do not have any available balance to withdraw. Complete bookings to earn balance.';
+      setPayoutActionError(msg);
+      Alert.alert('Insufficient Balance', msg);
       return;
     }
+
+    if (payoutAccounts.length === 0) {
+      const msg = 'No payout account found. Add a bank account or UPI ID first to request a payout.';
+      setPayoutActionError(msg);
+      setAccountModalError('');
+      setAddAccountVisible(true);
+      return;
+    }
+
     const verifiedAccount = payoutAccounts.find((item) =>
       item.status === 'ACTIVE' &&
       item.verificationStatus === 'VERIFIED' &&
       item.validationStatus === 'VALID'
     );
     if (!verifiedAccount) {
-      Alert.alert(
-        'Payout Account Verification Pending',
-        'Your payout account must be verified and validated before withdrawals are available.'
-      );
+      const msg = 'Your payout account must be active and verified by admin before requesting a payout.';
+      setPayoutActionError(msg);
+      Alert.alert('Payout Account Verification Pending', msg);
       return;
     }
+
+    if (minPayoutPaise > 0 && availablePaise < minPayoutPaise) {
+      const remainingPaise = minPayoutPaise - availablePaise;
+      const msg = `Minimum payout amount is ₹${(minPayoutPaise / 100).toFixed(2)}. You need ₹${(remainingPaise / 100).toFixed(2)} more in Available Balance to request a payout.`;
+      setPayoutActionError(msg);
+      Alert.alert('Minimum Payout Not Reached', msg);
+      return;
+    }
+
+    payoutIdempotencyKeyRef.current = `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     setWithdrawAmount((availablePaise / 100).toFixed(2));
     setPayoutFormVisible(true);
   };
 
+  const submitAddPayoutAccount = async () => {
+    if (isSubmittingAccountRef.current || addingAccount) return;
+    setAccountModalError('');
+    const cleanBeneficiary = beneficiaryName.trim();
+    if (!cleanBeneficiary) {
+      setAccountModalError('Beneficiary name is required.');
+      return;
+    }
+    if (accountType === 'VPA') {
+      const cleanVpa = vpa.trim();
+      if (!/^[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,64}$/.test(cleanVpa)) {
+        setAccountModalError('Enter a valid UPI ID (e.g., name@upi).');
+        return;
+      }
+    } else {
+      const cleanAcct = accountNumber.trim();
+      const cleanIfsc = ifsc.trim().toUpperCase();
+      if (!/^\d{6,18}$/.test(cleanAcct)) {
+        setAccountModalError('Bank account number must be 6 to 18 digits.');
+        return;
+      }
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+        setAccountModalError('Enter a valid 11-character IFSC code.');
+        return;
+      }
+    }
+
+    isSubmittingAccountRef.current = true;
+    setAddingAccount(true);
+    try {
+      await api.post('/workers/payout-accounts', {
+        accountType,
+        beneficiaryName: cleanBeneficiary,
+        displayName: displayName.trim() || (accountType === 'VPA' ? 'UPI Account' : (bankName.trim() || 'Bank Account')),
+        ...(accountType === 'VPA'
+          ? { vpa: vpa.trim() }
+          : {
+              bankName: bankName.trim() || undefined,
+              accountNumber: accountNumber.trim(),
+              ifsc: ifsc.trim().toUpperCase(),
+            }),
+      });
+      setAddAccountVisible(false);
+      setBeneficiaryName('');
+      setDisplayName('');
+      setVpa('');
+      setBankName('');
+      setAccountNumber('');
+      setIfsc('');
+      setPayoutActionSuccess('Payout account added. Admin verification is required before requesting withdrawals.');
+      await fetchWalletData();
+    } catch (e: any) {
+      const msg = e?.response?.data?.message || e?.message || 'Unable to add payout account.';
+      setAccountModalError(msg);
+    } finally {
+      isSubmittingAccountRef.current = false;
+      setAddingAccount(false);
+    }
+  };
+
   const submitPayout = async () => {
+    if (isSubmittingPayoutRef.current || withdrawing) return;
+    setModalError('');
     const amountPaise = Math.round(Number(withdrawAmount) * 100);
     if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
-      Alert.alert('Invalid Amount', 'Enter a valid payout amount.');
+      const msg = 'Enter a valid payout amount.';
+      setModalError(msg);
+      Alert.alert('Invalid Amount', msg);
+      return;
+    }
+    const minPayoutPaise = wallet?.payoutPolicy?.available ? Number(wallet.payoutPolicy.minimumPayoutPaise || 0) : 0;
+    if (minPayoutPaise > 0 && amountPaise < minPayoutPaise) {
+      const remainingPaise = minPayoutPaise - amountPaise;
+      const msg = `Minimum payout is ₹${(minPayoutPaise / 100).toFixed(2)}. Add ₹${(remainingPaise / 100).toFixed(2)} more to meet the minimum.`;
+      setModalError(msg);
       return;
     }
     if (amountPaise > (wallet?.balances?.available || 0)) {
-      Alert.alert('Insufficient Balance', 'Amount exceeds available balance.');
+      const msg = 'Amount exceeds available balance.';
+      setModalError(msg);
+      Alert.alert('Insufficient Balance', msg);
       return;
     }
+    isSubmittingPayoutRef.current = true;
     setWithdrawing(true);
     try {
       const account = payoutAccounts.find((item) =>
@@ -138,26 +254,31 @@ export default function WorkerEarningsScreen() {
         item.validationStatus === 'VALID'
       );
       if (!account) {
-        Alert.alert(
-          'Account Verification Required',
-          'Your payout account must be active, verified, and validated before requesting payout.'
-        );
-        setPayoutFormVisible(false);
+        const msg = 'Your payout account must be active, verified, and validated before requesting payout.';
+        setModalError(msg);
+        Alert.alert('Account Verification Required', msg);
         return;
       }
       const preferredMode = account.accountType === 'VPA' ? 'UPI' : 'IMPS';
+      const idempotencyKey = payoutIdempotencyKeyRef.current || `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      payoutIdempotencyKeyRef.current = idempotencyKey;
       await api.post('/workers/payouts', {
         amountPaise,
         payoutAccountId: account.id,
         preferredMode,
         currency: 'INR'
-      }, { headers: { 'Idempotency-Key': `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}` } });
+      }, { headers: { 'Idempotency-Key': idempotencyKey } });
+      payoutIdempotencyKeyRef.current = null;
       setPayoutFormVisible(false);
+      setPayoutActionSuccess('Payout request submitted for administrative processing.');
       Alert.alert('Payout Requested', 'Your payout request has been submitted for administrative processing.');
       fetchWalletData();
     } catch (e: any) {
-      Alert.alert('Payout Request Failed', e.response?.data?.message || e.message || 'Unable to submit payout.');
+      const msg = e?.response?.data?.message || e?.message || 'Unable to submit payout.';
+      setModalError(msg);
+      Alert.alert('Payout Request Failed', msg);
     } finally {
+      isSubmittingPayoutRef.current = false;
       setWithdrawing(false);
     }
   };
@@ -200,15 +321,37 @@ export default function WorkerEarningsScreen() {
           </View>
         ) : null}
 
+        {payoutActionError ? (
+          <View style={styles.errorCard}>
+            <Ionicons name="alert-circle-outline" size={18} color="#B91C1C" />
+            <Text style={styles.errorText}>{payoutActionError}</Text>
+          </View>
+        ) : null}
+
+        {payoutActionSuccess ? (
+          <View style={[styles.errorCard, { backgroundColor: '#DCFCE7', borderColor: '#86EFAC' }]}>
+            <Ionicons name="checkmark-circle-outline" size={18} color="#166534" />
+            <Text style={[styles.errorText, { color: '#166534' }]}>{payoutActionSuccess}</Text>
+          </View>
+        ) : null}
+
         {/* Wallet Balance Hero Card */}
         <View style={styles.balanceCard}>
           <Text style={styles.balanceLabel}>Available for Payout</Text>
           <Text style={styles.balanceValue}>₹{availableBal}</Text>
+          {wallet?.payoutPolicy?.available && wallet.payoutPolicy.minimumPayoutPaise > 0 ? (
+            <Text style={{ color: '#FFEDD5', fontSize: 12, marginTop: 4 }}>
+              Minimum payout: ₹{(wallet.payoutPolicy.minimumPayoutPaise / 100).toFixed(2)}
+              {availablePaise < wallet.payoutPolicy.minimumPayoutPaise
+                ? ` • ₹${((wallet.payoutPolicy.minimumPayoutPaise - availablePaise) / 100).toFixed(2)} more required`
+                : ''}
+            </Text>
+          ) : null}
           <Button
             title="Request Payout"
             onPress={handleWithdraw}
             loading={withdrawing}
-            disabled={outstandingCommissionPaise > 0 || availablePaise <= 0}
+            disabled={outstandingCommissionPaise > 0 || availablePaise <= 0 || withdrawing}
             style={styles.withdrawBtn}
           />
         </View>
@@ -269,28 +412,56 @@ export default function WorkerEarningsScreen() {
           </View>
         </View>
 
-        {primaryPayoutAccount ? (
-          <View style={styles.sectionCard}>
-            <Text style={styles.sectionTitle}>Payout Account</Text>
-            <Text style={styles.txTitle}>
-              {primaryPayoutAccount.accountType === 'VPA'
-                ? (primaryPayoutAccount.vpa || 'UPI account')
-                : (primaryPayoutAccount.bankName || 'Bank account')}
-            </Text>
-            <Text style={[
-              styles.txDate,
-              { color: payoutAccountStatus === 'VERIFIED' ? '#16A34A' : '#D97706', marginTop: 6 }
-            ]}>
-              {payoutAccountStatus === 'VERIFIED'
-                ? 'Verified'
-                : payoutAccountStatus === 'REJECTED'
-                  ? 'Verification rejected'
-                  : payoutAccountStatus === 'INACTIVE'
-                    ? 'Payout account inactive'
-                    : 'Verification pending'}
-            </Text>
-          </View>
-        ) : null}
+        <View style={styles.sectionCard}>
+          <Text style={styles.sectionTitle}>Payout Account</Text>
+          {primaryPayoutAccount ? (
+            <>
+              <Text style={styles.txTitle}>
+                {primaryPayoutAccount.accountType === 'VPA'
+                  ? (primaryPayoutAccount.vpaMasked || primaryPayoutAccount.vpa || 'UPI account')
+                  : `${primaryPayoutAccount.bankName || 'Bank account'} (${primaryPayoutAccount.accountNumberLast4 ? `••••${primaryPayoutAccount.accountNumberLast4}` : 'Masked'})`}
+              </Text>
+              <Text style={[
+                styles.txDate,
+                { color: payoutAccountStatus === 'VERIFIED' ? '#16A34A' : '#D97706', marginTop: 6 }
+              ]}>
+                {payoutAccountStatus === 'VERIFIED'
+                  ? 'Verified'
+                  : payoutAccountStatus === 'REJECTED'
+                    ? 'Verification rejected'
+                    : payoutAccountStatus === 'INACTIVE'
+                      ? 'Payout account inactive'
+                      : 'Verification pending'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => { setAccountModalError(''); setAddAccountVisible(true); }}
+                style={{ marginTop: 10 }}
+              >
+                <Text style={{ color: '#EA580C', fontWeight: '700', fontSize: 13 }}>+ Add Another Bank / UPI Account</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <View>
+              <Text style={styles.txDate}>
+                No bank account or UPI ID is linked yet. Add a payout account to receive withdrawals.
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+                <TouchableOpacity
+                  onPress={() => { setAccountModalError(''); setAddAccountVisible(true); }}
+                  style={[styles.modeButton, styles.modeButtonActive]}
+                >
+                  <Text style={styles.modeTextActive}>Add Bank / UPI Account</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => router.push('/(worker)/profile')}
+                  style={styles.modeButton}
+                >
+                  <Text style={styles.modeText}>Open Profile</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </View>
 
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Payout History</Text>
@@ -361,6 +532,12 @@ export default function WorkerEarningsScreen() {
           <View style={styles.modalCard}>
             <Text style={styles.sectionTitle}>Request Payout</Text>
             <Text style={styles.modalLabel}>Available: ₹{availableBal}</Text>
+            {modalError ? (
+              <View style={styles.errorCard}>
+                <Ionicons name="alert-circle-outline" size={18} color="#B91C1C" />
+                <Text style={styles.errorText}>{modalError}</Text>
+              </View>
+            ) : null}
             {payoutAccountStatus === 'VERIFIED' ? (
               <Text style={styles.modalLabel}>
                 Payout account: {primaryPayoutAccount?.accountType === 'VPA'
@@ -380,10 +557,59 @@ export default function WorkerEarningsScreen() {
               title="Submit Payout Request"
               onPress={submitPayout}
               loading={withdrawing}
-              disabled={payoutAccountStatus !== 'VERIFIED' || primaryPayoutAccount?.status !== 'ACTIVE' || primaryPayoutAccount?.validationStatus !== 'VALID'}
+              disabled={withdrawing || payoutAccountStatus !== 'VERIFIED' || primaryPayoutAccount?.status !== 'ACTIVE' || primaryPayoutAccount?.validationStatus !== 'VALID'}
               style={styles.withdrawBtn}
             />
             <TouchableOpacity onPress={() => setPayoutFormVisible(false)} style={styles.cancelButton}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+      <Modal visible={addAccountVisible} transparent animationType="slide" onRequestClose={() => setAddAccountVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.sectionTitle}>Add Payout Account</Text>
+            <Text style={styles.modalLabel}>Add a verified UPI ID or Bank Account for withdrawals.</Text>
+            {accountModalError ? (
+              <View style={styles.errorCard}>
+                <Ionicons name="alert-circle-outline" size={18} color="#B91C1C" />
+                <Text style={styles.errorText}>{accountModalError}</Text>
+              </View>
+            ) : null}
+            <View style={styles.modeRow}>
+              <TouchableOpacity
+                onPress={() => setAccountType('VPA')}
+                style={[styles.modeButton, accountType === 'VPA' && styles.modeButtonActive]}
+              >
+                <Text style={[styles.modeText, accountType === 'VPA' && styles.modeTextActive]}>UPI ID</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setAccountType('BANK_ACCOUNT')}
+                style={[styles.modeButton, accountType === 'BANK_ACCOUNT' && styles.modeButtonActive]}
+              >
+                <Text style={[styles.modeText, accountType === 'BANK_ACCOUNT' && styles.modeTextActive]}>Bank Account</Text>
+              </TouchableOpacity>
+            </View>
+            <TextInput style={styles.input} placeholder="Account Holder Name" value={beneficiaryName} onChangeText={setBeneficiaryName} />
+            <TextInput style={styles.input} placeholder="Label (e.g., Primary UPI)" value={displayName} onChangeText={setDisplayName} />
+            {accountType === 'VPA' ? (
+              <TextInput style={styles.input} placeholder="UPI ID (e.g., name@upi)" value={vpa} onChangeText={setVpa} autoCapitalize="none" />
+            ) : (
+              <>
+                <TextInput style={styles.input} placeholder="Bank Name" value={bankName} onChangeText={setBankName} />
+                <TextInput style={styles.input} placeholder="Account Number" value={accountNumber} onChangeText={setAccountNumber} keyboardType="number-pad" />
+                <TextInput style={styles.input} placeholder="IFSC Code (e.g., HDFC0001234)" value={ifsc} onChangeText={setIfsc} autoCapitalize="characters" />
+              </>
+            )}
+            <Button
+              title="Save Payout Account"
+              onPress={submitAddPayoutAccount}
+              loading={addingAccount}
+              disabled={addingAccount}
+              style={styles.withdrawBtn}
+            />
+            <TouchableOpacity onPress={() => setAddAccountVisible(false)} style={styles.cancelButton}>
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
           </View>

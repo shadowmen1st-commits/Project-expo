@@ -600,6 +600,15 @@ async function main() {
                     currency: 'INR',
                 });
             assert.equal(allowedRes.status, 201, JSON.stringify(allowedRes.body));
+
+            const walletAfterPayout = await request(app)
+                .get('/api/v1/wallet/details')
+                .set(authHeaderFor(w));
+            assert.equal(walletAfterPayout.status, 200);
+            assert.equal(walletAfterPayout.body.payoutPolicy.available, true);
+            assert.equal(walletAfterPayout.body.payoutPolicy.minimumPayoutPaise, 1000);
+            assert.equal(walletAfterPayout.body.balances.available, 2500);
+            assert.equal(walletAfterPayout.body.balances.reserved, 5000);
         });
 
         console.log(`CASH_COMMISSION_WALLET_TESTS_EXECUTED=${passed} PASSED=${passed} FAILED=0`);
