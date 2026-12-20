@@ -18,6 +18,7 @@ import {
 import Booking from '../src/models/Booking.js';
 import WorkerWallet from '../src/models/WorkerWallet.js';
 import WorkerEarning from '../src/models/WorkerEarning.js';
+import DisputeCase from '../src/models/DisputeCase.js';
 import PayoutPolicy from '../src/models/PayoutPolicy.js';
 import WorkerPayoutAccount from '../src/models/WorkerPayoutAccount.js';
 import PayoutAccountService from '../src/services/payments/PayoutAccountService.js';
@@ -397,13 +398,93 @@ async function main() {
                 ],
             });
             await LedgerPostingService.postBookingCompletionAllocation(bOnline, { userId: customer._id });
-            await WorkerEarning.updateOne({ bookingId: bOnline._id }, { $set: { availableAt: new Date(Date.now() - 1000) } });
-            await SettlementReleaseService.releaseEligibleEarnings({ workerId: w._id });
             await LedgerPostingService.syncWorkerWallet(w._id);
 
+            const earningImmediate = await WorkerEarning.findOne({ bookingId: bOnline._id });
+            assert.equal(earningImmediate.status, 'AVAILABLE');
+            assert.equal(earningImmediate.amountPaise, 7500);
+
             const wallet = await WorkerWallet.findOne({ workerId: w._id });
+            assert.equal(wallet.pendingBalancePaise, 0);
             assert.equal(wallet.availableBalancePaise, 7500);
             assert.equal(wallet.outstandingCommissionPaise, 0);
+        });
+
+        // 8b. Disputed booking is NOT released automatically on completion allocation
+        await runTest('8b. Disputed booking remains PENDING and is not auto-released', async () => {
+            const w = await createApprovedWorker({ category });
+            const bDisputed = await new Booking({
+                bookingNumber: `DISP8B-${Date.now()}`,
+                customerId: customer._id,
+                workerId: w._id,
+                serviceCategoryId: category._id,
+                serviceAddress: 'Rajouri Garden, New Delhi',
+                scheduledStart: new Date(Date.now() + 3600000),
+                scheduledEnd: new Date(Date.now() + 7200000),
+                durationMinutes: 60,
+                pricingType: 'HOURLY',
+                paymentMethod: 'ONLINE',
+                paymentMethodSelected: true,
+                paymentStatus: 'PAID',
+                escrowStatus: 'HELD',
+                bookingStatus: 'COMPLETED',
+                status: 'COMPLETED',
+                baseAmount: 10000,
+                platformFee: 0,
+                taxAmount: 0,
+                discountAmount: 0,
+                totalAmount: 10000,
+                commissionPercentage: 25,
+                commissionAmount: 2500,
+                workerEarning: 7500,
+                pricingSnapshot: {
+                    pricingVersion: 1,
+                    currency: 'INR',
+                    pricingType: 'HOURLY',
+                    durationMinutes: 60,
+                    baseAmountPaise: 10000,
+                    platformFeeAmountPaise: 0,
+                    taxAmountPaise: 0,
+                    discountAmountPaise: 0,
+                    customerTotalPaise: 10000,
+                    commissionPercentageBps: 2500,
+                    commissionAmountPaise: 2500,
+                    workerEarningPaise: 7500,
+                },
+            }).save();
+            await DisputeCase.create({
+                disputeNumber: `DISP-${Date.now()}`,
+                bookingId: bDisputed._id,
+                customerId: customer._id,
+                workerId: w._id,
+                openedByType: 'CUSTOMER',
+                openedById: customer._id,
+                disputeType: 'SERVICE_NOT_PROVIDED',
+                reasonCode: 'QUALITY_ISSUE',
+                title: 'Disputed work quality',
+                description: 'Customer disputed service quality',
+                claimedAmountPaise: 10000,
+                status: 'OPEN',
+            });
+            await LedgerPostingService.postTransaction({
+                transactionType: 'PAYMENT_CAPTURED',
+                businessEvent: 'PAYMENT_CAPTURED',
+                bookingId: bDisputed._id,
+                customerId: customer._id,
+                idempotencyKey: `CAP8B-${bDisputed._id}`,
+                entries: [
+                    { code: 'PAYMENT_GATEWAY_RECEIVABLE', ownerType: 'SYSTEM', direction: 'DEBIT', amountPaise: 10000 },
+                    { code: 'CUSTOMER_FUNDS_HELD', ownerType: 'SYSTEM', direction: 'CREDIT', amountPaise: 10000 },
+                ],
+            });
+            await LedgerPostingService.postBookingCompletionAllocation(bDisputed, { userId: customer._id });
+            await LedgerPostingService.syncWorkerWallet(w._id);
+
+            const earningDisputed = await WorkerEarning.findOne({ bookingId: bDisputed._id });
+            assert.equal(earningDisputed.status, 'PENDING');
+            const wallet = await WorkerWallet.findOne({ workerId: w._id });
+            assert.equal(wallet.availableBalancePaise, 0);
+            assert.equal(wallet.pendingBalancePaise, 7500);
         });
 
         // 9. Cancellation/refund reverses cash commission accounting

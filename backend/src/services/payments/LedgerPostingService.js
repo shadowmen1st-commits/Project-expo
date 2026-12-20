@@ -8,6 +8,7 @@ import WorkerWallet from '../../models/WorkerWallet.js';
 import AuditLog from '../../models/AuditLog.js';
 import Notification from '../../models/Notification.js';
 import Booking from '../../models/Booking.js';
+import DisputeCase from '../../models/DisputeCase.js';
 import config from '../../config/env.js';
 
 // Helper to determine if we can use MongoDB Transactions in current env
@@ -418,7 +419,7 @@ export class LedgerPostingService {
                             currency: 'INR',
                             status: 'PENDING',
                             earnedAt: new Date(),
-                            availableAt: new Date(Date.now() + (config.PAYMENT_SETTLEMENT_HOLD_HOURS || 24) * 60 * 60 * 1000),
+                            availableAt: new Date(Date.now() + Math.max(0, Number(config.PAYMENT_SETTLEMENT_HOLD_HOURS ?? 0)) * 60 * 60 * 1000),
                             idempotencyKey: `WORKER_EARNING:${booking._id}`,
                         },
                     },
@@ -886,8 +887,9 @@ export class LedgerPostingService {
         // Backfill is mandatory for retries and for ledger allocations posted before
         // the WorkerEarning model existed. The bookingId and idempotencyKey
         // unique indexes prevent duplicate earning records.
-        const holdHours = config.PAYMENT_SETTLEMENT_HOLD_HOURS || 24;
-        const availableAt = new Date(Date.now() + holdHours * 60 * 60 * 1000);
+        const holdHours = Math.max(0, Number(config.PAYMENT_SETTLEMENT_HOLD_HOURS ?? 0));
+        const now = new Date();
+        const availableAt = new Date(now.getTime() + holdHours * 60 * 60 * 1000);
         let workerEarningRecord = await WorkerEarning.findOne({ bookingId: booking._id });
         if (!workerEarningRecord) {
             const earningNumber = `ERN-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
@@ -900,7 +902,7 @@ export class LedgerPostingService {
                     amountPaise: workerEarning,
                     currency: 'INR',
                     status: 'PENDING',
-                    earnedAt: new Date(),
+                    earnedAt: now,
                     availableAt,
                     idempotencyKey: `WORKER_EARNING:${booking._id}`,
                 });
@@ -908,6 +910,20 @@ export class LedgerPostingService {
                 if (error.code !== 11000) throw error;
                 workerEarningRecord = await WorkerEarning.findOne({ bookingId: booking._id });
             }
+        }
+
+        const isRestrictedBooking =
+            ['DISPUTED', 'CANCELLED', 'REFUNDED'].includes(booking.bookingStatus) ||
+            booking.escrowStatus === 'FROZEN' ||
+            Boolean(await DisputeCase.exists({
+                bookingId: booking._id,
+                status: { $in: ['OPEN', 'UNDER_REVIEW', 'EVIDENCE_REQUIRED', 'CUSTOMER_RESPONSE_REQUIRED', 'WORKER_RESPONSE_REQUIRED', 'RESOLUTION_PENDING'] },
+            }));
+
+        if (holdHours === 0 && !isRestrictedBooking && workerEarningRecord && workerEarningRecord.status === 'PENDING') {
+            await LedgerPostingService.postSettlementRelease(workerEarningRecord, requestMeta);
+            await Booking.findByIdAndUpdate(booking._id, { escrowStatus: 'RELEASED' });
+            await LedgerPostingService.syncWorkerWallet(booking.workerId);
         }
 
         if (!res.alreadyProcessed) {
@@ -918,19 +934,23 @@ export class LedgerPostingService {
                 resourceType: 'Booking',
                 resourceId: booking._id.toString(),
                 beforeSnapshot: { escrowStatus: 'HELD' },
-                afterSnapshot: { escrowStatus: 'RELEASE_PENDING', workerEarningId: workerEarningRecord._id.toString() },
+                afterSnapshot: {
+                    escrowStatus: holdHours === 0 && !isRestrictedBooking ? 'RELEASED' : 'RELEASE_PENDING',
+                    workerEarningId: workerEarningRecord._id.toString(),
+                },
                 requestId: requestMeta.requestId,
             });
 
-            // Send notification to worker
-            await Notification.create({
-                recipientId: booking.workerId,
-                title: 'Pending Earning Credited',
-                message: `Booking ${booking.bookingNumber} is completed. Expected earning of ₹${(workerEarning / 100).toFixed(2)} is pending and will be available on ${availableAt.toLocaleString()}.`,
-                type: 'SUCCESS',
-                bookingId: booking._id,
-                idempotencyKey: `earning-pending-${booking._id}`,
-            });
+            if (holdHours > 0 || isRestrictedBooking) {
+                await Notification.create({
+                    recipientId: booking.workerId,
+                    title: 'Pending Earning Credited',
+                    message: `Booking ${booking.bookingNumber} is completed. Expected earning of ₹${(workerEarning / 100).toFixed(2)} is pending and will be available on ${availableAt.toLocaleString()}.`,
+                    type: 'SUCCESS',
+                    bookingId: booking._id,
+                    idempotencyKey: `earning-pending-${booking._id}`,
+                });
+            }
         }
 
         return res;
