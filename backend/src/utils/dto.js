@@ -83,6 +83,7 @@ export const toSafeBookingDTO = (booking) => {
         commissionPercentage: b.commissionPercentage,
         commissionAmount: b.commissionAmount,
         workerEarning: b.workerEarning,
+        cashCommissionSettlement: b.cashCommissionSettlement || null,
         originalBookingAmountPaise: b.pricingSnapshot?.customerTotalPaise ?? b.totalAmount,
         platformCommissionPaise: b.pricingSnapshot?.commissionAmountPaise ?? b.commissionAmount,
         workerPayoutPaise: b.pricingSnapshot?.workerEarningPaise ?? b.workerEarning,

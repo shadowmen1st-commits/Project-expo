@@ -89,6 +89,7 @@ export class WithdrawalEligibilityService {
         if (currency !== 'INR' || wallet?.currency && wallet.currency !== currency) reasons.push('INVALID_CURRENCY');
         if (policyValid && amountPaise < policy.minimumPayoutPaise) reasons.push('PAYOUT_MINIMUM_NOT_MET');
         if (policyValid && amountPaise > policy.maximumPayoutPaise) reasons.push('ABOVE_MAXIMUM');
+        if ((wallet?.outstandingCommissionPaise || 0) > 0) reasons.push('OUTSTANDING_COMMISSION_DUE');
         if ((wallet?.availableBalancePaise || 0) < amountPaise) reasons.push('INSUFFICIENT_AVAILABLE_BALANCE');
         if (activeDispute) reasons.push('ACTIVE_DISPUTE');
         if (policyValid && dailyUsed + amountPaise > policy.dailyPayoutLimitPaise) reasons.push('DAILY_LIMIT_EXCEEDED');

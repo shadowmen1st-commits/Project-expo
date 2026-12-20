@@ -192,6 +192,15 @@ const bookingSchema = new Schema(
         cashCollectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
         cashConfirmedAt: { type: Date },
         cashConfirmedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+        cashCommissionSettlement: {
+            baseAmountPaise: { type: Number },
+            commissionAmountPaise: { type: Number },
+            commissionDeductedFromWalletPaise: { type: Number },
+            outstandingCommissionPaise: { type: Number },
+            workerNetEarningPaise: { type: Number },
+            settledAt: { type: Date },
+            ledgerTransactionId: { type: Schema.Types.ObjectId, ref: 'LedgerTransaction' },
+        },
         onlinePaymentSelectedAt: { type: Date },
         onlinePaymentSelectedBy: { type: Schema.Types.ObjectId, ref: 'User' },
 

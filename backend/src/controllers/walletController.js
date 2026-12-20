@@ -16,6 +16,7 @@ export const getWalletDetails = async (req, res, next) => {
     try {
         // Ensure wallet projection is in sync
         await SettlementReleaseService.releaseEligibleEarnings({ workerId: user.userId, actorId: user.userId, requestId: req.requestId });
+        await LedgerPostingService.recoverOutstandingCommission(user.userId, `SYNC:${Date.now()}`, { actorId: user.userId, requestId: req.requestId });
         await LedgerPostingService.syncWorkerWallet(user.userId);
         const wallet = await WorkerWallet.findOne({ workerId: user.userId });
 
@@ -43,6 +44,8 @@ export const getWalletDetails = async (req, res, next) => {
                 reserved: wallet?.reservedBalancePaise || 0,
                 totalEarned: wallet?.totalEarnedPaise || 0,
                 totalWithdrawn: wallet?.totalWithdrawnPaise || 0,
+                outstandingCommission: wallet?.outstandingCommissionPaise || 0,
+                totalCommissionDeducted: wallet?.totalCommissionDeductedPaise || 0,
             },
             history,
         });

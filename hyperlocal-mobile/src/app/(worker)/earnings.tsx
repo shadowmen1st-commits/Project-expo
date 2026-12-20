@@ -85,6 +85,15 @@ export default function WorkerEarningsScreen() {
 
   const handleWithdraw = async () => {
     const availablePaise = wallet?.balances?.available || 0;
+    const outstandingPaise = wallet?.balances?.outstandingCommission || 0;
+
+    if (outstandingPaise > 0) {
+      Alert.alert(
+        'Outstanding Company Commission',
+        `You have ₹${(outstandingPaise / 100).toFixed(2)} in outstanding company commission from cash bookings. It will be automatically recovered from your upcoming wallet credits before payout.`
+      );
+      return;
+    }
 
     if (availablePaise <= 0) {
       Alert.alert('Insufficient Balance', 'You currently do not have any available balance to withdraw. Complete bookings to earn balance.');
@@ -158,11 +167,13 @@ export default function WorkerEarningsScreen() {
   const pendingPaise = wallet?.balances?.pending ?? 0;
   const processingPaise = wallet?.balances?.reserved ?? 0;
   const withdrawnPaise = wallet?.balances?.totalWithdrawn ?? 0;
+  const outstandingCommissionPaise = wallet?.balances?.outstandingCommission ?? 0;
   const availableBal = formatPaiseAsInr(availablePaise).replace(/^[-]?₹/, '');
   const totalEarned = formatPaiseAsInr(totalEarnedPaise).replace(/^[-]?₹/, '');
   const pendingBal = formatPaiseAsInr(pendingPaise).replace(/^[-]?₹/, '');
   const processingBal = formatPaiseAsInr(processingPaise).replace(/^[-]?₹/, '');
   const withdrawnBal = formatPaiseAsInr(withdrawnPaise).replace(/^[-]?₹/, '');
+  const outstandingCommissionBal = formatPaiseAsInr(outstandingCommissionPaise).replace(/^[-]?₹/, '');
   const historyList = normalizeLedgerHistory(wallet?.history);
   const primaryPayoutAccount = payoutAccounts.find((item) => item.isDefault) || payoutAccounts[0];
   const payoutAccountStatus = primaryPayoutAccount?.status === 'ACTIVE'
@@ -197,9 +208,24 @@ export default function WorkerEarningsScreen() {
             title="Request Payout"
             onPress={handleWithdraw}
             loading={withdrawing}
+            disabled={outstandingCommissionPaise > 0 || availablePaise <= 0}
             style={styles.withdrawBtn}
           />
         </View>
+
+        {outstandingCommissionPaise > 0 ? (
+          <View style={[styles.errorCard, { backgroundColor: '#FEF3C7', borderColor: '#F59E0B' }]}>
+            <Ionicons name="alert-circle-outline" size={20} color="#B45309" />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.errorText, { color: '#92400E', fontWeight: '700' }]}>
+                Outstanding Company Commission: ₹{outstandingCommissionBal}
+              </Text>
+              <Text style={[styles.errorText, { color: '#92400E', marginTop: 2 }]}>
+                This amount from cash bookings will be recovered automatically from future wallet credits before payout is enabled.
+              </Text>
+            </View>
+          </View>
+        ) : null}
 
         {/* Stats Grid */}
         <View style={styles.statsRow}>
@@ -230,6 +256,16 @@ export default function WorkerEarningsScreen() {
             <Ionicons name="arrow-up-circle-outline" size={24} color="#16A34A" />
             <Text style={styles.statVal}>₹{withdrawnBal}</Text>
             <Text style={styles.statLbl}>Withdrawn</Text>
+          </View>
+        </View>
+
+        <View style={styles.statsRow}>
+          <View style={styles.statCard}>
+            <Ionicons name="receipt-outline" size={24} color={outstandingCommissionPaise > 0 ? '#DC2626' : '#64748B'} />
+            <Text style={[styles.statVal, outstandingCommissionPaise > 0 ? { color: '#DC2626' } : null]}>
+              ₹{outstandingCommissionBal}
+            </Text>
+            <Text style={styles.statLbl}>Outstanding Commission</Text>
           </View>
         </View>
 

@@ -13,9 +13,10 @@ export class LedgerReconciliationService {
         const pendingAccount = await LedgerPostingService.resolveAccount('WORKER_EARNINGS_PENDING', 'WORKER', workerId, 'INR');
         const availableAccount = await LedgerPostingService.resolveAccount('WORKER_EARNINGS_AVAILABLE', 'WORKER', workerId, 'INR');
         const reservedAccount = await LedgerPostingService.resolveAccount('WORKER_PAYOUT_RESERVED', 'WORKER', workerId, 'INR');
+        const commissionLiabilityAccount = await LedgerPostingService.resolveAccount('WORKER_COMMISSION_LIABILITY', 'WORKER', workerId, 'INR');
 
         // Fetch cumulative sums from LedgerEntry
-        const calculateBalance = async (accountId) => {
+        const calculateBalance = async (accountId, normalBalance = 'CREDIT') => {
             const result = await LedgerEntry.aggregate([
                 { $match: { accountId: new mongoose.Types.ObjectId(accountId) } },
                 {
@@ -31,13 +32,16 @@ export class LedgerReconciliationService {
                 }
             ]);
             if (result.length === 0) return 0;
-            // Normal balance is CREDIT
+            if (normalBalance === 'DEBIT') {
+                return Math.max(0, result[0].totalDebit - result[0].totalCredit);
+            }
             return Math.max(0, result[0].totalCredit - result[0].totalDebit);
         };
 
-        const computedPending = await calculateBalance(pendingAccount._id);
-        const computedAvailable = await calculateBalance(availableAccount._id);
-        const computedReserved = await calculateBalance(reservedAccount._id);
+        const computedPending = await calculateBalance(pendingAccount._id, 'CREDIT');
+        const computedAvailable = await calculateBalance(availableAccount._id, 'CREDIT');
+        const computedReserved = await calculateBalance(reservedAccount._id, 'CREDIT');
+        const computedOutstandingCommission = await calculateBalance(commissionLiabilityAccount._id, 'DEBIT');
 
         // Compute total earned
         const pendingCreditsRes = await LedgerEntry.aggregate([
@@ -57,6 +61,7 @@ export class LedgerReconciliationService {
                 pendingBalancePaise: computedPending,
                 availableBalancePaise: computedAvailable,
                 reservedBalancePaise: computedReserved,
+                outstandingCommissionPaise: computedOutstandingCommission,
                 totalEarnedPaise: totalEarned,
                 lastReconciledAt: new Date(),
                 reconciliationStatus: 'RECONCILED',
@@ -65,8 +70,8 @@ export class LedgerReconciliationService {
             return {
                 reconciled: true,
                 walletStatus: 'RECONCILED',
-                cached: { pending: 0, available: 0, reserved: 0, totalEarned: 0 },
-                computed: { pending: computedPending, available: computedAvailable, reserved: computedReserved, totalEarned }
+                cached: { pending: 0, available: 0, reserved: 0, outstandingCommission: 0, totalEarned: 0 },
+                computed: { pending: computedPending, available: computedAvailable, reserved: computedReserved, outstandingCommission: computedOutstandingCommission, totalEarned }
             };
         }
 
@@ -74,6 +79,7 @@ export class LedgerReconciliationService {
             wallet.pendingBalancePaise === computedPending &&
             wallet.availableBalancePaise === computedAvailable &&
             wallet.reservedBalancePaise === computedReserved &&
+            (wallet.outstandingCommissionPaise || 0) === computedOutstandingCommission &&
             wallet.totalEarnedPaise === totalEarned;
 
         const status = isMatch ? 'RECONCILED' : 'MISMATCH';
@@ -90,6 +96,7 @@ export class LedgerReconciliationService {
             wallet.pendingBalancePaise = computedPending;
             wallet.availableBalancePaise = computedAvailable;
             wallet.reservedBalancePaise = computedReserved;
+            wallet.outstandingCommissionPaise = computedOutstandingCommission;
             wallet.totalEarnedPaise = totalEarned;
         }
 
@@ -102,12 +109,14 @@ export class LedgerReconciliationService {
                 pending: wallet.pendingBalancePaise,
                 available: wallet.availableBalancePaise,
                 reserved: wallet.reservedBalancePaise,
+                outstandingCommission: wallet.outstandingCommissionPaise || 0,
                 totalEarned: wallet.totalEarnedPaise,
             },
             computed: {
                 pending: computedPending,
                 available: computedAvailable,
                 reserved: computedReserved,
+                outstandingCommission: computedOutstandingCommission,
                 totalEarned,
             }
         };

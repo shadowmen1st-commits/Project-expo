@@ -48,7 +48,12 @@ export class LedgerPostingService {
             let accountType = 'LIABILITY';
             let normalBalance = 'CREDIT';
 
-            if (code === 'PAYMENT_GATEWAY_RECEIVABLE' || code === 'PAYMENT_GATEWAY_CLEARING' || code === 'CASH_RECEIVED') {
+            if (
+                code === 'PAYMENT_GATEWAY_RECEIVABLE' ||
+                code === 'PAYMENT_GATEWAY_CLEARING' ||
+                code === 'CASH_RECEIVED' ||
+                code === 'WORKER_COMMISSION_LIABILITY'
+            ) {
                 accountType = 'ASSET';
                 normalBalance = 'DEBIT';
             } else if (
@@ -204,7 +209,7 @@ export class LedgerPostingService {
                     balanceAfter = entry.direction === 'CREDIT' ? balanceBefore + change : balanceBefore - change;
                 }
 
-                // Update account balances
+                // Update account balances (enforce non-negative WORKER_EARNINGS_AVAILABLE atomically)
                 const updateQuery = {};
                 if (entry.direction === 'DEBIT') {
                     updateQuery.$inc = { cachedDebitTotalPaise: change, cachedBalancePaise: account.normalBalance === 'DEBIT' ? change : -change };
@@ -213,7 +218,17 @@ export class LedgerPostingService {
                 }
                 updateQuery.lastPostedAt = new Date();
 
-                await LedgerAccount.findByIdAndUpdate(account._id, updateQuery, { session });
+                const filter = { _id: account._id };
+                if (entry.code === 'WORKER_EARNINGS_AVAILABLE' && entry.direction === 'DEBIT') {
+                    filter.cachedBalancePaise = { $gte: change };
+                }
+                const updatedAccount = await LedgerAccount.findOneAndUpdate(filter, updateQuery, { session, new: true });
+                if (!updatedAccount) {
+                    const err = new Error('Insufficient available worker wallet balance.');
+                    err.statusCode = 409;
+                    err.errorCode = 'INSUFFICIENT_WALLET_BALANCE';
+                    throw err;
+                }
 
                 const ledgerEntry = new LedgerEntry({
                     ledgerTransactionId: transaction._id,
@@ -427,57 +442,329 @@ export class LedgerPostingService {
     static async postCashCompletionAllocation(booking, actor, requestMeta = {}) {
         const snap = booking.pricingSnapshot;
         if (!snap) throw Object.assign(new Error('Booking pricing snapshot is missing.'), { statusCode: 400, errorCode: 'BOOKING_SNAPSHOT_MISSING' });
-        const totalAmount = snap.customerTotalPaise || booking.totalAmount;
-        const workerEarning = snap.workerEarningPaise || booking.workerEarning;
-        const commissionAmount = snap.commissionAmountPaise || booking.commissionAmount;
-        const platformFee = snap.platformFeeAmountPaise || booking.platformFee || 0;
-        const taxAmount = snap.taxAmountPaise || booking.taxAmount || 0;
-        const discountAmount = snap.discountAmountPaise || booking.discountAmount || 0;
-        const totalDebits = totalAmount + discountAmount;
-        const totalCredits = workerEarning + commissionAmount + platformFee + taxAmount;
-        if (totalDebits !== totalCredits) {
-            throw Object.assign(new Error('Cash booking financial snapshot is not balanced.'), { statusCode: 400, errorCode: 'FINANCIAL_SNAPSHOT_NOT_BALANCED' });
+        const baseAmount = Number(snap.baseAmountPaise ?? booking.baseAmount ?? 0);
+        const commissionAmount = Number(snap.commissionAmountPaise ?? booking.commissionAmount ?? 0);
+        const workerNetEarning = Number(snap.workerEarningPaise ?? booking.workerEarning ?? Math.max(0, baseAmount - commissionAmount));
+        if (!Number.isInteger(commissionAmount) || commissionAmount < 0) {
+            throw Object.assign(new Error('Invalid commission amount in booking pricing snapshot.'), { statusCode: 400, errorCode: 'INVALID_COMMISSION_AMOUNT' });
         }
+
+        const idempotencyKey = `CASH_COMMISSION_SETTLEMENT:${booking._id}`;
+        const existingTx = await LedgerTransaction.findOne({ idempotencyKey });
+        if (existingTx) {
+            return { transaction: existingTx, alreadyProcessed: true };
+        }
+
+        if (commissionAmount === 0) {
+            await Booking.findByIdAndUpdate(booking._id, {
+                $set: {
+                    escrowStatus: 'RELEASED',
+                    cashCommissionSettlement: {
+                        baseAmountPaise: baseAmount,
+                        commissionAmountPaise: 0,
+                        commissionDeductedFromWalletPaise: 0,
+                        outstandingCommissionPaise: 0,
+                        workerNetEarningPaise: workerNetEarning,
+                        settledAt: new Date(),
+                    },
+                },
+            });
+            return { transaction: null, alreadyProcessed: false, deductedFromWalletPaise: 0, outstandingCommissionPaise: 0 };
+        }
+
+        const hasTxSupport = await checkTransactionSupport();
+        const runSettlementAttempt = async (session = null) => {
+            const availableAccount = await LedgerPostingService.resolveAccount(
+                'WORKER_EARNINGS_AVAILABLE',
+                'WORKER',
+                booking.workerId,
+                'INR',
+                session
+            );
+            const availableBalance = Math.max(0, availableAccount.cachedBalancePaise || 0);
+            const deductPaise = Math.min(availableBalance, commissionAmount);
+            const outstandingPaise = commissionAmount - deductPaise;
+
+            const entries = [];
+            if (deductPaise > 0) {
+                entries.push({
+                    code: 'WORKER_EARNINGS_AVAILABLE',
+                    ownerType: 'WORKER',
+                    ownerId: booking.workerId,
+                    direction: 'DEBIT',
+                    amountPaise: deductPaise,
+                    description: `Cash booking commission deducted from wallet for ${booking.bookingNumber}`,
+                });
+            }
+            if (outstandingPaise > 0) {
+                entries.push({
+                    code: 'WORKER_COMMISSION_LIABILITY',
+                    ownerType: 'WORKER',
+                    ownerId: booking.workerId,
+                    direction: 'DEBIT',
+                    amountPaise: outstandingPaise,
+                    description: `Outstanding company commission recorded for cash booking ${booking.bookingNumber}`,
+                });
+            }
+            entries.push({
+                code: 'PLATFORM_COMMISSION_REVENUE',
+                ownerType: 'SYSTEM',
+                direction: 'CREDIT',
+                amountPaise: commissionAmount,
+                description: `Company commission (25%) for cash booking ${booking.bookingNumber}`,
+            });
+
+            const res = await LedgerPostingService.postTransaction({
+                transactionType: 'CASH_COMMISSION_SETTLEMENT',
+                businessEvent: 'CASH_BOOKING_COMMISSION_SETTLEMENT',
+                referenceType: 'Booking',
+                referenceId: booking._id,
+                bookingId: booking._id,
+                workerId: booking.workerId,
+                customerId: booking.customerId,
+                idempotencyKey,
+                description: `Cash commission settlement for booking ${booking.bookingNumber}`,
+                entries,
+                postedByType: actor?.role === 'ADMIN' ? 'ADMIN' : 'SYSTEM',
+                postedById: actor?.userId || null,
+                session,
+                ...requestMeta,
+            });
+
+            if (!res.alreadyProcessed) {
+                await Booking.findByIdAndUpdate(
+                    booking._id,
+                    {
+                        $set: {
+                            escrowStatus: 'RELEASED',
+                            cashCommissionSettlement: {
+                                baseAmountPaise: baseAmount,
+                                commissionAmountPaise: commissionAmount,
+                                commissionDeductedFromWalletPaise: deductPaise,
+                                outstandingCommissionPaise: outstandingPaise,
+                                workerNetEarningPaise: workerNetEarning,
+                                settledAt: new Date(),
+                                ledgerTransactionId: res.transaction._id,
+                            },
+                        },
+                    },
+                    { session }
+                );
+            }
+            return { ...res, deductedFromWalletPaise: deductPaise, outstandingCommissionPaise: outstandingPaise };
+        };
+
+        if (!hasTxSupport) {
+            return await runSettlementAttempt(null);
+        }
+
+        const maxRetries = 5;
+        for (let attempt = 1; attempt <= maxRetries; attempt++) {
+            const dbSession = await mongoose.startSession();
+            try {
+                let result;
+                await dbSession.withTransaction(async () => {
+                    result = await runSettlementAttempt(dbSession);
+                });
+                return result;
+            } catch (err) {
+                const isTransient =
+                    err?.errorLabels?.includes('TransientTransactionError') ||
+                    err?.code === 112 ||
+                    err?.errorCode === 'INSUFFICIENT_WALLET_BALANCE';
+                if (err?.code === 11000) {
+                    const raced = await LedgerTransaction.findOne({ idempotencyKey });
+                    if (raced) return { transaction: raced, alreadyProcessed: true };
+                    if (attempt < maxRetries) {
+                        await new Promise((r) => setTimeout(r, 25 * attempt));
+                        continue;
+                    }
+                }
+                if (isTransient && attempt < maxRetries) {
+                    await new Promise((r) => setTimeout(r, 25 * attempt));
+                    continue;
+                }
+                throw err;
+            } finally {
+                dbSession.endSession();
+            }
+        }
+    }
+
+    /**
+     * Recover any outstanding worker commission liability from available wallet balance.
+     */
+    static async recoverOutstandingCommission(workerId, triggerId, requestMeta = {}, session = null) {
+        if (!workerId) return { recoveredPaise: 0, alreadyProcessed: false };
+        const idempotencyKey = `COMMISSION_RECOVERY:${workerId}:${triggerId}`;
+        const existingTx = await LedgerTransaction.findOne({ idempotencyKey }).session(session);
+        if (existingTx) {
+            return { transaction: existingTx, recoveredPaise: existingTx.totalDebitPaise || 0, alreadyProcessed: true };
+        }
+
+        const runRecovery = async (activeSession) => {
+            const liabilityAccount = await LedgerPostingService.resolveAccount(
+                'WORKER_COMMISSION_LIABILITY',
+                'WORKER',
+                workerId,
+                'INR',
+                activeSession
+            );
+            const availableAccount = await LedgerPostingService.resolveAccount(
+                'WORKER_EARNINGS_AVAILABLE',
+                'WORKER',
+                workerId,
+                'INR',
+                activeSession
+            );
+            const outstandingPaise = Math.max(0, liabilityAccount.cachedBalancePaise || 0);
+            const availablePaise = Math.max(0, availableAccount.cachedBalancePaise || 0);
+            const recoverPaise = Math.min(availablePaise, outstandingPaise);
+            if (recoverPaise <= 0) {
+                return { recoveredPaise: 0, alreadyProcessed: false };
+            }
+
+            const res = await LedgerPostingService.postTransaction({
+                transactionType: 'COMMISSION_LIABILITY_RECOVERY',
+                businessEvent: 'COMMISSION_LIABILITY_RECOVERY',
+                referenceType: 'WorkerWallet',
+                referenceId: workerId,
+                workerId,
+                idempotencyKey,
+                description: `Recovered outstanding company commission of ₹${(recoverPaise / 100).toFixed(2)} from wallet credit`,
+                entries: [
+                    {
+                        code: 'WORKER_EARNINGS_AVAILABLE',
+                        ownerType: 'WORKER',
+                        ownerId: workerId,
+                        direction: 'DEBIT',
+                        amountPaise: recoverPaise,
+                        description: 'Auto-recovery of outstanding company commission',
+                    },
+                    {
+                        code: 'WORKER_COMMISSION_LIABILITY',
+                        ownerType: 'WORKER',
+                        ownerId: workerId,
+                        direction: 'CREDIT',
+                        amountPaise: recoverPaise,
+                        description: 'Clear outstanding company commission liability',
+                    },
+                ],
+                session: activeSession,
+                ...requestMeta,
+            });
+            return { ...res, recoveredPaise: recoverPaise };
+        };
+
+        if (session || !(await checkTransactionSupport())) {
+            return await runRecovery(session);
+        }
+
+        const dbSession = await mongoose.startSession();
+        try {
+            let result;
+            await dbSession.withTransaction(async () => {
+                result = await runRecovery(dbSession);
+            });
+            return result;
+        } finally {
+            dbSession.endSession();
+        }
+    }
+
+    /**
+     * Reverse a cash booking's company commission settlement on cancellation or refund.
+     */
+    static async postCashCommissionReversal(booking, reason, actor, requestMeta = {}) {
+        const originalTx = await LedgerTransaction.findOne({
+            idempotencyKey: `CASH_COMMISSION_SETTLEMENT:${booking._id}`,
+            status: 'POSTED',
+        });
+        if (!originalTx) {
+            return { alreadyProcessed: false, reversed: false };
+        }
+        const reversalIdempotencyKey = `CASH_COMMISSION_REVERSAL:${booking._id}`;
+        const existingReversal = await LedgerTransaction.findOne({ idempotencyKey: reversalIdempotencyKey });
+        if (existingReversal) {
+            return { transaction: existingReversal, alreadyProcessed: true, reversed: true };
+        }
+
+        const commissionAmount = Number(originalTx.totalCreditPaise || 0);
+        if (commissionAmount <= 0) {
+            return { alreadyProcessed: false, reversed: false };
+        }
+
+        const liabilityAccount = await LedgerPostingService.resolveAccount(
+            'WORKER_COMMISSION_LIABILITY',
+            'WORKER',
+            booking.workerId,
+            'INR'
+        );
+        const currentLiability = Math.max(0, liabilityAccount.cachedBalancePaise || 0);
+        const originalLiabilityEntry = await LedgerEntry.findOne({
+            ledgerTransactionId: originalTx._id,
+            accountId: liabilityAccount._id,
+            direction: 'DEBIT',
+        });
+        const originalLiabilityAmount = Number(originalLiabilityEntry?.amountPaise || 0);
+        const liabilityCreditPaise = Math.min(currentLiability, originalLiabilityAmount);
+        const walletCreditPaise = commissionAmount - liabilityCreditPaise;
+
         const entries = [
-            { code: 'CASH_RECEIVED', ownerType: 'SYSTEM', direction: 'DEBIT', amountPaise: totalAmount, description: `Cash received for booking ${booking.bookingNumber}` },
+            {
+                code: 'PLATFORM_COMMISSION_REVENUE',
+                ownerType: 'SYSTEM',
+                direction: 'DEBIT',
+                amountPaise: commissionAmount,
+                description: `Reverse company commission for cancelled/refunded cash booking ${booking.bookingNumber}`,
+            },
         ];
-        if (discountAmount > 0) entries.push({ code: 'PLATFORM_FUNDED_DISCOUNT_EXPENSE', ownerType: 'SYSTEM', direction: 'DEBIT', amountPaise: discountAmount, description: `Platform funded discount for booking ${booking.bookingNumber}` });
-        entries.push({ code: 'WORKER_EARNINGS_PENDING', ownerType: 'WORKER', ownerId: booking.workerId, direction: 'CREDIT', amountPaise: workerEarning, description: `Worker pending earnings for booking ${booking.bookingNumber}` });
-        entries.push({ code: 'PLATFORM_COMMISSION_REVENUE', ownerType: 'SYSTEM', direction: 'CREDIT', amountPaise: commissionAmount, description: `Platform commission revenue for booking ${booking.bookingNumber}` });
-        if (platformFee > 0) entries.push({ code: 'CUSTOMER_PLATFORM_FEE_REVENUE', ownerType: 'SYSTEM', direction: 'CREDIT', amountPaise: platformFee, description: `Platform fee revenue for booking ${booking.bookingNumber}` });
-        if (taxAmount > 0) entries.push({ code: 'TAX_PAYABLE', ownerType: 'SYSTEM', direction: 'CREDIT', amountPaise: taxAmount, description: `Tax payable for booking ${booking.bookingNumber}` });
+        if (liabilityCreditPaise > 0) {
+            entries.push({
+                code: 'WORKER_COMMISSION_LIABILITY',
+                ownerType: 'WORKER',
+                ownerId: booking.workerId,
+                direction: 'CREDIT',
+                amountPaise: liabilityCreditPaise,
+                description: `Reverse outstanding commission liability for booking ${booking.bookingNumber}`,
+            });
+        }
+        if (walletCreditPaise > 0) {
+            entries.push({
+                code: 'WORKER_EARNINGS_AVAILABLE',
+                ownerType: 'WORKER',
+                ownerId: booking.workerId,
+                direction: 'CREDIT',
+                amountPaise: walletCreditPaise,
+                description: `Refund deducted commission to worker wallet for booking ${booking.bookingNumber}`,
+            });
+        }
+
         const res = await LedgerPostingService.postTransaction({
-            transactionType: 'BOOKING_COMPLETION_ALLOCATION',
-            businessEvent: 'CASH_BOOKING_COMPLETION_ALLOCATION',
+            transactionType: 'CASH_COMMISSION_REVERSAL',
+            businessEvent: 'CASH_COMMISSION_REVERSAL',
+            referenceType: 'LedgerTransaction',
+            referenceId: originalTx._id,
             bookingId: booking._id,
             workerId: booking.workerId,
             customerId: booking.customerId,
-            idempotencyKey: `CASH_COMPLETION_ALLOCATION:${booking._id}`,
-            description: `Cash completion allocation for booking ${booking.bookingNumber}`,
+            idempotencyKey: reversalIdempotencyKey,
+            reversalOfTransactionId: originalTx._id,
+            description: `Reversal of cash commission for booking ${booking.bookingNumber}. Reason: ${reason}`,
             entries,
-            postedByType: actor?.role === 'ADMIN' ? 'ADMIN' : 'USER',
+            postedByType: actor?.role === 'ADMIN' ? 'ADMIN' : 'SYSTEM',
             postedById: actor?.userId || null,
             ...requestMeta,
         });
+
         if (!res.alreadyProcessed) {
-            await WorkerEarning.findOneAndUpdate(
-                { bookingId: booking._id },
-                { $setOnInsert: {
-                    earningNumber: `ERN-${crypto.randomBytes(6).toString('hex').toUpperCase()}`,
-                    workerId: booking.workerId,
-                    bookingId: booking._id,
-                    ledgerTransactionId: res.transaction._id,
-                    amountPaise: workerEarning,
-                    currency: 'INR',
-                    status: 'PENDING',
-                    earnedAt: new Date(),
-                    availableAt: new Date(Date.now() + (config.PAYMENT_SETTLEMENT_HOLD_HOURS || 24) * 60 * 60 * 1000),
-                    idempotencyKey: `WORKER_EARNING:${booking._id}`,
-                } },
-                { upsert: true, new: true },
-            );
+            await LedgerTransaction.findByIdAndUpdate(originalTx._id, {
+                status: 'REVERSED',
+                reversedByTransactionId: res.transaction._id,
+                reversedAt: new Date(),
+            });
         }
-        return res;
+        return { ...res, reversed: true, liabilityCreditedPaise: liabilityCreditPaise, walletCreditedPaise: walletCreditPaise };
     }
 
     /**
@@ -692,6 +979,13 @@ export class LedgerPostingService {
                 availableAt: new Date(),
             });
 
+            // Automatically recover any outstanding company commission before payout
+            await LedgerPostingService.recoverOutstandingCommission(
+                workerEarning.workerId,
+                `RELEASE:${workerEarning._id}`,
+                requestMeta
+            );
+
             // Notify worker
             await new Notification({
                 recipientId: workerEarning.workerId,
@@ -811,17 +1105,29 @@ export class LedgerPostingService {
         const availableAccount = await LedgerPostingService.resolveAccount('WORKER_EARNINGS_AVAILABLE', 'WORKER', workerId, 'INR', session);
         const reservedAccount = await LedgerPostingService.resolveAccount('WORKER_PAYOUT_RESERVED', 'WORKER', workerId, 'INR', session);
         const frozenAccount = await LedgerPostingService.resolveAccount('WORKER_EARNINGS_FROZEN', 'WORKER', workerId, 'INR', session);
+        const commissionLiabilityAccount = await LedgerPostingService.resolveAccount('WORKER_COMMISSION_LIABILITY', 'WORKER', workerId, 'INR', session);
 
-        // Fetch cumulative total earned: sum of all non-reversed completion credit entries
-        const earningsEntries = await LedgerEntry.aggregate([
-            { $match: { workerId: new mongoose.Types.ObjectId(workerId), accountId: availableAccount._id } }
-        ]);
-        // Also fetch from pending account for total earned
+        // Fetch cumulative total earned from pending account credits
         const pendingEarningEntries = await LedgerEntry.aggregate([
             { $match: { workerId: new mongoose.Types.ObjectId(workerId), accountId: pendingAccount._id, direction: 'CREDIT' } }
-        ]);
+        ]).session(session);
 
         const totalEarned = pendingEarningEntries.reduce((sum, e) => sum + e.amountPaise, 0);
+
+        // Compute total commission deducted from wallet via cash settlement or recovery
+        const commissionTxIds = await LedgerTransaction.find({
+            workerId,
+            status: 'POSTED',
+            transactionType: { $in: ['CASH_COMMISSION_SETTLEMENT', 'COMMISSION_LIABILITY_RECOVERY'] },
+        }).distinct('_id').session(session);
+        const commissionDebitEntries = commissionTxIds.length > 0
+            ? await LedgerEntry.find({
+                ledgerTransactionId: { $in: commissionTxIds },
+                accountId: availableAccount._id,
+                direction: 'DEBIT',
+            }).session(session)
+            : [];
+        const totalCommissionDeducted = commissionDebitEntries.reduce((sum, e) => sum + e.amountPaise, 0);
 
         // Find or create WorkerWallet
         await WorkerWallet.findOneAndUpdate(
@@ -831,6 +1137,8 @@ export class LedgerPostingService {
                 availableBalancePaise: Math.max(0, availableAccount.cachedBalancePaise),
                 reservedBalancePaise: Math.max(0, reservedAccount.cachedBalancePaise),
                 frozenBalancePaise: Math.max(0, frozenAccount.cachedBalancePaise),
+                outstandingCommissionPaise: Math.max(0, commissionLiabilityAccount.cachedBalancePaise),
+                totalCommissionDeductedPaise: totalCommissionDeducted,
                 totalEarnedPaise: totalEarned,
                 lastReconciledAt: new Date(),
                 reconciliationStatus: 'RECONCILED',

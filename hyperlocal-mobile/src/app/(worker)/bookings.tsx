@@ -602,6 +602,22 @@ export default function WorkerBookingsScreen() {
                             <Text style={styles.detailText}>- ₹{commissionVal}</Text>
                           </>
                         ) : null}
+                        {item.cashCommissionSettlement ? (
+                          <>
+                            <Text style={styles.earningLabel}>Commission Deducted from Wallet</Text>
+                            <Text style={styles.detailText}>
+                              ₹{formatInrFromPaise(item.cashCommissionSettlement.commissionDeductedFromWalletPaise ?? 0)}
+                            </Text>
+                            {(item.cashCommissionSettlement.outstandingCommissionPaise ?? 0) > 0 ? (
+                              <>
+                                <Text style={[styles.earningLabel, { color: '#DC2626' }]}>Outstanding Company Commission</Text>
+                                <Text style={[styles.detailText, { color: '#DC2626' }]}>
+                                  ₹{formatInrFromPaise(item.cashCommissionSettlement.outstandingCommissionPaise)}
+                                </Text>
+                              </>
+                            ) : null}
+                          </>
+                        ) : null}
                         <Text style={styles.earningLabel}>Your Net Earning</Text>
                         <Text style={styles.priceText}>
                           {isCustomWork && !workerPayoutPaise ? 'Open Quote' : `₹${workerPayoutVal}`}

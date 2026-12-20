@@ -39,6 +39,8 @@ export function normalizeWalletDetailsResponse(payload) {
       reserved: Number(balances.reserved ?? balances.processing ?? 0),
       totalEarned: Number(balances.totalEarned ?? 0),
       totalWithdrawn: Number(balances.totalWithdrawn ?? 0),
+      outstandingCommission: Number(balances.outstandingCommission ?? 0),
+      totalCommissionDeducted: Number(balances.totalCommissionDeducted ?? 0),
     },
     history: Array.isArray(inner.history) ? inner.history.filter(Boolean) : [],
   };

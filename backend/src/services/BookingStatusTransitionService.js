@@ -218,11 +218,27 @@ export class BookingStatusTransitionService {
             booking.cancelledAt = now;
             booking.cancellationReason = reason || 'User cancellation';
             booking.cancelledBy = actor.userId;
+            if (booking.paymentMethod === 'CASH') {
+                await LedgerPostingService.postCashCommissionReversal(
+                    booking,
+                    booking.cancellationReason,
+                    actor,
+                    { ipAddress, userAgent, requestId }
+                );
+            }
         } else if (targetStatus === 'DISPUTED') {
             booking.escrowStatus = 'FROZEN';
         } else if (targetStatus === 'REFUNDED') {
             booking.paymentStatus = 'REFUNDED';
             booking.escrowStatus = 'REFUNDED';
+            if (booking.paymentMethod === 'CASH') {
+                await LedgerPostingService.postCashCommissionReversal(
+                    booking,
+                    reason || 'Refunded',
+                    actor,
+                    { ipAddress, userAgent, requestId }
+                );
+            }
         }
 
         syncLegacyBookingStatuses(booking);
