@@ -239,6 +239,92 @@ async function main() {
             assert.equal(failedItem.transferConfirmed, false);
             assert.equal(reversedItem.displayStatus, 'Reversed');
             assert.notEqual(reversedItem.displayStatus, 'Paid');
+
+            // Confirm-payment must reject FAILED and REVERSED payouts
+            const confirmFailed = await request(app)
+                .post(`/api/v1/admin/payouts/${failDoc._id}/confirm-payment`)
+                .set(authHeaderFor(admin))
+                .send({ utr: 'UTR-FAIL-ATTEMPT', confirmed: true });
+            assert.equal(confirmFailed.status, 409);
+            assert.equal(confirmFailed.body.errorCode, 'INVALID_PAYOUT_STATUS');
+
+            const confirmReversed = await request(app)
+                .post(`/api/v1/admin/payouts/${revDoc._id}/confirm-payment`)
+                .set(authHeaderFor(admin))
+                .send({ utr: 'UTR-REV-ATTEMPT', confirmed: true });
+            assert.equal(confirmReversed.status, 409);
+            assert.equal(confirmReversed.body.errorCode, 'INVALID_PAYOUT_STATUS');
+        });
+
+        await runTest('5. Admin confirm-payment validates UTR, authorization, duplicate confirmation, and updates both panels to Paid', async () => {
+            const { worker, account } = await createVerifiedWorkerWithFunds();
+            const pRes = await request(app)
+                .post('/api/v1/workers/payouts')
+                .set(authHeaderFor(worker))
+                .set('Idempotency-Key', `confirm-flow-${worker._id}`)
+                .send({ amountPaise: 5000, payoutAccountId: account._id.toString(), preferredMode: 'UPI', currency: 'INR' });
+            const payoutId = pRes.body.data._id;
+
+            // Mark paid without UTR -> Processed – Awaiting Payment Confirmation
+            const markRes = await request(app)
+                .post(`/api/v1/admin/payouts/${payoutId}/mark-paid`)
+                .set(authHeaderFor(admin))
+                .send({ paymentMethod: 'MANUAL' });
+            assert.equal(markRes.status, 200);
+            assert.equal(markRes.body.data.transferConfirmed, false);
+            assert.equal(markRes.body.data.displayStatus, 'Processed – Awaiting Payment Confirmation');
+
+            // Unauthorized worker rejected (403)
+            const unauthRes = await request(app)
+                .post(`/api/v1/admin/payouts/${payoutId}/confirm-payment`)
+                .set(authHeaderFor(worker))
+                .send({ utr: 'UTR99887766', confirmed: true });
+            assert.equal(unauthRes.status, 403);
+
+            // Missing confirmation checkbox rejected (400)
+            const noCheckRes = await request(app)
+                .post(`/api/v1/admin/payouts/${payoutId}/confirm-payment`)
+                .set(authHeaderFor(admin))
+                .send({ utr: 'UTR99887766', confirmed: false });
+            assert.equal(noCheckRes.status, 400);
+            assert.equal(noCheckRes.body.errorCode, 'CONFIRMATION_REQUIRED');
+
+            // Missing UTR rejected (400)
+            const noUtrRes = await request(app)
+                .post(`/api/v1/admin/payouts/${payoutId}/confirm-payment`)
+                .set(authHeaderFor(admin))
+                .send({ utr: '  ', confirmed: true });
+            assert.equal(noUtrRes.status, 400);
+            assert.equal(noUtrRes.body.errorCode, 'UTR_REQUIRED');
+
+            // Valid UTR confirmation succeeds (200) -> Paid
+            const okRes = await request(app)
+                .post(`/api/v1/admin/payouts/${payoutId}/confirm-payment`)
+                .set(authHeaderFor(admin))
+                .send({ utr: 'UTR99887766', confirmed: true });
+            assert.equal(okRes.status, 200);
+            assert.equal(okRes.body.data.transferConfirmed, true);
+            assert.ok(okRes.body.data.transferConfirmedAt);
+            assert.equal(okRes.body.data.utr, 'UTR99887766');
+            assert.equal(okRes.body.data.displayStatus, 'Paid');
+
+            // Duplicate confirmation rejected (409)
+            const dupRes = await request(app)
+                .post(`/api/v1/admin/payouts/${payoutId}/confirm-payment`)
+                .set(authHeaderFor(admin))
+                .send({ utr: 'UTR99887766', confirmed: true });
+            assert.equal(dupRes.status, 409);
+            assert.equal(dupRes.body.errorCode, 'PAYOUT_ALREADY_CONFIRMED');
+
+            // Worker & Admin endpoints both reflect Paid + UTR
+            const workerList = await request(app).get('/api/v1/workers/payouts').set(authHeaderFor(worker));
+            const adminList = await request(app).get('/api/v1/admin/payouts').set(authHeaderFor(admin));
+            const workerItem = workerList.body.data.find((p) => p._id === payoutId);
+            const adminItem = adminList.body.data.find((p) => p._id === payoutId);
+            assert.equal(workerItem.displayStatus, 'Paid');
+            assert.equal(workerItem.utr, 'UTR99887766');
+            assert.equal(adminItem.displayStatus, 'Paid');
+            assert.equal(adminItem.utr, 'UTR99887766');
         });
 
         console.log(`PAYOUT_STATUS_LIFECYCLE_TESTS_EXECUTED=${passed} PASSED=${passed} FAILED=0`);

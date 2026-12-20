@@ -19,7 +19,7 @@ import {
 import {
     listAdminPayoutAccounts, getAdminPayoutAccount, approveAdminPayoutAccount,
     rejectAdminPayoutAccount, revalidateAdminPayoutAccount, blockAdminPayoutAccount,
-    listAdminPayouts, getAdminPayout, approveAdminPayout, rejectAdminPayout, markAdminPayoutPaid,
+    listAdminPayouts, getAdminPayout, approveAdminPayout, rejectAdminPayout, markAdminPayoutPaid, confirmAdminPayoutPayment,
     processAdminPayout, cancelAdminPayout, reconcileAdminPayout,
     getAdminPayoutReconciliation, runAdminPayoutReconciliation, getAdminPayoutReconciliationIssues,
     repairAdminPayoutReconciliation,
@@ -120,6 +120,7 @@ router.get('/payouts/:id', requirePermission('payouts.read'), getAdminPayout);
 router.post('/payouts/:id/approve', requirePermission('payouts.approve'), approveAdminPayout);
 router.post('/payouts/:id/reject', requirePermission('payouts.approve'), rejectAdminPayout);
 router.post('/payouts/:id/mark-paid', requirePermission('payouts.process'), markAdminPayoutPaid);
+router.post('/payouts/:id/confirm-payment', requirePermission('payouts.process'), confirmAdminPayoutPayment);
 router.post('/payouts/:id/process', requirePermission('payouts.process'), processAdminPayout);
 router.post('/payouts/:id/cancel', requirePermission('payouts.process'), cancelAdminPayout);
 router.post('/payouts/:id/reconcile', requirePermission('payouts.reconcile'), reconcileAdminPayout);

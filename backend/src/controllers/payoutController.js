@@ -355,6 +355,123 @@ export const markAdminPayoutPaid = async (req, res, next) => {
     } catch (error) { next(error); }
 };
 
+export const confirmAdminPayoutPayment = async (req, res, next) => {
+    try {
+        const confirmed = req.body?.confirmed === true;
+        if (!confirmed) {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'CONFIRMATION_REQUIRED',
+                message: 'Payment confirmation checkbox must be checked.',
+            });
+        }
+        const rawUtr = typeof req.body?.utr === 'string' ? req.body.utr.trim() : '';
+        const rawTransferRef = typeof req.body?.transferReference === 'string' ? req.body.transferReference.trim() : '';
+        const transferReference = rawTransferRef || rawUtr;
+        if (!transferReference || transferReference.length < 4) {
+            return res.status(400).json({
+                success: false,
+                errorCode: 'UTR_REQUIRED',
+                message: 'A valid UTR or bank/UPI transfer reference (at least 4 characters) is required.',
+            });
+        }
+
+        const payoutRecord = await WorkerPayout.findById(req.params.id);
+        if (!payoutRecord) {
+            return res.status(404).json({ success: false, errorCode: 'PAYOUT_NOT_FOUND', message: 'Payout not found.' });
+        }
+        if (['FAILED', 'REVERSED', 'CANCELLED', 'REJECTED'].includes(payoutRecord.status)) {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'INVALID_PAYOUT_STATUS',
+                message: 'Failed, reversed, cancelled, or rejected payouts cannot be confirmed as paid.',
+            });
+        }
+        if (payoutRecord.status !== 'PROCESSED') {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'PAYOUT_NOT_PROCESSED',
+                message: 'Only processed payouts awaiting confirmation can be confirmed.',
+            });
+        }
+        if (payoutRecord.transferConfirmed) {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'PAYOUT_ALREADY_CONFIRMED',
+                message: 'This payout transfer has already been confirmed.',
+            });
+        }
+
+        const payoutAccount = await WorkerPayoutAccount.findById(payoutRecord.payoutAccountId);
+        if (!payoutAccount) {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'PAYOUT_ACCOUNT_NOT_FOUND',
+                message: 'The payout account associated with this payout was not found.',
+            });
+        }
+        if (payoutAccount.workerId.toString() !== payoutRecord.workerId.toString()) {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'PAYOUT_ACCOUNT_NOT_OWNED',
+                message: 'The payout account is not owned by the payout worker.',
+            });
+        }
+        if (payoutAccount.status !== 'ACTIVE' || payoutAccount.verificationStatus !== 'VERIFIED' || payoutAccount.validationStatus !== 'VALID') {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'PAYOUT_ACCOUNT_NOT_VERIFIED',
+                message: 'Payout account must be active, verified, and valid.',
+            });
+        }
+
+        const now = new Date();
+        const updated = await WorkerPayout.findOneAndUpdate(
+            {
+                _id: payoutRecord._id,
+                status: 'PROCESSED',
+                transferConfirmed: { $ne: true },
+            },
+            {
+                $set: {
+                    transferConfirmed: true,
+                    transferConfirmedAt: now,
+                    utr: transferReference,
+                    transferReference,
+                    statusDetailsSafe: `Transfer confirmed (Ref/UTR: ${transferReference})`,
+                },
+            },
+            { new: true }
+        );
+        if (!updated) {
+            return res.status(409).json({
+                success: false,
+                errorCode: 'PAYOUT_ALREADY_CONFIRMED',
+                message: 'This payout transfer has already been confirmed.',
+            });
+        }
+
+        await AuditLog.create({
+            actor: req.user.userId,
+            action: 'PAYOUT_TRANSFER_CONFIRMED',
+            resourceType: 'WorkerPayout',
+            resourceId: updated._id.toString(),
+            beforeSnapshot: { status: payoutRecord.status, transferConfirmed: false },
+            afterSnapshot: { status: updated.status, transferConfirmed: true, transferConfirmedAt: now, utr: transferReference },
+            requestId: req.requestId,
+        });
+        await Notification.create({
+            recipientId: updated.workerId,
+            title: 'Payout Paid',
+            message: `Your payout ${updated.payoutNumber} has been paid (UTR/Ref: ${transferReference}).`,
+            type: 'SUCCESS',
+            idempotencyKey: `payout-transfer-confirmed-${updated._id}`,
+        });
+
+        res.status(200).json({ success: true, data: toSafePayoutDto(updated) });
+    } catch (error) { next(error); }
+};
+
 export const processAdminPayout = async (req, res, next) => {
     try {
         const payout = await WorkerPayout.findById(req.params.id);

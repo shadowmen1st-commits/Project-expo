@@ -123,6 +123,7 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
     const [payoutActionModal, setPayoutActionModal] = useState(null);
     const [payoutReason, setPayoutReason] = useState('');
     const [payoutTransferRef, setPayoutTransferRef] = useState('');
+    const [payoutConfirmChecked, setPayoutConfirmChecked] = useState(false);
     const [payoutAccountActionModal, setPayoutAccountActionModal] = useState(null);
     const [payoutAccountReason, setPayoutAccountReason] = useState('');
     const [payoutStatusFilter, setPayoutStatusFilter] = useState('PENDING');
@@ -707,17 +708,22 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                 const ref = payoutTransferRef.trim();
                 body = { paymentMethod: 'MANUAL', ...(ref ? { transferReference: ref, utr: ref } : {}) };
             }
+            if (action === 'confirm-payment') {
+                const ref = payoutTransferRef.trim();
+                body = { transferReference: ref, utr: ref, confirmed: payoutConfirmChecked };
+            }
             const res = await api.post(`/admin/payouts/${txnId}/${action}`, body);
             if (res.data.success) {
                 setSuccess(`Payout action completed: ${action}.`);
                 setPayoutActionModal(null);
                 setPayoutReason('');
                 setPayoutTransferRef('');
+                setPayoutConfirmChecked(false);
                 fetchPayoutsList();
                 fetchAnalytics();
             }
         } catch (err) {
-            setError('Failed to process payout.');
+            setError(err.response?.data?.message || 'Failed to process payout.');
         }
     };
 
@@ -1849,7 +1855,17 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                                     <div className="flex justify-end gap-2">
                                                         {['REQUESTED', 'UNDER_REVIEW', 'PENDING'].includes(req.status) && <button onClick={() => handleProcessPayout(req._id, 'approve')} className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Approve</button>}
                                                         {['REQUESTED', 'UNDER_REVIEW', 'PENDING', 'APPROVED', 'RESERVED'].includes(req.status) && <button onClick={() => { setPayoutReason(''); setPayoutActionModal({ payoutId: req._id, action: 'reject' }); }} className="bg-[#DC2626] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer">Reject</button>}
-                                                        {['APPROVED', 'RESERVED'].includes(req.status) && <button disabled={!accountEligible} title={accountEligible ? 'Mark this payout paid' : 'Associated payout account is pending, invalid, inactive, or mismatched'} onClick={() => { setPayoutTransferRef(''); setPayoutActionModal({ payoutId: req._id, action: 'mark-paid' }); }} className="bg-[#EAB308] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Mark Paid</button>}
+                                                        {['APPROVED', 'RESERVED'].includes(req.status) && <button disabled={!accountEligible} title={accountEligible ? 'Mark this payout paid' : 'Associated payout account is pending, invalid, inactive, or mismatched'} onClick={() => { setPayoutTransferRef(''); setPayoutConfirmChecked(false); setPayoutActionModal({ payoutId: req._id, action: 'mark-paid' }); }} className="bg-[#EAB308] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">Mark Paid</button>}
+                                                        {req.status === 'PROCESSED' && !req.transferConfirmed && (
+                                                            <button
+                                                                disabled={!accountEligible}
+                                                                title={accountEligible ? 'Confirm bank/UPI transfer with UTR' : 'Associated payout account is pending, invalid, inactive, or mismatched'}
+                                                                onClick={() => { setPayoutTransferRef(''); setPayoutConfirmChecked(false); setPayoutActionModal({ payoutId: req._id, action: 'confirm-payment' }); }}
+                                                                className="bg-[#16A34A] text-white font-bold text-[10px] px-3 py-1.5 rounded-lg cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                                            >
+                                                                Confirm Payment / Mark as Paid
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 </div>
                                             );
@@ -2158,7 +2174,11 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm px-4">
                     <div className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-7 border border-[#E7E0D8]">
                         <h2 className="font-extrabold text-[#1C1917] text-base mb-4">
-                            {payoutActionModal.action === 'reject' ? 'Reject Payout' : 'Mark Payout as Paid'}
+                            {payoutActionModal.action === 'reject'
+                                ? 'Reject Payout'
+                                : payoutActionModal.action === 'confirm-payment'
+                                    ? 'Confirm Payment / Mark as Paid'
+                                    : 'Mark Payout as Paid'}
                         </h2>
                         {payoutActionModal.action === 'reject' ? (
                             <input
@@ -2168,6 +2188,28 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                                 placeholder="Rejection reason (required)"
                                 className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm mb-5"
                             />
+                        ) : payoutActionModal.action === 'confirm-payment' ? (
+                            <>
+                                <p className="text-sm text-[#78716C] mb-3">
+                                    Enter the verified UTR / Bank Transfer Reference to mark this payout as Paid.
+                                </p>
+                                <input
+                                    autoFocus
+                                    value={payoutTransferRef}
+                                    onChange={(e) => setPayoutTransferRef(e.target.value)}
+                                    placeholder="UTR / Bank Transfer Reference (required)"
+                                    className="w-full bg-[#FAF6F0] border border-[#E7E0D8] rounded-xl py-2 px-3 text-sm mb-3"
+                                />
+                                <label className="flex items-start gap-2 text-xs text-[#44403C] mb-5 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={payoutConfirmChecked}
+                                        onChange={(e) => setPayoutConfirmChecked(e.target.checked)}
+                                        className="mt-0.5"
+                                    />
+                                    <span>I confirm that the bank/UPI transfer has been completed and the UTR/reference is accurate.</span>
+                                </label>
+                            </>
                         ) : (
                             <>
                                 <p className="text-sm text-[#78716C] mb-3">
@@ -2185,7 +2227,13 @@ export const AdminDashboard = ({ initialSection = 'analytics' }) => {
                         <div className="flex gap-3">
                             <button onClick={() => setPayoutActionModal(null)} className="flex-1 bg-[#FAF6F0] border border-[#E7E0D8] text-[#44403C] font-bold text-xs py-2.5 rounded-xl">Cancel</button>
                             <button
-                                disabled={payoutActionModal.action === 'reject' ? payoutReason.trim().length < 3 : false}
+                                disabled={
+                                    payoutActionModal.action === 'reject'
+                                        ? payoutReason.trim().length < 3
+                                        : payoutActionModal.action === 'confirm-payment'
+                                            ? (payoutTransferRef.trim().length < 4 || !payoutConfirmChecked)
+                                            : false
+                                }
                                 onClick={() => handleProcessPayout(payoutActionModal.payoutId, payoutActionModal.action)}
                                 className="flex-1 bg-[#EAB308] text-white font-bold text-xs py-2.5 rounded-xl disabled:opacity-50"
                             >
