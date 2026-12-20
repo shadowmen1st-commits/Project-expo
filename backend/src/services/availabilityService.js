@@ -4,7 +4,12 @@ import Booking from '../models/Booking.js';
 import ServiceCategory from '../models/ServiceCategory.js';
 import User from '../models/User.js';
 import PricingService from './PricingService.js';
-import { PLATFORM_SERVICE_AREA } from '../config/serviceArea.js';
+import {
+    PLATFORM_SERVICE_AREA,
+    getServiceAreaMode,
+    isValidLatLng,
+    calculateDistanceKm as calculatePlatformDistanceKm,
+} from '../config/serviceArea.js';
 import {
     getAvailabilityBlockingBookingQuery,
     getCanonicalBookingStatus,
@@ -245,19 +250,21 @@ export class AvailabilityService {
 
         if (serviceLocation) {
             const serviceAreaDiagnostic = this.getServiceAreaDiagnostic(workerProfile, serviceLocation);
-            console.info('[WORKER_AVAILABILITY_DIAGNOSTIC]', {
-                workerId: String(resolvedWorkerUserId),
-                operatingLatitude: serviceAreaDiagnostic.workerLatitude,
-                operatingLongitude: serviceAreaDiagnostic.workerLongitude,
-                customerLatitude: serviceAreaDiagnostic.customerLatitude,
-                customerLongitude: serviceAreaDiagnostic.customerLongitude,
-                distanceKm: serviceAreaDiagnostic.distanceKm,
-                configuredWorkerRadiusKm: serviceAreaDiagnostic.workerRadiusKm,
-                globalServiceRadiusKm: PLATFORM_SERVICE_AREA.radiusKm,
-                serviceAreaValidationResult: serviceAreaDiagnostic.valid ? 'IN_SERVICE_AREA' : 'OUT_OF_SERVICE_AREA',
-                instantAvailabilityResult: serviceAreaDiagnostic.valid ? 'PENDING_OTHER_CHECKS' : 'WORKER_OUT_OF_SERVICE_AREA',
-            });
             if (!serviceAreaDiagnostic.valid) {
+                console.warn('[WORKER_AVAILABILITY_DIAGNOSTIC]', {
+                    workerId: String(resolvedWorkerUserId),
+                    serviceAreaMode: serviceAreaDiagnostic.mode,
+                    configuredServiceCenter: serviceAreaDiagnostic.configuredServiceCenter,
+                    customerLatitude: serviceAreaDiagnostic.customerLatitude,
+                    customerLongitude: serviceAreaDiagnostic.customerLongitude,
+                    distanceKm: serviceAreaDiagnostic.distanceKm,
+                    configuredRadiusKm: serviceAreaDiagnostic.allowedRadiusKm,
+                    workerLatitude: serviceAreaDiagnostic.workerLatitude,
+                    workerLongitude: serviceAreaDiagnostic.workerLongitude,
+                    workerRadiusKm: serviceAreaDiagnostic.workerRadiusKm,
+                    rejectionReason: serviceAreaDiagnostic.rejectionReason,
+                    instantAvailabilityResult: 'WORKER_OUT_OF_SERVICE_AREA',
+                });
                 const error = new Error('Worker does not serve the selected service location.');
                 error.statusCode = 409;
                 error.errorCode = 'WORKER_OUT_OF_SERVICE_AREA';
@@ -568,17 +575,19 @@ export class AvailabilityService {
             unavailableReason = 'SERVICE_LOCATION_REQUIRED';
         }
 
-        if (serviceAreaDiagnostic) {
-            console.info('[WORKER_AVAILABILITY_DIAGNOSTIC]', {
+        if (serviceAreaDiagnostic && !serviceAreaDiagnostic.valid) {
+            console.warn('[WORKER_AVAILABILITY_DIAGNOSTIC]', {
                 workerId: String(resolvedWorkerUserId),
-                operatingLatitude: serviceAreaDiagnostic.workerLatitude,
-                operatingLongitude: serviceAreaDiagnostic.workerLongitude,
+                serviceAreaMode: serviceAreaDiagnostic.mode,
+                configuredServiceCenter: serviceAreaDiagnostic.configuredServiceCenter,
                 customerLatitude: serviceAreaDiagnostic.customerLatitude,
                 customerLongitude: serviceAreaDiagnostic.customerLongitude,
                 distanceKm: serviceAreaDiagnostic.distanceKm,
-                configuredWorkerRadiusKm: serviceAreaDiagnostic.workerRadiusKm,
-                globalServiceRadiusKm: PLATFORM_SERVICE_AREA.radiusKm,
-                serviceAreaValidationResult: serviceAreaDiagnostic.valid ? 'IN_SERVICE_AREA' : 'OUT_OF_SERVICE_AREA',
+                configuredRadiusKm: serviceAreaDiagnostic.allowedRadiusKm,
+                workerLatitude: serviceAreaDiagnostic.workerLatitude,
+                workerLongitude: serviceAreaDiagnostic.workerLongitude,
+                workerRadiusKm: serviceAreaDiagnostic.workerRadiusKm,
+                rejectionReason: serviceAreaDiagnostic.rejectionReason,
                 scheduleAvailabilityResult: unavailableReason || null,
             });
         }
@@ -828,26 +837,96 @@ export class AvailabilityService {
     static getServiceAreaDiagnostic(workerProfile, serviceLocation = {}) {
         const [workerLongitude, workerLatitude] = workerProfile.location?.coordinates || [];
         const { latitude, longitude } = serviceLocation;
-        if (
-            isValidCoordinate(latitude, longitude) &&
-            isValidCoordinate(workerLatitude, workerLongitude)
-        ) {
-            const workerRadiusKm = Number.isFinite(workerProfile.serviceRadiusKm)
-                ? workerProfile.serviceRadiusKm
-                : Number.isFinite(workerProfile.workRadiusKm)
-                    ? workerProfile.workRadiusKm
-                    : 10;
-            const distanceKm = calculateDistanceKm(workerLatitude, workerLongitude, latitude, longitude);
-            const allowedRadiusKm = Math.min(workerRadiusKm, PLATFORM_SERVICE_AREA.radiusKm);
+        const mode = getServiceAreaMode();
+        const configuredRadiusKm = PLATFORM_SERVICE_AREA.radiusKm;
+        const configuredServiceCenter = {
+            name: PLATFORM_SERVICE_AREA.name,
+            latitude: PLATFORM_SERVICE_AREA.latitude,
+            longitude: PLATFORM_SERVICE_AREA.longitude,
+        };
+        const workerRadiusKm = Number.isFinite(workerProfile.serviceRadiusKm)
+            ? workerProfile.serviceRadiusKm
+            : Number.isFinite(workerProfile.workRadiusKm)
+                ? workerProfile.workRadiusKm
+                : configuredRadiusKm;
+        const hasCustomerCoords = isValidLatLng(latitude, longitude);
+        const hasWorkerCoords = isValidLatLng(workerLatitude, workerLongitude);
+
+        if (mode === 'CUSTOMER_CENTERED') {
+            if (hasCustomerCoords && hasWorkerCoords) {
+                const distanceKm = calculatePlatformDistanceKm(
+                    Number(workerLatitude),
+                    Number(workerLongitude),
+                    Number(latitude),
+                    Number(longitude)
+                );
+                const valid = distanceKm <= configuredRadiusKm;
+                return {
+                    valid,
+                    mode,
+                    configuredServiceCenter,
+                    workerLatitude: Number(workerLatitude),
+                    workerLongitude: Number(workerLongitude),
+                    customerLatitude: Number(latitude),
+                    customerLongitude: Number(longitude),
+                    distanceKm: Number(distanceKm.toFixed(3)),
+                    workerRadiusKm,
+                    allowedRadiusKm: configuredRadiusKm,
+                    rejectionReason: valid ? null : 'OUT_OF_CUSTOMER_CENTERED_RADIUS',
+                };
+            }
             return {
-                valid: distanceKm <= allowedRadiusKm,
-                workerLatitude,
-                workerLongitude,
-                customerLatitude: latitude,
-                customerLongitude: longitude,
+                valid: false,
+                mode,
+                configuredServiceCenter,
+                workerLatitude: hasWorkerCoords ? Number(workerLatitude) : null,
+                workerLongitude: hasWorkerCoords ? Number(workerLongitude) : null,
+                customerLatitude: hasCustomerCoords ? Number(latitude) : null,
+                customerLongitude: hasCustomerCoords ? Number(longitude) : null,
+                distanceKm: null,
+                workerRadiusKm,
+                allowedRadiusKm: configuredRadiusKm,
+                rejectionReason: !hasCustomerCoords ? 'INVALID_OR_MISSING_CUSTOMER_COORDINATES' : 'WORKER_LOCATION_UNAVAILABLE',
+            };
+        }
+
+        // FIXED_CENTER mode: authoritative 40 KM platform coverage from Rajouri Garden, New Delhi.
+        if (hasCustomerCoords) {
+            const distanceKm = calculatePlatformDistanceKm(
+                PLATFORM_SERVICE_AREA.latitude,
+                PLATFORM_SERVICE_AREA.longitude,
+                Number(latitude),
+                Number(longitude)
+            );
+            const valid = distanceKm <= configuredRadiusKm;
+            return {
+                valid,
+                mode,
+                configuredServiceCenter,
+                workerLatitude: hasWorkerCoords ? Number(workerLatitude) : null,
+                workerLongitude: hasWorkerCoords ? Number(workerLongitude) : null,
+                customerLatitude: Number(latitude),
+                customerLongitude: Number(longitude),
                 distanceKm: Number(distanceKm.toFixed(3)),
                 workerRadiusKm,
-                allowedRadiusKm,
+                allowedRadiusKm: configuredRadiusKm,
+                rejectionReason: valid ? null : 'OUT_OF_PLATFORM_SERVICE_AREA',
+            };
+        }
+
+        if (latitude !== undefined || longitude !== undefined) {
+            return {
+                valid: false,
+                mode,
+                configuredServiceCenter,
+                workerLatitude: hasWorkerCoords ? Number(workerLatitude) : null,
+                workerLongitude: hasWorkerCoords ? Number(workerLongitude) : null,
+                customerLatitude: Number.isFinite(Number(latitude)) ? Number(latitude) : null,
+                customerLongitude: Number.isFinite(Number(longitude)) ? Number(longitude) : null,
+                distanceKm: null,
+                workerRadiusKm,
+                allowedRadiusKm: configuredRadiusKm,
+                rejectionReason: 'INVALID_CUSTOMER_COORDINATES',
             };
         }
 
@@ -860,19 +939,19 @@ export class AvailabilityService {
             (!normalizeText(workerProfile.state) ||
                 !normalizeText(serviceLocation.state) ||
                 normalizeText(workerProfile.state) === normalizeText(serviceLocation.state));
+        const valid = Boolean(postalCodeMatches || cityMatches);
         return {
-            valid: Boolean(postalCodeMatches || cityMatches),
-            workerLatitude: Number.isFinite(workerLatitude) ? workerLatitude : null,
-            workerLongitude: Number.isFinite(workerLongitude) ? workerLongitude : null,
-            customerLatitude: Number.isFinite(latitude) ? latitude : null,
-            customerLongitude: Number.isFinite(longitude) ? longitude : null,
+            valid,
+            mode,
+            configuredServiceCenter,
+            workerLatitude: hasWorkerCoords ? Number(workerLatitude) : null,
+            workerLongitude: hasWorkerCoords ? Number(workerLongitude) : null,
+            customerLatitude: null,
+            customerLongitude: null,
             distanceKm: null,
-            workerRadiusKm: Number.isFinite(workerProfile.serviceRadiusKm)
-                ? workerProfile.serviceRadiusKm
-                : Number.isFinite(workerProfile.workRadiusKm)
-                    ? workerProfile.workRadiusKm
-                    : 10,
-            allowedRadiusKm: PLATFORM_SERVICE_AREA.radiusKm,
+            workerRadiusKm,
+            allowedRadiusKm: configuredRadiusKm,
+            rejectionReason: valid ? null : 'CUSTOMER_LOCATION_OUTSIDE_CITY_OR_POSTAL_CODE',
         };
     }
 

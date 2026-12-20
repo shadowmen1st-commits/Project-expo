@@ -65,7 +65,7 @@ const workerProfileSchema = new Schema(
         dailyRate: { type: Number, required: true, default: 0 }, // in paise
         minimumBookingDuration: { type: Number, default: 1 }, // hours or days
         bufferMinutes: { type: Number, default: 30 },
-        serviceRadiusKm: { type: Number, default: 10 },
+        serviceRadiusKm: { type: Number, default: 40 },
         workRadiusKm: { type: Number, default: 10 },
         bookingAvailabilityLockToken: { type: String, select: false },
         bookingAvailabilityLockUntil: { type: Date, select: false },

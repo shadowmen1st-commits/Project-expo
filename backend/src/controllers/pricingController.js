@@ -146,6 +146,14 @@ export const createPriceQuote = async (req, res, next) => {
             return;
         }
         if (error.statusCode) {
+            console.warn('[QUOTE_REJECTION_DIAGNOSTIC]', {
+                workerId: String(req.body?.workerId || ''),
+                bookingType: req.body?.bookingType || 'SCHEDULED',
+                customerLatitude: req.body?.serviceLocation?.latitude ?? null,
+                customerLongitude: req.body?.serviceLocation?.longitude ?? null,
+                errorCode: error.errorCode || 'QUOTE_CALCULATION_FAILED',
+                reason: error.message,
+            });
             res.status(error.statusCode).json({
                 success: false,
                 statusCode: error.statusCode,
