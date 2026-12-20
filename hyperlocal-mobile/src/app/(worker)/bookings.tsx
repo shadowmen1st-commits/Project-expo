@@ -584,12 +584,6 @@ export default function WorkerBookingsScreen() {
                       <>
                         <Text style={styles.earningLabel}>Base Service Amount</Text>
                         <Text style={styles.detailText}>₹{formatInrFromPaise(amountBreakdown.baseAmountPaise)}</Text>
-                        {amountBreakdown.platformFeePaise > 0 ? (
-                          <>
-                            <Text style={styles.earningLabel}>Platform Fee</Text>
-                            <Text style={styles.detailText}>+ ₹{formatInrFromPaise(amountBreakdown.platformFeePaise)}</Text>
-                          </>
-                        ) : null}
                         {amountBreakdown.discountAmountPaise > 0 ? (
                           <>
                             <Text style={styles.earningLabel}>Discount</Text>

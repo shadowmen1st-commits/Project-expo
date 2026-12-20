@@ -488,12 +488,6 @@ export default function BookingDetailsScreen() {
             </View>
           )}
 
-          {booking.platformFee != null && (
-            <View style={styles.priceRow}>
-              <Text style={styles.priceLabel}>Platform Fee</Text>
-              <Text style={styles.priceVal}>₹{formatBookingAmount(booking.platformFee)}</Text>
-            </View>
-          )}
 
           <View style={styles.priceRow}>
             <Text style={styles.priceLabel}>Payment Method</Text>

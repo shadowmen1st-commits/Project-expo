@@ -1421,20 +1421,10 @@ export const CustomerHome = () => {
                                                             <span>Base Amount:</span>
                                                             <span>₹{baseVal.toFixed(2)}</span>
                                                         </div>
-                                                        <div className="flex justify-between">
-                                                            <span>Platform Fee:</span>
-                                                            <span>₹{feeVal.toFixed(2)}</span>
-                                                        </div>
                                                         {discountVal > 0 && (
                                                             <div className="flex justify-between text-[#16A34A]">
                                                                 <span>Discount:</span>
                                                                 <span>-₹{discountVal.toFixed(2)}</span>
-                                                            </div>
-                                                        )}
-                                                        {taxVal > 0 && (
-                                                            <div className="flex justify-between">
-                                                                <span>GST (18%):</span>
-                                                                <span>₹{taxVal.toFixed(2)}</span>
                                                             </div>
                                                         )}
                                                         <div className="flex justify-between font-extrabold text-[#F97316] text-xs pt-1 border-t border-[#FEF3C7]">

@@ -21,6 +21,7 @@ import WorkerProfile from '../src/models/WorkerProfile.js';
 import ServiceSubcategory from '../src/models/ServiceSubcategory.js';
 import Booking from '../src/models/Booking.js';
 import PaymentOrder from '../src/models/PaymentOrder.js';
+import PlatformPricingConfig from '../src/models/PlatformPricingConfig.js';
 import { setRazorpayInstance, resetRazorpayInstance } from '../src/services/payments/RazorpayProvider.js';
 
 let passed = 0;
@@ -255,6 +256,71 @@ const run = async () => {
             } finally {
                 resetRazorpayInstance();
             }
+        });
+
+        await test('Without PlatformPricingConfig, ₹10/hr x 1hr = ₹10 and ₹100/hr x 2hr = ₹200 customer payable', async () => {
+            await PlatformPricingConfig.deleteMany({});
+            const tenSub = await ServiceSubcategory.create({
+                categoryId: cat._id,
+                name: 'Ten Rupee Hourly',
+                normalizedName: 'ten rupee hourly',
+                slug: 'ten-rupee-hourly',
+                basePrice: 10,
+                pricingType: 'HOURLY',
+                currency: 'INR',
+                minimumDuration: 1,
+                status: 'ACTIVE',
+                isActive: true,
+            });
+            const hundredSub = await ServiceSubcategory.create({
+                categoryId: cat._id,
+                name: 'Hundred Rupee Hourly',
+                normalizedName: 'hundred rupee hourly',
+                slug: 'hundred-rupee-hourly',
+                basePrice: 100,
+                pricingType: 'HOURLY',
+                currency: 'INR',
+                minimumDuration: 1,
+                status: 'ACTIVE',
+                isActive: true,
+            });
+            await WorkerProfile.updateOne(
+                { userId: worker._id },
+                { $addToSet: { serviceSubcategoryIds: { $each: [tenSub._id, hundredSub._id] } } }
+            );
+
+            const q10 = await request(app)
+                .post('/api/v1/pricing/quote')
+                .set(customerAuth)
+                .send({
+                    workerId: String(worker._id),
+                    serviceCategoryId: String(cat._id),
+                    subcategoryId: String(tenSub._id),
+                    scheduledStart: basePayload(tenSub._id, 1, 10).scheduledStart,
+                    scheduledEnd: basePayload(tenSub._id, 1, 10).scheduledEnd,
+                    pricingType: 'HOURLY',
+                    bookingType: 'SCHEDULED',
+                });
+            assert.equal(q10.status, 201, JSON.stringify(q10.body));
+            assert.equal(q10.body.breakdown.baseAmountPaise, 1000);
+            assert.equal(q10.body.breakdown.platformFeePaise, 0);
+            assert.equal(q10.body.breakdown.taxAmountPaise, 0);
+            assert.equal(q10.body.breakdown.totalAmountPaise, 1000);
+
+            const q200 = await request(app)
+                .post('/api/v1/pricing/quote')
+                .set(customerAuth)
+                .send({
+                    workerId: String(worker._id),
+                    serviceCategoryId: String(cat._id),
+                    subcategoryId: String(hundredSub._id),
+                    scheduledStart: basePayload(hundredSub._id, 2, 11).scheduledStart,
+                    scheduledEnd: basePayload(hundredSub._id, 2, 11).scheduledEnd,
+                    pricingType: 'HOURLY',
+                    bookingType: 'SCHEDULED',
+                });
+            assert.equal(q200.status, 201, JSON.stringify(q200.body));
+            assert.equal(q200.body.breakdown.totalAmountPaise, 20000);
         });
 
         console.log(`SUBCATEGORY_PRICING_TESTS_EXECUTED=${executed} PASSED=${passed} FAILED=${executed - passed}`);

@@ -9,12 +9,12 @@ const platformPricingConfigSchema = new Schema(
             default: 'FIXED',
         },
         customerPlatformFeeBps: { type: Number, default: 0, min: 0, max: 10000 },
-        customerPlatformFeeFixedPaise: { type: Number, default: 5000, min: 0 }, // ₹50.00
+        customerPlatformFeeFixedPaise: { type: Number, default: 0, min: 0 },
         minimumPlatformFeePaise: { type: Number, default: 0, min: 0 },
         maximumPlatformFeePaise: { type: Number, min: 0 },
         
-        taxEnabled: { type: Boolean, default: true },
-        taxRateBps: { type: Number, default: 1800, min: 0, max: 10000 }, // 18% GST
+        taxEnabled: { type: Boolean, default: false },
+        taxRateBps: { type: Number, default: 0, min: 0, max: 10000 },
         taxApplicationMode: {
             type: String,
             enum: ['EXCLUSIVE', 'INCLUSIVE'],

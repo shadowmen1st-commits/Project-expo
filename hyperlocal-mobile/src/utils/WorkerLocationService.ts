@@ -146,22 +146,24 @@ export const WorkerLocationService = {
         return true;
       }
 
-      // 4. Start background updates with Android foreground notification
-      try {
-        await Location.startLocationUpdatesAsync(WORKER_BACKGROUND_LOCATION_TASK, {
-          accuracy: Location.Accuracy.Balanced,
-          timeInterval: 5000,
-          distanceInterval: 10,
-          deferredUpdatesInterval: 5000,
-          showsBackgroundLocationIndicator: true,
-          foregroundService: {
-            notificationTitle: 'SHADOWMEN - Live Service Active',
-            notificationBody: 'Sharing location for your active customer booking.',
-            notificationColor: '#EA580C',
-          },
-        });
-      } catch (startErr: any) {
-        console.warn('[WorkerLocationService] Background updates failed to start:', startErr?.message);
+      // 4. Start background updates with Android foreground notification (native only)
+      if (Platform.OS !== 'web') {
+        try {
+          await Location.startLocationUpdatesAsync(WORKER_BACKGROUND_LOCATION_TASK, {
+            accuracy: Location.Accuracy.Balanced,
+            timeInterval: 5000,
+            distanceInterval: 10,
+            deferredUpdatesInterval: 5000,
+            showsBackgroundLocationIndicator: true,
+            foregroundService: {
+              notificationTitle: 'SHADOWMEN - Live Service Active',
+              notificationBody: 'Sharing location for your active customer booking.',
+              notificationColor: '#EA580C',
+            },
+          });
+        } catch (startErr: any) {
+          console.warn('[WorkerLocationService] Background updates failed to start:', startErr?.message);
+        }
       }
 
       // 5. Send immediate initial position ping safely

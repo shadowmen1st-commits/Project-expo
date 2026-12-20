@@ -98,9 +98,9 @@ export class PricingService {
                 currency: 'INR',
                 customerPlatformFeeType: 'FIXED',
                 customerPlatformFeeBps: 0,
-                customerPlatformFeeFixedPaise: 5000, // ₹50
-                taxEnabled: true,
-                taxRateBps: 1800, // 18% GST
+                customerPlatformFeeFixedPaise: 0,
+                taxEnabled: false,
+                taxRateBps: 0,
                 taxApplicationMode: 'EXCLUSIVE',
                 defaultMinimumBookingAmountPaise: 0,
                 quoteValiditySeconds: 900,

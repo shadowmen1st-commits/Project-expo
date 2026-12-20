@@ -2393,18 +2393,6 @@ export default function CreateBookingScreen() {
                   <Text style={styles.priceValue}>{hasServerPrice ? `₹${basePrice?.toFixed(2)}` : 'Calculating...'}</Text>
                 </View>
 
-                <View style={styles.priceRow}>
-                  <Text style={styles.priceLabel}>Platform & Safety Fee</Text>
-                  <Text style={styles.priceValue}>{hasServerPrice ? `₹${platformFee?.toFixed(2)}` : '—'}</Text>
-                </View>
-
-                {hasServerPrice && taxAmount! > 0 ? (
-                  <View style={styles.priceRow}>
-                    <Text style={styles.priceLabel}>Taxes</Text>
-                    <Text style={styles.priceValue}>₹{taxAmount?.toFixed(2)}</Text>
-                  </View>
-                ) : null}
-
                 {hasServerPrice && discountAmount! > 0 ? (
                   <View style={styles.priceRow}>
                     <Text style={styles.priceLabel}>Discount</Text>
