@@ -2,7 +2,12 @@ import crypto from 'crypto';
 
 const unsafe = new Set(['POST','PUT','PATCH','DELETE']);
 const cookieAuth = req => /(?:^|;\s*)(?:access_token|refreshToken)=/.test(String(req.headers.cookie || ''));
-const LOCAL_DEV_ORIGINS = new Set(['http://localhost:3000', 'http://127.0.0.1:3000']);
+const LOCAL_DEV_ORIGINS = new Set([
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:8081',
+  'http://127.0.0.1:8081',
+]);
 
 export const isTrustedLocalDevProxy = (req, candidateOrigin) => {
   const configured = String(process.env.LOCAL_DEV_PROXY_TOKEN || '');
