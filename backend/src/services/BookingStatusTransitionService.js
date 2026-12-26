@@ -1,6 +1,7 @@
 import Booking from '../models/Booking.js';
 import AuditLog from '../models/AuditLog.js';
 import Notification from '../models/Notification.js';
+import BookingNotificationService from './notifications/BookingNotificationService.js';
 import WorkerProfile from '../models/WorkerProfile.js';
 import AvailabilityService from './availabilityService.js';
 import { recordTransaction } from './ledger.js';
@@ -291,15 +292,68 @@ export class BookingStatusTransitionService {
             requestId,
         }).save();
 
-        // 6. Send Notifications
+        // 6. Send Notifications (In-App + FCM Push)
         const notificationRecipient = isCustomer ? booking.workerId : booking.customerId;
-        await new Notification({
-            recipientId: notificationRecipient,
+        const recipientRole = isCustomer ? 'WORKER' : 'CUSTOMER';
+        const serviceName = booking.pricingSnapshot?.subcategoryName || booking.pricingSnapshot?.serviceName || 'Service';
+        const transitionMessages = {
+            ACCEPTED: {
+                title: 'Worker Accepted Booking',
+                message: `Your ${serviceName} booking (${booking.bookingNumber}) has been accepted and confirmed.`,
+            },
+            CONFIRMED: {
+                title: 'Booking Confirmed',
+                message: `Your ${serviceName} booking (${booking.bookingNumber}) is confirmed.`,
+            },
+            WORKER_EN_ROUTE: {
+                title: 'Professional On The Way',
+                message: `Your professional is on the way for ${serviceName} (${booking.bookingNumber}).`,
+            },
+            STARTED: {
+                title: 'Work Started',
+                message: `Work has started for ${serviceName} (${booking.bookingNumber}).`,
+            },
+            COMPLETION_REQUESTED: {
+                title: 'Booking Update: COMPLETION_REQUESTED',
+                message: `Work is completed for ${serviceName} (${booking.bookingNumber}). Please review and confirm.`,
+            },
+            COMPLETED: {
+                title: 'Booking Completed',
+                message: `Customer confirmed completion for ${serviceName} (${booking.bookingNumber}).`,
+            },
+            CANCELLED: {
+                title: 'Booking Cancelled',
+                message: `Booking ${booking.bookingNumber} (${serviceName}) was cancelled.`,
+            },
+            REJECTED: {
+                title: 'Booking Declined',
+                message: `Booking ${booking.bookingNumber} (${serviceName}) was declined by the worker.`,
+            },
+        };
+        const msgMeta = transitionMessages[targetStatus] || {
             title: `Booking Update: ${targetStatus}`,
             message: `Booking ${booking.bookingNumber} status updated to ${booking.bookingStatus}.`,
-            type: targetStatus === 'CANCELLED' || targetStatus === 'REJECTED' ? 'WARNING' : 'SUCCESS',
-            bookingId: booking._id,
-        }).save();
+        };
+
+        if (notificationRecipient) {
+            try {
+                await BookingNotificationService.notifyUser({
+                    recipientId: notificationRecipient,
+                    recipientRole,
+                    eventType: `BOOKING_${targetStatus}`,
+                    title: msgMeta.title,
+                    message: msgMeta.message,
+                    bookingId: booking._id,
+                    bookingNumber: booking.bookingNumber,
+                    serviceName,
+                    dedupeKey: `booking-transition-${booking._id}-${targetStatus}`,
+                    priority: 'HIGH',
+                    notificationType: targetStatus === 'CANCELLED' || targetStatus === 'REJECTED' ? 'WARNING' : 'SUCCESS',
+                });
+            } catch (notifErr) {
+                console.warn('[BOOKING_TRANSITION_NOTIFICATION_ERROR]', notifErr?.message || notifErr);
+            }
+        }
 
         // 7. Emit Real-Time Socket.IO Booking Update
         try {

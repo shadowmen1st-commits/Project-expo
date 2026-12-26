@@ -3,10 +3,11 @@ import { useRouter } from 'expo-router';
 import { Platform } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
-import api from '../config/api';
+import api, { setCachedAccessToken } from '../config/api';
 import { storage } from '../utils/storage';
 import { getOAuthCallbackTokens, isTerminalAuthenticationFailure } from '../utils/authSession';
 import { registerPushTokenForUser, unregisterPushToken } from '../services/pushNotificationService';
+import { clearAllDataCache } from '../services/dataCache';
 
 // Complete auth session if redirected on web or deep linking
 WebBrowser.maybeCompleteAuthSession();
@@ -54,12 +55,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const token = await storage.getItem('accessToken');
       if (!token || token === 'null' || token === 'undefined' || !token.trim()) {
+        setCachedAccessToken(null);
         delete api.defaults.headers.common.Authorization;
         setUser(null);
         setLoading(false);
         return;
       }
       if (__DEV__) console.log('AUTH: Restoring session via /auth/me');
+      setCachedAccessToken(token.trim());
       api.defaults.headers.common.Authorization = `Bearer ${token.trim()}`;
       const response = await api.get('/auth/me');
       if (response.data?.user) {
@@ -128,6 +131,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { accessToken, refreshToken, user: userData } = response.data;
 
       if (accessToken) {
+        setCachedAccessToken(accessToken);
         await storage.setItem('accessToken', accessToken);
         api.defaults.headers.common.Authorization = `Bearer ${accessToken}`;
         console.log('[AUTH_TOKEN_STORAGE]', { accessTokenStored: true });
@@ -183,6 +187,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const { accessToken, refreshToken, user: userData } = response.data;
 
       if (accessToken) {
+        setCachedAccessToken(accessToken);
         await storage.setItem('accessToken', accessToken);
         api.defaults.headers.common.Authorization = `Bearer ${accessToken}`;
       }
@@ -205,6 +210,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLoading(true);
     try {
       if (accessToken) {
+        setCachedAccessToken(accessToken);
         await storage.setItem('accessToken', accessToken);
         api.defaults.headers.common.Authorization = `Bearer ${accessToken}`;
         if (__DEV__) console.log('AUTH: token stored successfully');
@@ -289,6 +295,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (e) {
       // Ignore logout API network failure
     } finally {
+      setCachedAccessToken(null);
+      await clearAllDataCache();
       await storage.removeItem('accessToken');
       await storage.removeItem('refreshToken');
       if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {

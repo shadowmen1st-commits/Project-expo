@@ -2,6 +2,7 @@ import NotificationOutbox from '../../models/NotificationOutbox.js';
 import Notification from '../../models/Notification.js';
 import NotificationPreference from '../../models/NotificationPreference.js';
 import NotificationEmailService from './NotificationEmailService.js';
+import FcmPushService from './FcmPushService.js';
 import { emitToUser } from '../../socketServer.js';
 import crypto from 'crypto';
 
@@ -111,6 +112,24 @@ export class NotificationDispatcher {
             // Trigger EmailService if preference allows
             if (prefs?.channelPreferences?.EMAIL !== false) {
                 await NotificationEmailService.sendNotificationEmail(recipientId, notification.title, notification.messageSafe);
+            }
+
+            // Trigger FCM Push if preference allows
+            if (prefs?.channelPreferences?.PUSH !== false) {
+                await FcmPushService.sendToUsers({
+                    userIds: [recipientId],
+                    title: notification.title,
+                    body: notification.messageSafe,
+                    category,
+                    channelId: 'shadowmen_general',
+                    priority: 'NORMAL',
+                    data: {
+                        eventType: outboxMsg.eventType,
+                        entityType: outboxMsg.aggregateType,
+                        entityId: String(outboxMsg.aggregateId),
+                        dedupeKey,
+                    },
+                });
             }
         }
     }

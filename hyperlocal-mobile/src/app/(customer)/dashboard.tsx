@@ -19,6 +19,7 @@ import { LocationPickerModal, type CustomerAddressData } from '../../components/
 import { WorkerSwipeStack } from '../../components/WorkerSwipeStack';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import api from '../../config/api';
+import { CACHE_TTL, buildCacheKey, fetchWithCache, getPersistedCache } from '../../services/dataCache';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getCanonicalWorkerId } from '../../utils/workerUtils';
@@ -71,17 +72,29 @@ export default function CustomerDashboard() {
     };
   }, [marqueeItemWidth, marqueeProgress]);
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (forceRefresh = false) => {
     try {
       const searchParams = latitude && longitude ? { lat: latitude, lng: longitude } : {};
-      const workerRes = await api.get('/workers/search', { params: searchParams });
+      const cacheKey = buildCacheKey('workers:search', searchParams);
 
-      if (workerRes?.data) {
-        const wList = Array.isArray(workerRes.data)
-          ? workerRes.data
-          : workerRes.data.workers || workerRes.data.data || [];
-        setWorkers(wList);
+      if (!forceRefresh) {
+        const cached = await getPersistedCache<any[]>(cacheKey);
+        if (cached?.data) {
+          setWorkers(cached.data);
+          setLoading(false);
+        }
       }
+
+      const { data: wList } = await fetchWithCache(
+        cacheKey,
+        async () => {
+          const workerRes = await api.get('/workers/search', { params: searchParams });
+          const raw = workerRes?.data;
+          return Array.isArray(raw) ? raw : raw?.workers || raw?.data || [];
+        },
+        { ttlMs: CACHE_TTL.WORKERS_LIST, persist: true, forceRefresh }
+      );
+      setWorkers(wList);
     } catch {
       // Ignore dashboard fetch error safely
     } finally {
@@ -91,13 +104,13 @@ export default function CustomerDashboard() {
   }, [latitude, longitude]);
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [fetchData]);
 
   const onRefresh = () => {
     setRefreshing(true);
     refreshLocation(true);
-    fetchData();
+    fetchData(true);
   };
 
   const handleSelectWorker = (worker: any) => {

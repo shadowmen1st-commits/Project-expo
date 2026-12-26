@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { View, Text, Image, StyleSheet, ActivityIndicator } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet } from 'react-native';
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius, typography } from '../theme';
-import { resolveWorkerImage, getUserInitials } from '../utils/imageUtils';
+import { resolveWorkerImage } from '../utils/imageUtils';
 
 interface WorkerAvatarProps {
   uri?: string | null;
@@ -11,14 +12,17 @@ interface WorkerAvatarProps {
   isVerified?: boolean;
 }
 
-export const WorkerAvatar: React.FC<WorkerAvatarProps> = ({
+export const WorkerAvatar: React.FC<WorkerAvatarProps> = React.memo(({
   uri,
   name = 'Worker',
   size = 'md',
   isVerified = false,
 }) => {
-  const [loading, setLoading] = useState(false);
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [uri]);
 
   const getSizePx = () => {
     switch (size) {
@@ -74,18 +78,13 @@ export const WorkerAvatar: React.FC<WorkerAvatarProps> = ({
           <Image
             source={{ uri: imageUrl! }}
             style={{ width: sizePx, height: sizePx, borderRadius: sizePx / 2 }}
-            onLoadStart={() => setLoading(true)}
-            onLoadEnd={() => setLoading(false)}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            transition={150}
             onError={() => {
-              setLoading(false);
               setHasError(true);
             }}
           />
-          {loading && (
-            <View style={[styles.loadingOverlay, { borderRadius: sizePx / 2 }]}>
-              <ActivityIndicator size="small" color={colors.primaryDark} />
-            </View>
-          )}
         </View>
       ) : (
         <View style={[styles.fallback, { width: sizePx, height: sizePx, borderRadius: sizePx / 2 }]}>
@@ -109,7 +108,7 @@ export const WorkerAvatar: React.FC<WorkerAvatarProps> = ({
       )}
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

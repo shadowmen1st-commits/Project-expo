@@ -15,7 +15,7 @@ interface WorkerCardProps {
   instantBooking?: boolean;
 }
 
-export const WorkerCard: React.FC<WorkerCardProps> = ({
+export const WorkerCard: React.FC<WorkerCardProps> = React.memo(({
   worker,
   onPressProfile,
   onPressBook,
@@ -118,7 +118,7 @@ export const WorkerCard: React.FC<WorkerCardProps> = ({
       </View>
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   card: {

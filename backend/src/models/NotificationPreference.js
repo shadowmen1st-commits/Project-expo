@@ -19,7 +19,7 @@ const notificationPreferenceSchema = new Schema(
         channelPreferences: {
             IN_APP: { type: Boolean, default: true },
             EMAIL: { type: Boolean, default: true },
-            PUSH: { type: Boolean, default: false }
+            PUSH: { type: Boolean, default: true }
         },
         quietHours: {
             enabled: { type: Boolean, default: false },

@@ -58,6 +58,15 @@ const api = axios.create({
   },
 });
 
+// In-memory token mirror to avoid async SecureStore/AsyncStorage reads on every request
+let cachedAccessToken: string | null | undefined = undefined;
+
+export const setCachedAccessToken = (token: string | null) => {
+  cachedAccessToken = token && token !== 'null' && token !== 'undefined' && token.trim() !== ''
+    ? token.trim()
+    : null;
+};
+
 // Request Interceptor: Attach bearer token & log safely
 api.interceptors.request.use(
   async (config) => {
@@ -65,9 +74,13 @@ api.interceptors.request.use(
       (path) => config.url?.includes(path)
     );
 
-    const token = await storage.getItem('accessToken');
-    if (token && token !== 'null' && token !== 'undefined' && token.trim() !== '') {
-      config.headers.Authorization = `Bearer ${token.trim()}`;
+    if (cachedAccessToken === undefined) {
+      const stored = await storage.getItem('accessToken');
+      setCachedAccessToken(stored);
+    }
+    const token = cachedAccessToken;
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
       if (__DEV__ && !isPublicRoute) {
         console.log(`[API_AUTH] Authorized request to ${config.url}`);
       }
@@ -83,11 +96,13 @@ api.interceptors.request.use(
       config.url = config.url.replace(/^\/v1\//, '/');
     }
 
-    console.log('[API_REQUEST]', {
-      method: config.method?.toUpperCase(),
-      url: config.url,
-      baseURL: config.baseURL || API_BASE_URL,
-    });
+    if (__DEV__) {
+      console.log('[API_REQUEST]', {
+        method: config.method?.toUpperCase(),
+        url: config.url,
+        baseURL: config.baseURL || API_BASE_URL,
+      });
+    }
     return config;
   },
   (error) => Promise.reject(error)
@@ -97,6 +112,7 @@ let isRefreshing = false;
 let failedQueue: Array<{ resolve: (token: string) => void; reject: (err: any) => void }> = [];
 
 const clearStoredSessionTokens = async () => {
+  setCachedAccessToken(null);
   await storage.removeItem('accessToken');
   await storage.removeItem('refreshToken');
   delete api.defaults.headers.common.Authorization;

@@ -19,6 +19,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { LoadingState } from '../../components/LoadingState';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
+import { CACHE_TTL, buildCacheKey, fetchWithCache, getPersistedCache } from '../../services/dataCache';
 import { colors, spacing, typography, radius } from '../../theme';
 import { getCanonicalWorkerId } from '../../utils/workerUtils';
 import { useLocationContext } from '../../context/LocationContext';
@@ -44,6 +45,7 @@ export default function WorkersScreen() {
   const [categories, setCategories] = useState<any[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>(rawCategoryParam || '');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [emptyMessage, setEmptyMessage] = useState<string | null>(null);
@@ -65,13 +67,20 @@ export default function WorkersScreen() {
     }
   }, [instantBooking, viewMode]);
 
-  const fetchWorkers = useCallback(async () => {
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const fetchWorkers = useCallback(async (forceRefresh = false) => {
     setError(null);
     setEmptyMessage(null);
     try {
       const params: any = {};
       if (selectedCategory) params.categoryId = selectedCategory;
-      if (searchQuery.trim()) params.query = searchQuery.trim();
+      if (debouncedSearchQuery) params.query = debouncedSearchQuery;
       if (instantBooking) {
         params.bookingType = 'INSTANT';
         if (latitude !== null && longitude !== null) {
@@ -83,50 +92,88 @@ export default function WorkersScreen() {
         if (postalCode) params.postalCode = postalCode;
       }
 
+      const workersCacheKey = buildCacheKey('workers:search', params);
+      if (!forceRefresh) {
+        const [cachedWorkers, cachedCats, cachedBiz] = await Promise.all([
+          getPersistedCache<any[]>(workersCacheKey),
+          getPersistedCache<any[]>('categories:active'),
+          getPersistedCache<any[]>('company:approved'),
+        ]);
+        if (cachedWorkers?.data) {
+          setWorkers(cachedWorkers.data);
+          setLoading(false);
+        }
+        if (cachedCats?.data) setCategories(cachedCats.data);
+        if (cachedBiz?.data) setBusinesses(cachedBiz.data);
+      }
+
       const [wRes, cRes, bRes] = await Promise.allSettled([
-        api.get('/workers/search', { params }),
-        api.get('/categories'),
-        api.get('/company/approved'),
+        fetchWithCache(
+          workersCacheKey,
+          async () => {
+            const res = await api.get('/workers/search', { params });
+            const raw = res.data;
+            const list = Array.isArray(raw) ? raw : raw?.workers || raw?.data || [];
+            setEmptyMessage(raw?.message || null);
+            return list;
+          },
+          { ttlMs: CACHE_TTL.WORKERS_LIST, persist: true, forceRefresh }
+        ),
+        fetchWithCache(
+          'categories:active',
+          async () => {
+            const res = await api.get('/categories');
+            const raw = res.data;
+            const loaded = Array.isArray(raw) ? raw : raw?.categories || raw?.data || [];
+            return loaded
+              .filter((c: any) => c && c.isActive !== false)
+              .sort((a: any, b: any) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+          },
+          { ttlMs: CACHE_TTL.CATEGORIES, persist: true, forceRefresh: false }
+        ),
+        fetchWithCache(
+          'company:approved',
+          async () => {
+            const res = await api.get('/company/approved');
+            return Array.isArray(res.data?.businesses) ? res.data.businesses : [];
+          },
+          { ttlMs: CACHE_TTL.BUSINESSES, persist: true, forceRefresh: false }
+        ),
       ]);
 
-      if (wRes.status === 'fulfilled' && wRes.value.data) {
-        const data = Array.isArray(wRes.value.data)
-          ? wRes.value.data
-          : wRes.value.data.workers || wRes.value.data.data || [];
-        setWorkers(data);
-        setEmptyMessage(wRes.value.data.message || null);
+      if (wRes.status === 'fulfilled') {
+        setWorkers(wRes.value.data);
       } else {
-        setError('Unable to load worker listings. Please check connection and try again.');
+        setWorkers((prev) => {
+          if (prev.length === 0) {
+            setError('Unable to load worker listings. Please check connection and try again.');
+          }
+          return prev;
+        });
       }
 
-      if (cRes.status === 'fulfilled' && cRes.value.data) {
-        const cats = Array.isArray(cRes.value.data)
-          ? cRes.value.data
-          : cRes.value.data.categories || cRes.value.data.data || [];
-        setCategories(cats);
+      if (cRes.status === 'fulfilled') {
+        setCategories(cRes.value.data);
       }
 
-      if (bRes.status === 'fulfilled' && bRes.value.data) {
-        const bList = Array.isArray(bRes.value.data?.businesses)
-          ? bRes.value.data.businesses
-          : [];
-        setBusinesses(bList);
+      if (bRes.status === 'fulfilled') {
+        setBusinesses(bRes.value.data);
       }
-    } catch (err: any) {
+    } catch {
       setError('Unable to load worker listings. Please check connection and try again.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [selectedCategory, searchQuery, instantBooking, latitude, longitude, city, state, postalCode]);
+  }, [selectedCategory, debouncedSearchQuery, instantBooking, latitude, longitude, city, state, postalCode]);
 
   useEffect(() => {
-    fetchWorkers();
+    fetchWorkers(false);
   }, [fetchWorkers]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchWorkers();
+    fetchWorkers(true);
   };
 
   const handleShortlistWorker = (worker: any) => {
@@ -191,7 +238,7 @@ export default function WorkersScreen() {
             placeholderTextColor={colors.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
-            onSubmitEditing={fetchWorkers}
+            onSubmitEditing={() => fetchWorkers(true)}
             returnKeyType="search"
           />
           {searchQuery.length > 0 && (
@@ -268,7 +315,7 @@ export default function WorkersScreen() {
           title="Listing Error"
           description={error}
           actionTitle="Retry Search"
-          onAction={fetchWorkers}
+          onAction={() => fetchWorkers(true)}
         />
       ) : viewMode === 'businesses' ? (
         businesses.length === 0 ? (

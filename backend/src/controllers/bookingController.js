@@ -21,6 +21,7 @@ import {
 import PricingService from '../services/PricingService.js';
 import AvailabilityService from '../services/availabilityService.js';
 import BookingStatusTransitionService from '../services/BookingStatusTransitionService.js';
+import BookingNotificationService from '../services/notifications/BookingNotificationService.js';
 import WorkerProfile from '../models/WorkerProfile.js';
 import ServiceCategory from '../models/ServiceCategory.js';
 import ServiceSubcategory from '../models/ServiceSubcategory.js';
@@ -794,16 +795,40 @@ export const createBooking = async (req, res, next) => {
             );
         }
 
-        // 8. Create Customer Notification
-        await new Notification({
-            recipientId: user.userId,
-            title: 'Booking Created',
-            message: paymentMethod === 'CASH'
-                ? `Booking ${bookingNumber} created. Pay after service by Cash or Online / UPI.`
-                : `Booking ${bookingNumber} created. Payment setup is pending.`,
-            type: 'INFO',
-            bookingId: booking._id,
-        }).save();
+        // 8. Create Customer Notification & Send FCM Push (Customer + Assigned Worker)
+        const serviceLabel = booking.pricingSnapshot?.subcategoryName || booking.pricingSnapshot?.serviceName || 'Service';
+        try {
+            await BookingNotificationService.notifyUser({
+                recipientId: user.userId,
+                recipientRole: 'CUSTOMER',
+                eventType: 'BOOKING_CREATED',
+                title: 'Booking Confirmed',
+                message: paymentMethod === 'CASH'
+                    ? `${serviceLabel} (${bookingNumber}) booked. Pay after service by Cash or Online / UPI.`
+                    : `${serviceLabel} (${bookingNumber}) created. Complete payment to confirm.`,
+                bookingId: booking._id,
+                bookingNumber,
+                serviceName: serviceLabel,
+                dedupeKey: `booking-created-customer-${booking._id}`,
+                priority: 'HIGH',
+            });
+            if (booking.workerId) {
+                await BookingNotificationService.notifyUser({
+                    recipientId: booking.workerId,
+                    recipientRole: 'WORKER',
+                    eventType: 'BOOKING_NEW_REQUEST',
+                    title: 'New Booking Request',
+                    message: `New ${serviceLabel} booking (${bookingNumber}) assigned to you.`,
+                    bookingId: booking._id,
+                    bookingNumber,
+                    serviceName: serviceLabel,
+                    dedupeKey: `booking-created-worker-${booking._id}`,
+                    priority: 'HIGH',
+                });
+            }
+        } catch (notifErr) {
+            console.warn('[BOOKING_NOTIFICATION_ERROR]', notifErr?.message || notifErr);
+        }
 
         // 9. Emit Real-Time Socket.IO Booking Creation to Worker
         try {
@@ -1135,6 +1160,18 @@ export const createCustomWork = async (req, res, next) => {
             .populate('serviceCategoryId', 'name icon description');
 
         try {
+            await BookingNotificationService.notifyUser({
+                recipientId: user.userId,
+                recipientRole: 'CUSTOMER',
+                eventType: 'BOOKING_CREATED',
+                title: 'Custom Work Request Posted',
+                message: `${serviceCat.name} (${bookingNumber}) posted. Nearby professionals have been notified.`,
+                bookingId: created._id,
+                bookingNumber,
+                serviceName: serviceCat.name,
+                dedupeKey: `custom-work-created-customer-${created._id}`,
+                priority: 'HIGH',
+            });
             const matchingWorkers = await WorkerProfile.find({
                 verificationStatus: 'APPROVED',
                 isPubliclyVisible: true,
@@ -1149,6 +1186,18 @@ export const createCustomWork = async (req, res, next) => {
                 if (String(w.userId) === String(user.userId)) continue;
                 emitToUser(String(w.userId), 'booking:custom_work_new', {
                     booking: toSafeBookingDTO(populated),
+                });
+                await BookingNotificationService.notifyUser({
+                    recipientId: w.userId,
+                    recipientRole: 'WORKER',
+                    eventType: 'BOOKING_NEW_REQUEST',
+                    title: 'New Custom Work Request',
+                    message: `New ${serviceCat.name} request (${bookingNumber}) is available.`,
+                    bookingId: created._id,
+                    bookingNumber,
+                    serviceName: serviceCat.name,
+                    dedupeKey: `custom-work-worker-${created._id}-${w.userId}`,
+                    priority: 'HIGH',
                 });
             }
         } catch {}
@@ -1837,13 +1886,23 @@ export const startWork = async (req, res, next) => {
             ipAddress: req.ip,
             userAgent: req.get('user-agent'),
         }).save();
-        await new Notification({
-            recipientId: booking.customerId,
-            title: 'Work Started',
-            message: `The worker started work for booking ${booking.bookingNumber}.`,
-            type: 'SUCCESS',
-            bookingId: booking._id,
-        }).save();
+        try {
+            await BookingNotificationService.notifyUser({
+                recipientId: booking.customerId,
+                recipientRole: 'CUSTOMER',
+                eventType: 'BOOKING_STARTED',
+                title: 'Work Started',
+                message: `The worker started work for booking ${booking.bookingNumber}.`,
+                bookingId: booking._id,
+                bookingNumber: booking.bookingNumber,
+                serviceName: booking.pricingSnapshot?.subcategoryName || booking.pricingSnapshot?.serviceName || 'Service',
+                dedupeKey: `booking-work-started-${booking._id}`,
+                priority: 'HIGH',
+                notificationType: 'SUCCESS',
+            });
+        } catch (notifErr) {
+            console.warn('[WORK_START_NOTIFICATION_ERROR]', notifErr?.message || notifErr);
+        }
         res.status(200).json({ success: true, serverTime: now, actualWorkStartedAt: now, booking: toSafeBookingDTO(booking) });
     } catch (error) {
         if (error.statusCode) return res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode, message: error.message });
@@ -2067,8 +2126,23 @@ export const completeWork = async (req, res, next) => {
             ipAddress: req.ip,
             userAgent: req.get('user-agent'),
         }).save();
-        await new Notification({ recipientId: updated.customerId, title: 'Work Completed', message: `The worker completed booking ${updated.bookingNumber}.`, type: 'SUCCESS', bookingId: updated._id }).save();
-        await new Notification({ recipientId: updated.customerId, title: 'Final Bill Ready', message: `The final bill for booking ${updated.bookingNumber} is ready for review.`, type: 'INFO', bookingId: updated._id }).save();
+        try {
+            await BookingNotificationService.notifyUser({
+                recipientId: updated.customerId,
+                recipientRole: 'CUSTOMER',
+                eventType: 'BOOKING_COMPLETION_REQUESTED',
+                title: 'Work Completed',
+                message: `The worker completed booking ${updated.bookingNumber}. Please review the final bill.`,
+                bookingId: updated._id,
+                bookingNumber: updated.bookingNumber,
+                serviceName: updated.pricingSnapshot?.subcategoryName || updated.pricingSnapshot?.serviceName || 'Service',
+                dedupeKey: `booking-work-completed-${updated._id}`,
+                priority: 'HIGH',
+                notificationType: 'SUCCESS',
+            });
+        } catch (notifErr) {
+            console.warn('[WORK_COMPLETE_NOTIFICATION_ERROR]', notifErr?.message || notifErr);
+        }
         res.status(200).json({ success: true, serverTime: now, actualWorkCompletedAt: now, finalBillPaise: settlement.finalCustomerTotalPaise, finalBillingSnapshot, bill, booking: toSafeBookingDTO(updated) });
     } catch (error) {
         if (error.statusCode) return res.status(error.statusCode).json({ success: false, statusCode: error.statusCode, errorCode: error.errorCode, message: error.message });

@@ -13,6 +13,12 @@ import { EmptyState } from '../../../components/EmptyState';
 import { LoadingState } from '../../../components/LoadingState';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../../config/api';
+import {
+  CACHE_TTL,
+  fetchWithCache,
+  findWorkerInCachedLists,
+  getMemoryCache,
+} from '../../../services/dataCache';
 import { colors, spacing, typography, radius, shadows } from '../../../theme';
 import { getCanonicalWorkerId, isValidObjectId, normalizeWorkerData } from '../../../utils/workerUtils';
 import { resolveWorkerImage } from '../../../utils/imageUtils';
@@ -45,43 +51,50 @@ export default function WorkerDetailScreen() {
       return;
     }
 
-    try {
-      const res = await api
-        .get(`/workers/profile/${canonicalParamId}`)
-        .catch(() => api.get(`/workers/${canonicalParamId}`));
-
-      const data = res.data?.data || res.data?.worker || res.data;
-      if (data && (data.workerId || data._id || data.id || data.name)) {
-        setWorker(data);
-        setLoading(false);
-        return;
-      }
-    } catch (err: any) {
-      // Fallback to search list
+    const cacheKey = `worker:profile:${canonicalParamId}`;
+    const cachedProfile = getMemoryCache<any>(cacheKey)?.data || findWorkerInCachedLists(canonicalParamId);
+    if (cachedProfile) {
+      setWorker(cachedProfile);
+      setLoading(false);
     }
 
     try {
-      const searchRes = await api.get('/workers/search');
-      const list = Array.isArray(searchRes.data)
-        ? searchRes.data
-        : searchRes.data?.data || searchRes.data?.workers || [];
+      const { data } = await fetchWithCache(
+        cacheKey,
+        async () => {
+          try {
+            const res = await api
+              .get(`/workers/profile/${canonicalParamId}`)
+              .catch(() => api.get(`/workers/${canonicalParamId}`));
+            const profileData = res.data?.data || res.data?.worker || res.data;
+            if (profileData && (profileData.workerId || profileData._id || profileData.id || profileData.name)) {
+              return profileData;
+            }
+          } catch {
+            // Fall through to search fallback
+          }
 
-      const found = list.find((w: any) => getCanonicalWorkerId(w) === canonicalParamId);
-      if (found) {
-        setWorker(found);
-      } else {
-        setError('Worker profile not found in active database.');
+          const searchRes = await api.get('/workers/search');
+          const list = Array.isArray(searchRes.data)
+            ? searchRes.data
+            : searchRes.data?.data || searchRes.data?.workers || [];
+          const found = list.find((w: any) => getCanonicalWorkerId(w) === canonicalParamId);
+          if (!found) {
+            throw new Error('Worker profile not found in active database.');
+          }
+          return found;
+        },
+        { ttlMs: CACHE_TTL.WORKER_PROFILE, persist: false, forceRefresh: false }
+      );
+      setWorker(data);
+    } catch (err: any) {
+      if (!cachedProfile) {
+        setError(err?.message || 'Unable to load worker profile. Please check your connection.');
       }
-    } catch {
-      setError('Unable to load worker profile. Please check your connection.');
     } finally {
       setLoading(false);
     }
   }, [canonicalParamId]);
-
-  useEffect(() => {
-    fetchWorker();
-  }, [fetchWorker]);
 
   useFocusEffect(
     useCallback(() => {

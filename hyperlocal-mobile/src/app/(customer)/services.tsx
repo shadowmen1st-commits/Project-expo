@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   RefreshControl,
   TextInput,
+  Platform,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MobileHeader } from '../../components/MobileHeader';
@@ -14,6 +15,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { LoadingState } from '../../components/LoadingState';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../../config/api';
+import { CACHE_TTL, buildCacheKey, fetchWithCache, getPersistedCache } from '../../services/dataCache';
 import { colors, spacing, typography, radius, shadows } from '../../theme';
 import { EmergencySafetySection } from '../../components/EmergencySafetySection';
 
@@ -31,49 +33,79 @@ export default function ServicesScreen() {
   const [activeFilter, setActiveFilter] = useState<'ready' | 'all'>('all');
   const [expandedCatIds, setExpandedCatIds] = useState<Record<string, boolean>>({});
 
-  const fetchData = useCallback(async () => {
+  const fetchData = useCallback(async (forceRefresh = false) => {
     setError(null);
-    let loadedCategories: any[] = [];
-    let loadedWorkers: any[] = [];
+    const workersCacheKey = buildCacheKey('workers:search');
 
-    // 1. Fetch Categories from backend API
-    try {
-      const catRes = await api.get('/categories');
-      const raw = catRes.data;
-      loadedCategories = Array.isArray(raw) ? raw : raw?.categories || raw?.data || [];
-      const activeList = loadedCategories
-        .filter((c: any) => c && c.isActive !== false)
-        .sort((a: any, b: any) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
-      setCategories(activeList);
-    } catch (catErr: any) {
-      console.warn('[SERVICES] Category fetch error:', catErr);
-      setError(catErr?.userMessage || 'Unable to load service categories right now. Please try again.');
-      setCategories([]);
-    }
-
-    // 2. Fetch Active / Ready Workers
-    try {
-      const workerRes = await api.get('/workers/search').catch(() => null);
-      if (workerRes?.data) {
-        const raw = workerRes.data;
-        loadedWorkers = Array.isArray(raw) ? raw : raw.workers || raw.data || [];
+    if (!forceRefresh) {
+      const [cachedCats, cachedWorkers] = await Promise.all([
+        getPersistedCache<any[]>('categories:active'),
+        getPersistedCache<any[]>(workersCacheKey),
+      ]);
+      if (cachedCats?.data) {
+        setCategories(cachedCats.data);
+        setLoading(false);
       }
-    } catch (workerErr) {
-      console.warn('[SERVICES] Worker fetch warning:', workerErr);
+      if (cachedWorkers?.data) {
+        setWorkers(cachedWorkers.data);
+      }
     }
-    setWorkers(loadedWorkers);
+
+    // Fetch Categories and Ready Workers in parallel
+    const [catResult, workerResult] = await Promise.allSettled([
+      fetchWithCache(
+        'categories:active',
+        async () => {
+          const catRes = await api.get('/categories');
+          const raw = catRes.data;
+          const loaded = Array.isArray(raw) ? raw : raw?.categories || raw?.data || [];
+          return loaded
+            .filter((c: any) => c && c.isActive !== false)
+            .sort((a: any, b: any) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
+        },
+        { ttlMs: CACHE_TTL.CATEGORIES, persist: true, forceRefresh }
+      ),
+      fetchWithCache(
+        workersCacheKey,
+        async () => {
+          const workerRes = await api.get('/workers/search');
+          const raw = workerRes.data;
+          return Array.isArray(raw) ? raw : raw?.workers || raw?.data || [];
+        },
+        { ttlMs: CACHE_TTL.WORKERS_LIST, persist: true, forceRefresh }
+      ),
+    ]);
+
+    if (catResult.status === 'fulfilled') {
+      setCategories(catResult.value.data);
+    } else {
+      const catErr: any = catResult.reason;
+      console.warn('[SERVICES] Category fetch error:', catErr);
+      setCategories((prev) => {
+        if (prev.length === 0) {
+          setError(catErr?.userMessage || 'Unable to load service categories right now. Please try again.');
+        }
+        return prev;
+      });
+    }
+
+    if (workerResult.status === 'fulfilled') {
+      setWorkers(workerResult.value.data);
+    } else {
+      console.warn('[SERVICES] Worker fetch warning:', workerResult.reason);
+    }
 
     setLoading(false);
     setRefreshing(false);
   }, []);
 
   useEffect(() => {
-    fetchData();
+    fetchData(false);
   }, [fetchData]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchData();
+    fetchData(true);
   };
 
   const getCategoryIcon = (name: string): keyof typeof Ionicons.glyphMap => {
@@ -227,7 +259,7 @@ export default function ServicesScreen() {
           title="Unable to Load Categories"
           description={error}
           actionTitle="Retry"
-          onAction={fetchData}
+          onAction={() => fetchData(true)}
         />
       ) : displayedCategories.length === 0 ? (
         <EmptyState
@@ -253,6 +285,10 @@ export default function ServicesScreen() {
           keyExtractor={(item) => String(item._id || item.id)}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          initialNumToRender={8}
+          maxToRenderPerBatch={6}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primaryDark, '#EA580C']} />
           }
