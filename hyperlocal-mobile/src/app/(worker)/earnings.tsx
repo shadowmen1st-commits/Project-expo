@@ -9,9 +9,11 @@ import {
   Alert,
   RefreshControl,
   TextInput,
-  Modal
+  Modal,
+  KeyboardAvoidingView,
+  Platform
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import Header from '../../components/Header';
 import Button from '../../components/Button';
@@ -27,6 +29,7 @@ import {
 
 export default function WorkerEarningsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [wallet, setWallet] = useState<any>(null);
   const [completedBookings, setCompletedBookings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -545,8 +548,9 @@ export default function WorkerEarningsScreen() {
         </View>
       </ScrollView>
       <Modal visible={payoutFormVisible} transparent animationType="slide" onRequestClose={() => setPayoutFormVisible(false)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+        <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <View style={[styles.modalCard, { marginTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 20), maxHeight: '88%' }]}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <Text style={styles.sectionTitle}>Request Payout</Text>
             <Text style={styles.modalLabel}>Available: ₹{availableBal}</Text>
             {modalError ? (
@@ -580,12 +584,14 @@ export default function WorkerEarningsScreen() {
             <TouchableOpacity onPress={() => setPayoutFormVisible(false)} style={styles.cancelButton}>
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
       <Modal visible={addAccountVisible} transparent animationType="slide" onRequestClose={() => setAddAccountVisible(false)}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
+        <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <View style={[styles.modalCard, { marginTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 20), maxHeight: '88%' }]}>
+            <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <Text style={styles.sectionTitle}>Add Payout Account</Text>
             <Text style={styles.modalLabel}>Add a verified UPI ID or Bank Account for withdrawals.</Text>
             {accountModalError ? (
@@ -629,8 +635,9 @@ export default function WorkerEarningsScreen() {
             <TouchableOpacity onPress={() => setAddAccountVisible(false)} style={styles.cancelButton}>
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
+            </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>
   );

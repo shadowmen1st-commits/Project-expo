@@ -12,6 +12,7 @@ import {
   ScrollView,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MobileHeader } from '../../components/MobileHeader';
 import { WorkerCard } from '../../components/WorkerCard';
 import { WorkerSwipeStack } from '../../components/WorkerSwipeStack';
@@ -26,6 +27,7 @@ import { useLocationContext } from '../../context/LocationContext';
 
 export default function WorkersScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { latitude, longitude, city, state, postalCode } = useLocationContext();
   const {
     category: categoryParam,
@@ -442,7 +444,7 @@ export default function WorkersScreen() {
         animationType="fade"
         onRequestClose={() => setSelectedBusiness(null)}
       >
-        <View style={styles.bizModalBackdrop}>
+        <View style={[styles.bizModalBackdrop, { paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={styles.bizModalCard}>
             <View style={styles.bizModalHeader}>
               <View style={styles.bizLogoBox}>

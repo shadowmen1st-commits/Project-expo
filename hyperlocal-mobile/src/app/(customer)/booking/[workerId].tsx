@@ -12,6 +12,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MobileHeader } from '../../../components/MobileHeader';
 import { AppInput } from '../../../components/AppInput';
 import { AppButton } from '../../../components/AppButton';
@@ -282,6 +283,7 @@ export default function CreateBookingScreen() {
   const [bookingMode, setBookingMode] = useState<'INSTANT' | 'SCHEDULED'>(
     rawBookingType === 'SCHEDULED' || rawMode === 'scheduled' ? 'SCHEDULED' : 'INSTANT'
   );
+  const insets = useSafeAreaInsets();
 
   // Sync booking mode when navigation parameter changes
   useEffect(() => {
@@ -2416,7 +2418,7 @@ export default function CreateBookingScreen() {
       </KeyboardAvoidingView>
 
       {/* Submit Action Footer */}
-      <View style={styles.footerBar}>
+      <View style={[styles.footerBar, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
         <View style={styles.footerPriceColumn}>
           <Text style={styles.footerPriceLabel}>Total Amount</Text>
           <Text style={styles.footerPriceValue}>

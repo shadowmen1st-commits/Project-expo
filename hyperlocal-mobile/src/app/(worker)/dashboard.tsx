@@ -16,10 +16,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import ProfileAvatar from '../../components/ProfileAvatar';
 import { BrandLogo } from '../../components/BrandLogo';
 import Badge from '../../components/Badge';
+import { LocationPickerModal, type CustomerAddressData } from '../../components/LocationPickerModal';
 import { Ionicons } from '@expo/vector-icons';
 import api, { SOCKET_BASE_URL } from '../../config/api';
 import { storage } from '../../utils/storage';
 import { WorkerLocationService } from '../../utils/WorkerLocationService';
+import {
+  loadWorkerServiceLocation,
+  saveWorkerServiceLocation,
+  toWorkerLocationSyncPayload,
+  type WorkerServiceLocation,
+} from '../../utils/workerServiceLocation';
 import {
   normalizeVerificationProfileResponse,
   normalizeWalletDetailsResponse,
@@ -48,6 +55,9 @@ export default function WorkerDashboard() {
   const [assignedJobs, setAssignedJobs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const [workerLocation, setWorkerLocation] = useState<WorkerServiceLocation | null>(null);
+  const [workerLocationLoaded, setWorkerLocationLoaded] = useState(false);
 
   const socketRef = useRef<Socket | null>(null);
 
@@ -105,19 +115,75 @@ export default function WorkerDashboard() {
     }
   }, [workerId, user?.email, user?.role]);
 
-  // Synchronize Worker Real GPS location to backend safely
+  // Load persisted worker service location (kept separate from Customer LocationContext)
   useEffect(() => {
-    if (latitude && longitude && Number.isFinite(latitude) && Number.isFinite(longitude)) {
-      api.post('/worker/location', {
-        latitude,
-        longitude,
-        city: displayName || city || undefined,
-        state: state || undefined,
-      }).catch((err) => {
+    let active = true;
+    const loadSaved = async () => {
+      if (!workerId) {
+        if (active) setWorkerLocationLoaded(true);
+        return;
+      }
+      const saved = await loadWorkerServiceLocation(String(workerId));
+      if (active) {
+        setWorkerLocation(saved);
+        setWorkerLocationLoaded(true);
+      }
+    };
+    void loadSaved();
+    return () => {
+      active = false;
+    };
+  }, [workerId]);
+
+  const activeLatitude = workerLocation?.latitude ?? latitude;
+  const activeLongitude = workerLocation?.longitude ?? longitude;
+  const activeCity = workerLocation?.city || city || displayName;
+  const activeState = workerLocation?.state || state;
+
+  // Synchronize Worker Service Location (manual or GPS) to backend safely without overwriting profile.address
+  useEffect(() => {
+    if (!workerLocationLoaded) return;
+    if (activeLatitude && activeLongitude && Number.isFinite(activeLatitude) && Number.isFinite(activeLongitude)) {
+      api.post(
+        '/worker/location',
+        toWorkerLocationSyncPayload({
+          latitude: activeLatitude,
+          longitude: activeLongitude,
+          city: activeCity,
+          state: activeState,
+        })
+      ).catch((err) => {
         console.log('[WORKER_LOCATION_SYNC_FAIL]', err?.message);
       });
     }
-  }, [latitude, longitude, displayName, city, state]);
+  }, [workerLocationLoaded, activeLatitude, activeLongitude, activeCity, activeState]);
+
+  const handleConfirmWorkerLocation = useCallback(
+    async (address: CustomerAddressData) => {
+      setShowLocationPicker(false);
+      if (address.latitude == null || address.longitude == null) return;
+
+      if (workerId) {
+        const saved = await saveWorkerServiceLocation(String(workerId), address);
+        if (saved) {
+          setWorkerLocation(saved);
+        }
+      }
+
+      api.post(
+        '/worker/location',
+        toWorkerLocationSyncPayload({
+          latitude: address.latitude,
+          longitude: address.longitude,
+          city: address.city,
+          state: address.state,
+        })
+      ).catch((err) => {
+        console.log('[WORKER_LOCATION_SYNC_FAIL]', err?.message);
+      });
+    },
+    [workerId]
+  );
 
   // Screen focus auto-refresh
   useFocusEffect(
@@ -235,9 +301,22 @@ export default function WorkerDashboard() {
         <View style={styles.header}>
           <View style={styles.headerLeft}>
             <BrandLogo size="xs" showWordmark style={{ marginBottom: 6 }} />
-            {/* Real-time Location Pill */}
-            <View style={styles.locationPill}>
-              {locationLoading ? (
+            {/* Tappable Worker Service Location Selector */}
+            <TouchableOpacity
+              style={styles.locationPill}
+              onPress={() => setShowLocationPicker(true)}
+              activeOpacity={0.75}
+              accessibilityLabel="Select Service Location"
+            >
+              {workerLocation ? (
+                <>
+                  <Ionicons name="location-sharp" size={13} color="#EA580C" />
+                  <Text style={styles.locationText} numberOfLines={1}>
+                    {workerLocation.displayName}
+                  </Text>
+                  <Ionicons name="chevron-down" size={13} color="#EA580C" style={{ marginLeft: 2 }} />
+                </>
+              ) : locationLoading ? (
                 <>
                   <ActivityIndicator
                     size="small"
@@ -249,33 +328,21 @@ export default function WorkerDashboard() {
               ) : locationError ? (
                 <>
                   <Ionicons name="alert-circle-outline" size={13} color="#EF4444" />
-                  <Text style={[styles.locationText, { color: '#EF4444' }]}>
+                  <Text style={[styles.locationText, { color: '#EF4444' }]} numberOfLines={1}>
                     Location Unavailable
                   </Text>
-                  <TouchableOpacity
-                    onPress={() => refreshLocation(true).catch(() => {})}
-                    style={styles.locationRefreshBtn}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Ionicons name="refresh-outline" size={13} color="#EF4444" />
-                  </TouchableOpacity>
+                  <Ionicons name="chevron-down" size={13} color="#EF4444" style={{ marginLeft: 2 }} />
                 </>
               ) : (
                 <>
                   <Ionicons name="location-sharp" size={13} color="#EA580C" />
                   <Text style={styles.locationText} numberOfLines={1}>
-                    {displayName || city || 'Current Location'}
+                    {displayName || city || 'Select Service Location'}
                   </Text>
-                  <TouchableOpacity
-                    onPress={() => refreshLocation(true).catch(() => {})}
-                    style={styles.locationRefreshBtn}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Ionicons name="refresh-outline" size={13} color="#EA580C" />
-                  </TouchableOpacity>
+                  <Ionicons name="chevron-down" size={13} color="#EA580C" style={{ marginLeft: 2 }} />
                 </>
               )}
-            </View>
+            </TouchableOpacity>
             <Text style={styles.greetingTitle}>{user?.name || 'Worker Pro'}</Text>
             <Text style={styles.greetingSub}>Pro Portal 👋</Text>
           </View>
@@ -501,6 +568,25 @@ export default function WorkerDashboard() {
           </View>
         )}
       </ScrollView>
+
+      <LocationPickerModal
+        visible={showLocationPicker}
+        onClose={() => setShowLocationPicker(false)}
+        onConfirm={handleConfirmWorkerLocation}
+        title="Select Service Location"
+        initialAddress={{
+          houseNumber: workerLocation?.houseNumber || 'Flat 101',
+          street: workerLocation?.street || '',
+          landmark: workerLocation?.landmark || '',
+          city: workerLocation?.city || city || '',
+          state: workerLocation?.state || state || '',
+          pincode: workerLocation?.pincode || '',
+          addressType: workerLocation?.addressType || 'OTHER',
+          latitude: activeLatitude,
+          longitude: activeLongitude,
+          source: workerLocation?.source || 'MANUAL',
+        }}
+      />
     </SafeAreaView>
   );
 }

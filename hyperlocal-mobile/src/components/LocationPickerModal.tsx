@@ -9,7 +9,9 @@ import {
   TextInput,
   ActivityIndicator,
   Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, typography, radius, shadows } from '../theme';
@@ -42,6 +44,7 @@ export interface LocationPickerModalProps {
   onClose: () => void;
   onConfirm: (address: CustomerAddressData) => void;
   initialAddress?: Partial<CustomerAddressData>;
+  title?: string;
 }
 
 interface LocationSearchResult {
@@ -158,7 +161,9 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   onClose,
   onConfirm,
   initialAddress,
+  title = 'Select Service Location',
 }) => {
+  const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<'GPS' | 'MANUAL'>('GPS');
   const [detectingGps, setDetectingGps] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
@@ -434,13 +439,24 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.modalBackdrop}>
-        <View style={styles.modalContainer}>
+      <KeyboardAvoidingView
+        style={styles.modalBackdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <View
+          style={[
+            styles.modalContainer,
+            {
+              marginTop: Math.max(insets.top, 12),
+              paddingBottom: Math.max(insets.bottom, 16),
+            },
+          ]}
+        >
           {/* Modal Header */}
           <View style={styles.modalHeader}>
             <View style={styles.headerTitleRow}>
               <Ionicons name="location-sharp" size={22} color={colors.accent} />
-              <Text style={styles.headerTitle}>Select Service Location</Text>
+              <Text style={styles.headerTitle}>{title}</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeButton} accessibilityLabel="Close location picker">
               <Ionicons name="close" size={24} color={colors.textSecondary} />
@@ -484,7 +500,11 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={styles.modalContent} showsVerticalScrollIndicator={false}>
+          <ScrollView
+            style={styles.modalContent}
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+          >
             {/* Automatic GPS Mode */}
             {activeTab === 'GPS' && (
               <View style={styles.section}>
@@ -771,6 +791,20 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
                 </View>
               </View>
 
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>State</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={state}
+                  onChangeText={(val) => {
+                    setState(val);
+                    setSource('MANUAL');
+                  }}
+                  placeholder="e.g. Delhi"
+                  placeholderTextColor={colors.textMuted}
+                />
+              </View>
+
               {validationError ? (
                 <View style={styles.validationErrorBox}>
                   <Ionicons name="alert-circle" size={14} color={colors.error} />
@@ -792,7 +826,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -807,8 +841,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderTopLeftRadius: radius.xl,
     borderTopRightRadius: radius.xl,
-    maxHeight: '90%',
-    paddingBottom: Platform.OS === 'ios' ? 24 : 16,
+    maxHeight: '92%',
     ...shadows.lg,
   },
   modalHeader: {

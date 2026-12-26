@@ -9,7 +9,9 @@ import {
   TextInput,
   ActivityIndicator,
   Platform,
+  KeyboardAvoidingView,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, typography, radius } from '../theme';
 
@@ -40,6 +42,7 @@ export const CategorySelector: React.FC<CategorySelectorProps> = ({
 }) => {
   const [modalVisible, setModalVisible] = useState(false);
   const [search, setSearch] = useState('');
+  const insets = useSafeAreaInsets();
   const categories = categoriesList;
 
   const filteredCategories = categories.filter((c) =>
@@ -87,8 +90,20 @@ export const CategorySelector: React.FC<CategorySelectorProps> = ({
         transparent={true}
         onRequestClose={() => setModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent} accessibilityViewIsModal>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
+          <View
+            style={[
+              styles.modalContent,
+              {
+                marginTop: Math.max(insets.top, 16),
+                paddingBottom: Math.max(insets.bottom, spacing.lg),
+              },
+            ]}
+            accessibilityViewIsModal
+          >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle} accessibilityRole="header">Select Service Category</Text>
               <TouchableOpacity
@@ -162,7 +177,7 @@ export const CategorySelector: React.FC<CategorySelectorProps> = ({
               />
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
