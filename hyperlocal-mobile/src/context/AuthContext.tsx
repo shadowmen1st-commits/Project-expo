@@ -6,6 +6,7 @@ import * as Linking from 'expo-linking';
 import api from '../config/api';
 import { storage } from '../utils/storage';
 import { getOAuthCallbackTokens, isTerminalAuthenticationFailure } from '../utils/authSession';
+import { registerPushTokenForUser, unregisterPushToken } from '../services/pushNotificationService';
 
 // Complete auth session if redirected on web or deep linking
 WebBrowser.maybeCompleteAuthSession();
@@ -63,6 +64,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const response = await api.get('/auth/me');
       if (response.data?.user) {
         setUser(response.data.user);
+        const uid = response.data.user._id || response.data.user.id;
+        if (uid) registerPushTokenForUser(String(uid)).catch(() => {});
         if (__DEV__) console.log('AUTH: Session restored successfully for', response.data.user.email);
       } else {
         throw new Error('Session restoration returned no user profile.');
@@ -141,6 +144,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       setUser(userData);
+      const uid = userData?._id || userData?.id;
+      if (uid) registerPushTokenForUser(String(uid)).catch(() => {});
       return userData;
     } catch (err: any) {
       if (err.response) {
@@ -187,6 +192,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (userData) {
         setUser(userData);
+        const uid = userData._id || userData.id;
+        if (uid) registerPushTokenForUser(String(uid)).catch(() => {});
       }
       return userData;
     } finally {
@@ -213,6 +220,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error('Failed to retrieve user profile after authentication.');
       }
       setUser(userData);
+      const uid = userData?._id || userData?.id;
+      if (uid) registerPushTokenForUser(String(uid)).catch(() => {});
       return userData;
     } finally {
       setLoading(false);
@@ -274,6 +283,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     try {
+      await unregisterPushToken();
       const refreshToken = await storage.getItem('refreshToken');
       await api.post('/auth/logout', { refreshToken });
     } catch (e) {

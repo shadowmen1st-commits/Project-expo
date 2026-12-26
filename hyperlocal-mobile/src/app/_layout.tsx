@@ -1,12 +1,19 @@
 import React from 'react';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { NetworkProvider } from '../context/NetworkContext';
-import { AuthProvider } from '../context/AuthContext';
+import { AuthProvider, useAuth } from '../context/AuthContext';
 import { LocationProvider } from '../context/LocationContext';
 import { LocationGate } from '../components/LocationGate';
 import { StatusBar } from 'expo-status-bar';
 import { FlatList, LogBox, Platform, ScrollView, SectionList } from 'react-native';
+import {
+  configureForegroundNotificationHandler,
+  registerPushTokenForUser,
+  resolveNotificationRoute,
+  setupAndroidNotificationChannels,
+} from '../services/pushNotificationService';
 
 const applyDefaultScrollIndicatorProps = (Component: any) => {
   Component.defaultProps = {
@@ -71,6 +78,7 @@ export default function RootLayout() {
         <LocationGate>
           <LocationProvider>
             <AuthProvider>
+              <PushNotificationCoordinator />
               <StatusBar style="dark" />
               <Stack screenOptions={{ headerShown: false }}>
                 <Stack.Screen name="index" />
@@ -89,4 +97,60 @@ export default function RootLayout() {
       </NetworkProvider>
     </SafeAreaProvider>
   );
+}
+
+function PushNotificationCoordinator() {
+  const router = useRouter();
+  const { user } = useAuth();
+  const handledResponseIdRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (Platform.OS === 'web') return;
+    configureForegroundNotificationHandler();
+    setupAndroidNotificationChannels().catch(() => {});
+  }, []);
+
+  React.useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const uid = user?._id || user?.id;
+    if (!uid) return;
+
+    const tokenSub = Notifications.addPushTokenListener(() => {
+      registerPushTokenForUser(String(uid)).catch(() => {});
+    });
+    return () => {
+      tokenSub.remove();
+    };
+  }, [user?._id, user?.id]);
+
+  React.useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    const handleResponse = (response: Notifications.NotificationResponse | null) => {
+      if (!response) return;
+      const responseId = response.notification?.request?.identifier;
+      if (responseId && handledResponseIdRef.current === responseId) return;
+      if (responseId) handledResponseIdRef.current = responseId;
+
+      const data = response.notification?.request?.content?.data as Record<string, unknown> | undefined;
+      const targetRoute = resolveNotificationRoute(data, user?.role);
+      if (targetRoute) {
+        router.push(targetRoute as any);
+      }
+    };
+
+    Notifications.getLastNotificationResponseAsync()
+      .then((lastResponse) => handleResponse(lastResponse))
+      .catch(() => {});
+
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      handleResponse(response);
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [router, user?.role]);
+
+  return null;
 }
