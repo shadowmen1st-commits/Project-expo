@@ -1,4 +1,5 @@
-import admin from 'firebase-admin';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { getMessaging } from 'firebase-admin/messaging';
 import fs from 'node:fs';
 import path from 'node:path';
 import DeviceToken from '../../models/DeviceToken.js';
@@ -84,10 +85,10 @@ function getMessagingClient() {
         const serviceAccount = parseServiceAccountFromEnv();
         if (serviceAccount) {
             try {
-                const existing = admin.apps.find((a) => a && a.name === 'shadowmen-fcm');
-                firebaseApp = existing || admin.initializeApp(
+                const existing = getApps().find((a) => a && a.name === 'shadowmen-fcm');
+                firebaseApp = existing || initializeApp(
                     {
-                        credential: admin.credential.cert(serviceAccount),
+                        credential: cert(serviceAccount),
                     },
                     'shadowmen-fcm'
                 );
@@ -98,7 +99,7 @@ function getMessagingClient() {
         }
     }
 
-    return firebaseApp ? admin.messaging(firebaseApp) : null;
+    return firebaseApp ? getMessaging(firebaseApp) : null;
 }
 
 function sanitizeDataPayload(rawData = {}) {
